@@ -4,6 +4,7 @@
 #include "image.hpp"
 #include "print.hpp"
 #include "film.hpp"
+#include "glb.hpp"
 #include <charconv>
 #include <chrono>
 #include <fstream>
@@ -30,6 +31,7 @@ const char* usage = R"(Forge 0.1.0   |   C++ / OpenGL cinematic renderer
   forge info
   forge check [--shaders DIR]
   forge render [--scene meridian|eclipse | --obj FILE | --input FILE] [options]
+  forge export --input STAGE.png --out motion.glb
   forge export [--scene meridian|eclipse | --obj FILE | --input FILE] --out FILE [options]
 
 Scene and motion
@@ -305,7 +307,7 @@ Command parse(const std::vector<string>& args) {
         throw runtime_error("Unknown effect " + c.effect);
     if (c.action == "export") {
         if (c.out.empty())
-            throw runtime_error("Set --out scene.forge or --out -");
+            throw runtime_error("Set --out scene.forge, scene.glb or -");
     } else {
         if (c.discard && !c.out.empty())
             throw runtime_error("Choose --discard or --out");
@@ -529,6 +531,12 @@ int run(const std::vector<string>& args) {
         world = c.scene == "eclipse" ? eclipse() : c.staticHub ? meridianStaticHub() : meridian();
     reframe(world, c.orbit, c.distance);
     if (c.action == "export") {
+        if (c.out.extension()==".glb") {
+            std::ostringstream data(std::ios::binary);
+            writeGlb(data,world,o);
+            save(c.out,[&](std::ostream& out){out<<data.str();});
+            return 0;
+        }
         save(c.out, [&](std::ostream& out) {
             writeWorld(out, world);
             for (int j = 0; j < o.frames; ++j)

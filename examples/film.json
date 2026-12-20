@@ -1,0 +1,11 @@
+{
+  "fps": 60, "size": [1920, 1080], "spp": 40, "shutter": 5,
+  "shots": [
+    {"id":"dial","scene":"meridian","seconds":2,"start":1.73,
+     "orbit":[-38,1],
+     "zoom":[1.1,2.05],"roll":[-13,5],"ease":"in",
+     "light":{"to":0.12,"last":12},"track":"core"},
+    {"id":"halo","scene":"eclipse","seconds":2,"start":3.55,
+     "zoom":[1.62,1],"roll":[5,-3],"ease":"out","track":"core"}
+  ]
+}

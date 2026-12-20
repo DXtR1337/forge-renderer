@@ -4,6 +4,7 @@
 import contextlib
 import hashlib
 import io
+import json
 from pathlib import Path
 import struct
 import subprocess
@@ -94,6 +95,53 @@ class Scene(unittest.TestCase):
                 self.assertEqual(meta["first_camera"]["focus"], 2.)
                 for t in self.times:
                     self.assertIn(struct.pack("<f", t), changed)
+
+    @unittest.skipUnless(EXE, "native CLI")
+    def test_motion_glb(self):
+        self.pack()
+        path = self.root / "moving.glb"
+        cmd = [EXE, "export", "--input", self.png, "--out", path]
+        subprocess.run(cmd, check=True, timeout=15)
+        buf = path.read_bytes()
+        self.assertEqual(struct.unpack_from("<4sII", buf), (b"glTF", 2, len(buf)))
+        size, tag = struct.unpack_from("<I4s", buf, 12)
+        self.assertEqual(tag, b"JSON")
+        self.assertEqual(size % 4, 0)
+        doc = json.loads(buf[20:20+size])
+        blen, tag = struct.unpack_from("<I4s", buf, 20+size)
+        self.assertEqual(tag, b"BIN\0")
+        binary = buf[28+size:]
+        self.assertEqual(len(binary), blen)
+        self.assertEqual(blen, doc["buffers"][0]["byteLength"])
+
+        def rows(idx):
+            a = doc["accessors"][idx]
+            v = doc["bufferViews"][a["bufferView"]]
+            start = v["byteOffset"]+a.get("byteOffset", 0)
+            n = {"SCALAR":1, "VEC3":3}[a["type"]]
+            return np.ndarray((a["count"], n), dtype="<f4", buffer=binary, offset=start,
+                              strides=(v.get("byteStride",n*4),4))
+
+        nodes = {a["name"]: a for a in doc["nodes"]}
+        self.assertEqual(nodes["Camera"]["translation"], [0,1,4])
+        self.assertEqual(nodes["Camera"]["rotation"], [0,0,0,1])
+        anim = doc["animations"][0]
+        ch = next(c for c in anim["channels"] if c["target"]["path"]=="weights")
+        sampler = anim["samplers"][ch["sampler"]]
+        self.assertEqual(rows(sampler["input"]).flatten().tolist(), [0,.125,.25,.375,.5])
+        weights = rows(sampler["output"]).reshape(5,4)
+        prim = doc["meshes"][nodes["Action"]["mesh"]]["primitives"][0]
+        base = rows(prim["attributes"]["POSITION"])[0]
+        delta = np.stack([rows(t["POSITION"])[0] for t in prim["targets"]])
+        self.assertTrue(np.allclose((base+weights@delta)[:,0], sorted(self.times)))
+        self.assertTrue(np.allclose(weights[2], 0))
+        duplicate = subprocess.run(cmd, capture_output=True, timeout=15)
+        self.assertEqual(duplicate.returncode, 1)
+        self.assertEqual(buf, path.read_bytes())
+        rejected = self.root / "too-long.glb"
+        bad = subprocess.run([EXE, "export", "--frames", "122", "--out", rejected], capture_output=True)
+        self.assertEqual(bad.returncode, 1)
+        self.assertFalse(rejected.exists())
 
     def test_scene_integrity(self):
         data = self.scene.read_bytes()

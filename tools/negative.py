@@ -32,19 +32,49 @@ def digest(path):
     return value.hexdigest()
 
 
+def parse_header(buf):
+    check(len(buf) == HEADER.size, "Truncated negative header")
+    magic, w, h, spp, n, frame, fps, a, b, exposure, sat, gain, bloom, channels, layers = HEADER.unpack(buf)
+    check(magic == b"FGENEG1\n" and (channels, layers) == (3, 4), "Expected a Forge v1 negative")
+    check(1 <= w <= 16384 and 1 <= h <= 16384 and w*h <= 33554432, "Invalid dimensions")
+    check(n in (1, 3, 5, 7, 9) and n <= spp <= 4096 and 1 <= fps <= 1000, "Invalid exposure grid")
+    check(a & b == 0 and math.isfinite(exposure) and 0 <= exposure <= 1, "Invalid masks or duration")
+    check(all(math.isfinite(x) and abs(x) <= 1e6 for x in (sat, gain, bloom)), "Invalid camera response")
+    return w, h, spp, n, frame, fps, a, b, exposure, sat, gain, bloom
+
+
+def validate_recipe(recipe, identity, width, height, n):
+    import numpy as np
+    shape = (n, 4, 3)
+    if recipe is None:
+        return np.ones(shape), None, None
+    check(isinstance(recipe, dict) and recipe.get("format") == RECIPE, "Unknown grade format")
+    check(recipe.get("source") == identity, "This grade belongs to a different negative")
+    tables = []
+    for field in ("gain", "paint"):
+        data = np.asarray(recipe.get(field), dtype=np.float64)
+        check(data.shape == shape and np.isfinite(data).all() and (data >= 0).all() and (data <= 1024).all(),
+              "Expected one finite non-negative RGB gain per layer and phase")
+        tables.append(data)
+    mask = None
+    if recipe.get("mask") is not None:
+        check(isinstance(recipe["mask"], str), "Expected a base64 mask")
+        try:
+            raw = base64.b64decode(recipe["mask"], validate=True)
+        except (ValueError, binascii.Error) as err:
+            raise ValueError("Invalid mask encoding") from err
+        check(len(raw) == width*height, "Mask dimensions differ")
+        mask = np.frombuffer(raw, dtype=np.uint8).reshape(height, width, 1)
+    return tables[0], tables[1], mask
+
+
 class Negative:
     """Parse metadata without NumPy. Keep only a row block in RAM while developing."""
     def __init__(self, path):
         self.path = path
         with path.open("rb") as src:
             buf = src.read(HEADER.size)
-            check(len(buf) == HEADER.size, "Truncated negative header")
-            magic, w, h, spp, n, frame, fps, a, b, exposure, sat, gain, bloom, channels, layers = HEADER.unpack(buf)
-            check(magic == b"FGENEG1\n" and (channels, layers) == (3, 4), "Expected a Forge v1 negative")
-            check(1 <= w <= 16384 and 1 <= h <= 16384 and w*h <= 33554432, "Invalid dimensions")
-            check(n in (1, 3, 5, 7, 9) and n <= spp <= 4096 and 1 <= fps <= 1000, "Invalid exposure grid")
-            check(a & b == 0 and math.isfinite(exposure) and 0 <= exposure <= 1, "Invalid masks or duration")
-            check(all(math.isfinite(x) and abs(x) <= 1e6 for x in (sat, gain, bloom)), "Invalid camera response")
+            w, h, spp, n, frame, fps, a, b, exposure, sat, gain, bloom = parse_header(buf)
             self.width, self.height, self.spp = w, h, spp
             self.plane = w*h*12
             size = HEADER.size + (PHASE.size + 4*self.plane)*n + len(TRAILER)
@@ -66,29 +96,7 @@ class Negative:
         self.identity = digest(path)
 
     def validate(self, recipe):
-        import numpy as np
-        n = len(self.phases)
-        shape = (n, 4, 3)
-        if recipe is None:
-            return np.ones(shape), None, None
-        check(isinstance(recipe, dict) and recipe.get("format") == RECIPE, "Unknown grade format")
-        check(recipe.get("source") == self.identity, "This grade belongs to a different negative")
-        tables = []
-        for field in ("gain", "paint"):
-            data = np.asarray(recipe.get(field), dtype=np.float64)
-            check(data.shape == shape and np.isfinite(data).all() and (data >= 0).all() and (data <= 1024).all(),
-                  "Expected one finite non-negative RGB gain per layer and phase")
-            tables.append(data)
-        mask = None
-        if recipe.get("mask") is not None:
-            check(isinstance(recipe["mask"], str), "Expected a base64 mask")
-            try:
-                raw = base64.b64decode(recipe["mask"], validate=True)
-            except (ValueError, binascii.Error) as err:
-                raise ValueError("Invalid mask encoding") from err
-            check(len(raw) == self.width*self.height, "Mask dimensions differ")
-            mask = np.frombuffer(raw, dtype=np.uint8).reshape(self.height, self.width, 1)
-        return tables[0], tables[1], mask
+        return validate_recipe(recipe, self.identity, self.width, self.height, len(self.phases))
 
     def chunks(self, src, start, stop):
         import numpy as np

@@ -1,0 +1,326 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Portable, editable PNG. A master recovers the original Forge negative byte for byte."""
+import argparse
+import hashlib
+import shutil
+import json
+import math
+from pathlib import Path
+import struct
+import tempfile
+import zlib
+
+from negative import (HEADER, LOG_RANGE, PHASE, PREVIEW_CAP, TRAILER, Negative, check, digest,
+                      parse_header, print_curve, validate_recipe, write_png)
+
+PNG = b"\x89PNG\r\n\x1a\n"
+CONTROL = struct.Struct("<4sI32s32s")
+DETAIL = struct.Struct("<4I")
+TABLE_BYTES = 256*4
+MAX_CHUNK = 32 << 20
+STRIP = 64
+MARKS = (b"fgHD", b"fgPV", b"fgED", b"fgRX")
+
+
+def put(out, label, data):
+    check(len(data) <= MAX_CHUNK, "Oversized light chunk")
+    out.write(struct.pack(">I", len(data)) + label)
+    out.write(data)
+    out.write(struct.pack(">I", zlib.crc32(data, zlib.crc32(label))))
+
+
+def get(src, n):
+    b = src.read(n)
+    check(len(b) == n, "Truncated PNG")
+    return b
+
+
+def expand(buf, expected, exact=True):
+    codec = zlib.decompressobj()
+    raw = codec.decompress(buf, expected+1)
+    check(codec.eof and len(raw) <= expected and not codec.unused_data and not codec.unconsumed_tail,
+          "Truncated, oversized or trailing compressed data")
+    check(not exact or len(raw) == expected, "Unexpected plane size")
+    return raw
+
+
+def chunks(src):
+    """Check CRC and bound sizes before passing any private data to a decoder."""
+    check(get(src, 8) == PNG, "Expected PNG signature")
+    for number in range(12288):
+        n, kind = struct.unpack(">I4s", get(src, 8))
+        check(n <= MAX_CHUNK and (number or kind == b"IHDR"), "Invalid chunk size or order")
+        payload = get(src, n)
+        crc, = struct.unpack(">I", get(src, 4))
+        check(zlib.crc32(payload, zlib.crc32(kind)) == crc, "PNG checksum mismatch")
+        if kind == b"IEND":
+            check(n == 0 and not src.read(1), "Invalid PNG end")
+            return
+        yield kind, payload
+    raise ValueError("Too many chunks")
+
+
+def descriptors(plate):
+    with plate.path.open("rb") as src:
+        head = src.read(HEADER.size)
+        for p in sorted(plate.phases, key=lambda a: a["index"]):
+            src.seek(p["offset"] - PHASE.size)
+            head += src.read(PHASE.size)
+    return head
+
+
+def prepare(group):
+    # Unsigned wraparound is part of the format. Keep adjacent moments for a pixel together.
+    t = group.copy(order="C")
+    t[:, :, :, 0] -= t[:, :, :, 1]
+    t[:, :, :, 2] -= t[:, :, :, 1]
+    t[:, 1:] -= t[:, :-1].copy()
+    return zlib.compress(t.tobytes(), 5)
+
+
+def unpack(blob, w, h, n):
+    import numpy as np
+    raw = expand(blob, h*w*n*3)
+    array = np.frombuffer(raw, dtype="u1").reshape(h, w, n, 3)
+    t = array.cumsum(axis=1, dtype="u1")
+    t[..., 0] += t[..., 1]
+    t[..., 2] += t[..., 1]
+    return t
+
+
+def pack_error(exact, estimate):
+    """Fold a signed difference of float bit patterns, then separate byte significance."""
+    import numpy as np
+    delta = exact.view("<u4") - estimate.view("<u4")
+    folded = (delta << 1) ^ ((delta.view("<i4") >> 31).view("<u4"))
+    return zlib.compress(folded.astype("<u4", copy=False).view("u1").reshape(-1, 4).T.tobytes(), 4)
+
+
+def apply_error(blob, estimate):
+    import numpy as np
+    raw = expand(blob, estimate.size*4)
+    words = np.frombuffer(raw, dtype="u1").reshape(4, -1).T.copy().view("<u4").reshape(estimate.shape)
+    difference = (words >> 1) ^ (np.zeros_like(words) - (words & 1))
+    value = (estimate.view("<u4")+difference).astype("<u4", copy=False).view("<f4")
+    check(np.isfinite(value).all(), "Non-finite master data")
+    return value
+
+
+def detail_stream(w, h, poses, table, proxy, transfer):
+    """Predict lamps first. The beauty predictor can then use their *restored* bits."""
+    import numpy as np
+    chronological = sorted(range(len(poses)), key=lambda i: (i+1)//2 * (-1 if i % 2 else 1))
+    previous = np.zeros((h, w, 3), dtype="<f4")
+    for i, count in enumerate(poses):
+        lookup = (table * np.float32(count)).astype("<f4")
+        for y in range(0, h, STRIP):
+            end = min(y+STRIP, h)
+            total = previous[y:end]
+            band = proxy[y:end, :, chronological.index(i)]
+            for layer in (1, 2, 3):
+                prediction = lookup[band[:, :, layer-1]]
+                total += transfer(i, layer, y, prediction)
+            total += lookup[band[:, :, 3]]
+            total[:] = transfer(i, 0, y, total)
+
+
+def offset(w, h, i, layer, y):
+    return HEADER.size + i*(PHASE.size+48*w*h)+PHASE.size+12*w*(layer*h+y)
+
+
+def make(plate, output, master, grade=None):
+    import numpy as np
+    check(output.suffix.lower() == ".png", "Use a .png filename")
+    check(not output.exists(), "Use a new PNG path")
+    w, h = plate.width, plate.height
+    grade_bytes = None
+    if grade is not None:
+        grade_bytes = json.dumps(grade, allow_nan=False, separators=(",", ":")).encode()
+        check(len(grade_bytes) <= 1048576+2*w*h, "Grade too large")
+    proxy = plate.preview()
+    neutral = plate.develop(grade)
+    head = CONTROL.pack(b"FGP1", int(master), bytes.fromhex(plate.identity), hashlib.sha256(proxy).digest())
+    head += descriptors(plate)
+    table = np.expm1(np.arange(256, dtype=np.float64) * (LOG_RANGE/255)).astype("<f4")/np.float32(1024)
+    if master:
+        head += table.astype("<f4").tobytes()
+    with tempfile.TemporaryDirectory(prefix="tmp-print-", dir=output.parent) as temp:
+        path = Path(temp)/"cover.png"
+        write_png(path, print_curve(neutral, plate.metadata))
+        staged = Path(temp)/"bundle.png"
+        with path.open("rb") as src, staged.open("xb") as out:
+            out.write(PNG)
+            for name, b in chunks(src):
+                put(out, name, b)
+            put(out, b"fgHD", head)
+            for group in range(4):
+                put(out, b"fgPV", bytes([group])+prepare(proxy[:, :, :, group]))
+            if grade_bytes is not None:
+                put(out, b"fgED", zlib.compress(grade_bytes))
+            if master:
+                with plate.path.open("rb") as original:
+                    def record(i, layer, y, prediction):
+                        original.seek(offset(w, h, i, layer, y))
+                        exact = np.fromfile(original, dtype="<f4", count=prediction.size).reshape(prediction.shape)
+                        data = DETAIL.pack(i, layer, y, len(exact)) + pack_error(exact, prediction)
+                        put(out, b"fgRX", data)
+                        return exact
+
+                    poses = [p["samples"] for p in sorted(plate.phases, key=lambda p: p["index"])]
+                    detail_stream(w, h, poses, table, proxy, record)
+            put(out, b"IEND", b"")
+        check(plate.identity == digest(plate.path), "Negative changed during packing")
+        copy_new(staged, output)
+    print(output.name, output.stat().st_size, digest(output))
+
+
+def copy_new(source, output):
+    with source.open("rb") as src, output.open("xb") as dst:
+        shutil.copyfileobj(src, dst, 1 << 20)
+
+
+def cover(stream):
+    kind, header = next(stream, (None, b""))
+    check(kind == b"IHDR" and len(header) == 13, "Missing PNG header")
+    w, h, depth, color, comp, filt, interlace = struct.unpack(">IIBBBBB", header)
+    check(0 < w <= 16384 and 0 < h <= 16384 and w*h*12 <= PREVIEW_CAP, "Invalid PNG dimensions")
+    check(depth == 8 and color in (2, 6) and comp == filt == interlace == 0, "Unsupported PNG cover")
+    pieces = bytearray()
+    for kind, blob in stream:
+        if kind == b"fgHD":
+            stride = (4 if color == 6 else 3)*w + 1
+            pixels = expand(pieces, stride*h)
+            check(max(pixels[::stride]) <= 4, "Invalid PNG filter")
+            return w, h, blob
+        if kind == b"IDAT":
+            check(len(pieces)+len(blob) <= MAX_CHUNK, "Oversized cover")
+            pieces.extend(blob)
+        else:
+            check(not pieces and kind not in MARKS and kind[0] & 32, "Unexpected PNG chunk order")
+    raise ValueError("This PNG contains no editable Forge data")
+
+
+def restore(stream, path, w, h, head, phases, table, proxy):
+    import numpy as np
+    with path.open("xb") as output:
+        output.write(head)
+        for i, pose in enumerate(phases):
+            output.seek(offset(w, h, i, 0, 0) - PHASE.size)
+            output.write(pose)
+
+        def transfer(i, layer, y, prediction):
+            kind, data = next(stream, (None, b""))
+            check(kind == b"fgRX" and len(data) > DETAIL.size, "Missing detail strip")
+            check(DETAIL.unpack_from(data) == (i, layer, y, len(prediction)), "Out of order detail")
+            exact = apply_error(data[DETAIL.size:], prediction)
+            output.seek(offset(w, h, i, layer, y))
+            output.write(exact.tobytes())
+            return exact
+
+        counts = [PHASE.unpack(pose)[0] for pose in phases]
+        # Never fuse additions. Each sequential sum is rounded to binary32.
+        with np.errstate(over="ignore", invalid="ignore"):
+            detail_stream(w, h, counts, table, proxy, transfer)
+        output.seek(offset(w, h, len(phases), 0, 0) - PHASE.size)
+        output.write(TRAILER)
+
+
+def recover(path, negative=None, recipe=None):
+    """Read each detail strip once. Check all payloads before creating any result."""
+    import itertools
+    import numpy as np
+    check(path.stat().st_size <= 512 << 20, "Oversized light print")
+    if negative:
+        check(negative.suffix.lower() == ".fneg" and not negative.exists(), "Use a new .fneg filename")
+    if recipe:
+        check(recipe.suffix.lower() == ".json" and not recipe.exists(), "Use a new .json filename")
+    with path.open("rb") as src:
+        stream = chunks(src)
+        w, h, head = cover(stream)
+        check(len(head) >= CONTROL.size+HEADER.size, "Missing Forge header")
+        magic, flags, identity, proxy_sha = CONTROL.unpack_from(head)
+        check(magic == b"FGP1" and flags in (0, 1), "Unsupported light print")
+        master = flags == 1
+        check(not negative or master, "Live prints only carry the editing proxy. Use a Master for full precision.")
+        pos = CONTROL.size
+        raw_header = head[pos:pos+HEADER.size]
+        pw, ph, spp, n, *_ = parse_header(raw_header)
+        check((w, h) == (pw, ph) and w*h*n*12 <= PREVIEW_CAP, "Inconsistent proxy dimensions")
+        pos += HEADER.size
+        check(len(head) == pos+PHASE.size*n+flags*TABLE_BYTES, "Invalid descriptor length")
+        poses = []
+        samples = 0
+        for i in range(n):
+            pose = head[pos:pos+PHASE.size]
+            count, time = PHASE.unpack(pose)
+            check(count > 0 and math.isfinite(time), "Bad exposure phase")
+            poses.append(pose)
+            samples += count
+            pos += PHASE.size
+        check(samples == spp, "Sample count mismatch")
+        proxy = np.empty((h, w, n, 4, 3), "u1")
+        for group in range(4):
+            kind, block = next(stream, (None, b""))
+            check(kind == b"fgPV" and block and block[0] == group, "Missing or misordered proxy group")
+            proxy[:, :, :, group] = unpack(block[1:], w, h, n)
+        check(hashlib.sha256(proxy).digest() == proxy_sha, "Preview hash mismatch")
+        grade = None
+        first = next(stream, None)
+        if first and first[0] == b"fgED":
+            grade = expand(first[1], 1048576+2*w*h, exact=False)
+            edits = json.loads(grade.decode("utf-8"))
+            check(isinstance(edits, dict), "Invalid grade record")
+            validate_recipe(edits, identity.hex(), w, h, n)
+        elif first:
+            stream = itertools.chain([first], stream)
+        check(grade is not None or not recipe, "No grade is stored in this exposure")
+        if master:
+            table = np.frombuffer(head, dtype="<f4", count=256, offset=pos)
+            check(np.isfinite(table).all() and (table >= 0).all() and (table <= 27.01).all(), "Invalid predictor")
+            with tempfile.TemporaryDirectory(prefix="tmp-restore-", dir=negative.parent if negative else None) as temp:
+                staged = Path(temp)/"restored.fneg"
+                restore(stream, staged, w, h, raw_header, poses, table, proxy)
+                check(next(stream, None) is None, "Trailing Forge data")
+                check(Negative(staged).identity == identity.hex(), "Master verification failed")
+                if negative:
+                    copy_new(staged, negative)
+        else:
+            check(next(stream, None) is None, "Unexpected data in a Live print")
+        if recipe:
+            with recipe.open("xb") as out:
+                out.write(grade)
+    return dict(width=w, height=h, samples=spp, phases=n, source=identity.hex(),
+                preview=proxy_sha.hex(), grade=grade is not None, master_verified=master)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    modes = parser.add_subparsers(dest="action", required=True)
+    pack = modes.add_parser("pack", help="develop an ordinary PNG with editable exposure data")
+    pack.add_argument("negative", type=Path)
+    pack.add_argument("png", type=Path)
+    pack.add_argument("--master", action="store_true", help="preserve every original float bit")
+    pack.add_argument("--recipe", type=Path, help="include an existing grade and apply it to the cover")
+    read = modes.add_parser("recover", help="check the print and optionally recover its contents")
+    read.add_argument("png", type=Path)
+    read.add_argument("--negative", type=Path, help="restore the .fneg from a Master")
+    read.add_argument("--recipe", type=Path, help="write the saved settings and mask")
+    args = parser.parse_args()
+    if args.action == "pack":
+        plate = Negative(args.negative)
+        grade = None
+        if args.recipe:
+            check(args.recipe.stat().st_size <= 1048576+2*plate.width*plate.height, "Unexpected recipe size")
+            grade = json.loads(args.recipe.read_text(encoding="utf-8"))
+            check(isinstance(grade, dict), "Expected a grade object")
+        make(plate, args.png, args.master, grade)
+    else:
+        print(json.dumps(recover(args.png, args.negative, args.recipe), indent=2))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, RecursionError, TypeError, ImportError, OSError, zlib.error, OverflowError) as error:
+        raise SystemExit(f"Light print: {error}") from None

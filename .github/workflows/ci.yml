@@ -32,6 +32,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libegl1 libegl-mesa0 libgl1-mesa-dri
+      - name: Exercise floating-point prints
+        run: |
+          python -m pip install --only-binary=:all: "numpy>=1.23,<3"
+          python -B tests/lightprint.py -v
       - name: Verify the published comparison
         run: python -B benchmarks/verify.py --slabs benchmarks/results/slabs.json
       - name: Verify the light field comparison

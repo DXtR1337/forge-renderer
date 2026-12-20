@@ -6,9 +6,9 @@ layout(binding = 9) uniform sampler2D hdr;
 struct Light {
     vec4 pos, flux, r, u;
 };
-layout(std430, binding = 7) readonly buffer A7 {
+layout(std140, binding = 0) uniform StageBlock {
     vec4 lens[16];
-    Light light[];
+    Light light[32];
 };
 float Y(vec3 a) {
     return dot(a, vec3(.2126, .7152, .0722));

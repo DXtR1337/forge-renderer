@@ -180,9 +180,7 @@ vec3 trace(vec3 o, vec3 d, float px, vec2 lensSample, vec2 sunSample, out vec4 g
 layout(r32ui, binding = 4) uniform uimage2D faults;
 #ifdef FORGE_NEGATIVE
 layout(location = 6) uniform int phaseBegin;
-layout(rgba32f, binding = 5) uniform image2D lampA;
-layout(rgba32f, binding = 6) uniform image2D lampB;
-layout(rgba32f, binding = 7) uniform image2D emitted;
+layout(rgba32f, binding = 5) uniform image2DArray lightLayers;
 #endif
 void main() {
     ivec2 ip = ivec2(gl_GlobalInvocationID.xy) + ivec2(0, originRow);
@@ -208,9 +206,9 @@ void main() {
     vec4 ga = firstSample == 0 ? vec4(0) : imageLoad(albedoBuffer, ip);
 #endif
 #ifdef FORGE_NEGATIVE
-    vec3 partA = firstSample == phaseBegin ? vec3(0) : imageLoad(lampA, ip).rgb;
-    vec3 partB = firstSample == phaseBegin ? vec3(0) : imageLoad(lampB, ip).rgb;
-    vec3 partGlow = firstSample == phaseBegin ? vec3(0) : imageLoad(emitted, ip).rgb;
+    vec3 partA = firstSample == phaseBegin ? vec3(0) : imageLoad(lightLayers, ivec3(ip, 0)).rgb;
+    vec3 partB = firstSample == phaseBegin ? vec3(0) : imageLoad(lightLayers, ivec3(ip, 1)).rgb;
+    vec3 partGlow = firstSample == phaseBegin ? vec3(0) : imageLoad(lightLayers, ivec3(ip, 2)).rgb;
 #endif
     for (int sampleIndex = firstSample; sampleIndex < endSample; sampleIndex++) {
         seed = hash(id * 25567u + 123u);
@@ -292,9 +290,9 @@ void main() {
     imageStore(albedoBuffer, ip, ga);
 #endif
 #ifdef FORGE_NEGATIVE
-    imageStore(lampA, ip, vec4(partA, 0));
-    imageStore(lampB, ip, vec4(partB, 0));
-    imageStore(emitted, ip, vec4(partGlow, 0));
+    imageStore(lightLayers, ivec3(ip, 0), vec4(partA, 0));
+    imageStore(lightLayers, ivec3(ip, 1), vec4(partB, 0));
+    imageStore(lightLayers, ivec3(ip, 2), vec4(partGlow, 0));
 #endif
     imageStore(accum, ip, sum);
 }

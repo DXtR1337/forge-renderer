@@ -31,7 +31,7 @@ python tools/negative.py Meridian.fneg --recipe forge-25.json --out my-print.pfm
 python tools/negative.py Meridian.fneg --recipe forge-25.json --out my-print.png
 ```
 
-A negative needs `72 + shutter × (8 + 48 × width × height)` bytes per frame. A five-phase Full HD frame costs about 475 MiB. The native writer checks free space, reads four planes per phase and uses one scratch plane on the CPU. Enable it for the shots you intend to edit. The normal renderer allocates no negative images. With capture enabled, `frame_ms` includes this additional transfer and streaming work. GPU trace timestamps exclude it.
+A negative needs `72 + shutter × (8 + 48 × width × height)` bytes per frame. A five-phase Full HD frame costs about 475 MiB. The native writer checks free space, reads four planes per phase and uses one scratch plane on the CPU. Enable it for the shots you intend to edit. The normal renderer allocates no negative images. For a capture, one three-layer image array occupies binding 5. Even with tile hints the integrator now uses six image units, seven storage buffers and one 2,304-byte uniform block for the stage. `forge info` reports the device limits. With capture enabled, `frame_ms` includes this additional transfer and streaming work. GPU trace timestamps exclude it.
 
 ## What changes in the transport
 

@@ -163,8 +163,14 @@ void Context::initialize() {
     std::cerr << "Forge | " << renderer << " | OpenGL " << version << "\n";
     if (10 * limit(GL_MAJOR_VERSION) + limit(GL_MINOR_VERSION) < 45)
         throw runtime_error("OpenGL 4.5 core required");
-    if (limit(GL_MAX_COMPUTE_SHADER_STORAGE_BLOCKS) < 8 || limit(GL_MAX_COMPUTE_IMAGE_UNIFORMS) < 5 ||
-        limit(GL_MAX_COMPUTE_TEXTURE_IMAGE_UNITS) < 16)
+    const int images = limit(GL_MAX_IMAGE_UNITS), inCompute = limit(GL_MAX_COMPUTE_IMAGE_UNIFORMS);
+    const int bindings = limit(GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS);
+    const int blocks = limit(GL_MAX_COMPUTE_SHADER_STORAGE_BLOCKS);
+    computeImages = std::min(images, inCompute);
+    std::cerr << "Image units " << images << " (compute " << inCompute << ") | SSBO bindings " << bindings
+              << " (compute " << blocks << ") | compute UBOs " << limit(GL_MAX_COMPUTE_UNIFORM_BLOCKS) << "\n";
+    if (std::min(bindings, blocks) < 7 || computeImages < 5 || limit(GL_MAX_COMPUTE_TEXTURE_IMAGE_UNITS) < 16 ||
+        limit(GL_MAX_COMPUTE_UNIFORM_BLOCKS) < 1 || limit(GL_MAX_UNIFORM_BLOCK_SIZE) < int(sizeof(Stage)))
         throw runtime_error("Insufficient compute shader bindings");
     maxTexture = limit(GL_MAX_TEXTURE_SIZE);
     maxLayers = limit(GL_MAX_ARRAY_TEXTURE_LAYERS);
@@ -223,22 +229,22 @@ void Program::compile(const fs::path& dir, std::initializer_list<const char*> na
     }
     check("compile");
 }
-void Buffer::put(int slot, const void* data, size_t n, bool orphan) {
+void Buffer::put(int slot, const void* data, size_t n, bool orphan, GLenum target) {
     if (n > static_cast<size_t>(blockLimit))
         throw runtime_error("Storage buffer exceeds GL_MAX_SHADER_STORAGE_BLOCK_SIZE (binding " +
                             std::to_string(slot) + ")");
     if (!id)
         glGenBuffers(1, &id);
-    glBindBuffer(GL_SHADER_STORAGE_BUFFER, id);
+    glBindBuffer(target, id);
     if (!capacity || orphan || n > capacity) {
         capacity = std::max(n, size_t(4));
-        glBufferData(GL_SHADER_STORAGE_BUFFER, static_cast<ptrdiff_t>(capacity), n ? data : nullptr,
+        glBufferData(target, static_cast<ptrdiff_t>(capacity), n ? data : nullptr,
                      orphan ? GL_DYNAMIC_DRAW : GL_STATIC_DRAW);
     } else if (n)
-        glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, static_cast<ptrdiff_t>(n), data);
-    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, slot, id);
+        glBufferSubData(target, 0, static_cast<ptrdiff_t>(n), data);
+    glBindBufferBase(target, slot, id);
 }
-void MappedBuffer::publish(int slot, const void* data, size_t n) {
+void MappedBuffer::publish(int slot, const void* data, size_t n, GLenum target) {
     if (n > static_cast<size_t>(blockLimit))
         throw runtime_error("Ring buffer exceeds GL_MAX_SHADER_STORAGE_BLOCK_SIZE");
     if (!id || n > capacity) {
@@ -247,17 +253,17 @@ void MappedBuffer::publish(int slot, const void* data, size_t n) {
         id = 0;
         capacity = std::max(n, size_t(16));
         glGenBuffers(1, &id);
-        glBindBuffer(GL_SHADER_STORAGE_BUFFER, id);
+        glBindBuffer(target, id);
         constexpr unsigned flags = GL_MAP_WRITE_BIT | GL_MAP_PERSISTENT_BIT | GL_MAP_COHERENT_BIT;
-        glBufferStorage(GL_SHADER_STORAGE_BUFFER, static_cast<ptrdiff_t>(capacity), nullptr, flags);
+        glBufferStorage(target, static_cast<ptrdiff_t>(capacity), nullptr, flags);
         check("persistent storage");
-        address = glMapBufferRange(GL_SHADER_STORAGE_BUFFER, 0, static_cast<ptrdiff_t>(capacity), flags);
+        address = glMapBufferRange(target, 0, static_cast<ptrdiff_t>(capacity), flags);
         if (!address)
             throw runtime_error("Persistent mapping failed");
     }
     if (n)
         std::memcpy(address, data, n);
-    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, slot, id);
+    glBindBufferBase(target, slot, id);
 }
 void Fence::signal() {
     if (handle)

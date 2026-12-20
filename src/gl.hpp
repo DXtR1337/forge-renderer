@@ -52,6 +52,11 @@ using GLsync = struct SyncHandle*;
 #define GL_TEXTURE0 0x84C0
 #define GL_CLAMP_TO_EDGE 0x812F
 #define GL_SHADER_STORAGE_BUFFER 0x90D2
+#define GL_UNIFORM_BUFFER 0x8A11
+#define GL_MAX_UNIFORM_BLOCK_SIZE 0x8A30
+#define GL_MAX_COMPUTE_UNIFORM_BLOCKS 0x91BB
+#define GL_MAX_IMAGE_UNITS 0x8F38
+#define GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS 0x90DD
 #define GL_DYNAMIC_DRAW 0x88E8
 #define GL_STATIC_DRAW 0x88E4
 #define GL_RGBA8 0x8058
@@ -88,6 +93,8 @@ using GLsync = struct SyncHandle*;
                 X(void, TexSubImage2D, GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLenum,        \
                   const void*) X(void, Flush, void) X(void, Finish, void)
 #define FN_LIST(X)                                                                                           \
+    X(void, GetTextureSubImage, GLuint, GLint, GLint, GLint, GLint, GLsizei, GLsizei, GLsizei, GLenum,        \
+      GLenum, GLsizei, void*)                                                                                \
     X(void, BufferStorage, GLenum, ptrdiff_t, const void*, unsigned)                                         \
     X(void*, MapBufferRange, GLenum, ptrdiff_t, ptrdiff_t, unsigned)                                         \
     X(GLsync, FenceSync, GLenum, unsigned)                                                                   \
@@ -154,7 +161,7 @@ class Context : Unique {
     void initialize();
     ~Context();
     std::string renderer, version;
-    int maxTexture = 0, maxLayers = 0;
+    int maxTexture = 0, maxLayers = 0, computeImages = 0;
 };
 std::filesystem::path binaryRoot();
 void check(const std::string& stage);
@@ -171,7 +178,7 @@ struct Program : Unique {
 struct Buffer : Unique {
     GLuint id = 0;
     size_t capacity = 0;
-    void put(int slot, const void* data, size_t n, bool orphan = false);
+    void put(int slot, const void* data, size_t n, bool orphan = false, GLenum target = GL_SHADER_STORAGE_BUFFER);
     template <class T> void upload(int slot, const std::vector<T>& data, bool orphan = false) {
         put(slot, data.data(), data.size() * sizeof(T), orphan);
     }
@@ -185,7 +192,7 @@ struct MappedBuffer : Unique {
     GLuint id = 0;
     size_t capacity = 0;
     void* address = nullptr;
-    void publish(int slot, const void* data, size_t n);
+    void publish(int slot, const void* data, size_t n, GLenum target = GL_SHADER_STORAGE_BUFFER);
     template <class T> void upload(int slot, const std::vector<T>& data) {
         publish(slot, data.data(), data.size() * sizeof(T));
     }
@@ -213,7 +220,7 @@ struct Texture : Unique {
     }
     void make(int i, int w, int h, GLenum format, int layers = 0, bool mipmaps = false);
     void image(int slot, GLenum access = GL_WRITE_ONLY) const {
-        glBindImageTexture(slot, id, 0, false, 0, access, format);
+        glBindImageTexture(slot, id, 0, target == GL_TEXTURE_2D_ARRAY, 0, access, format);
     }
     void read(void* pixels, GLenum fmt = GL_RGBA, GLenum type = GL_UNSIGNED_BYTE) const {
         unit(15);

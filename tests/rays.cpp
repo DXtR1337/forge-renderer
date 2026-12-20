@@ -77,7 +77,7 @@ void test(bool packed, int count, const std::filesystem::path& root, bool gap = 
         rays.rows[16 + 4 * j] = {{r.x, r.y, 0}, 0};
         rays.rows[17 + 4 * j] = {{r.dx, r.dy, r.dz}, 0};
     }
-    buffers[7].put(7, &rays, sizeof(rays));
+    buffers[7].put(0, &rays, sizeof(rays), false, GL_UNIFORM_BUFFER);
     Texture out;
     out.make(6, N, 1, GL_RGBA32F);
     out.image(0);

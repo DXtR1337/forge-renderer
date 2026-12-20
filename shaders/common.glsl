@@ -69,9 +69,9 @@ layout(std430, binding = 5) readonly buffer A5 {
 layout(std430, binding = 6) readonly buffer A6 {
     Material mat[];
 };
-layout(std430, binding = 7) readonly buffer A7 {
+layout(std140, binding = 0) uniform StageBlock {
     vec4 lens[16];
-    Light light[];
+    Light light[32];
 };
 const float PI = 3.14159265359;
 const float INF = 1e6;

@@ -267,10 +267,10 @@ void MappedBuffer::publish(int slot, const void* data, size_t n, GLenum target) 
 }
 void Fence::signal() {
     if (handle)
-        throw runtime_error("The previous upload is still in use");
+        throw runtime_error("The previous GPU fence is still in use");
     handle = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
     if (!handle)
-        throw runtime_error("Could not fence an upload");
+        throw runtime_error("Could not create a GPU fence");
 }
 bool Fence::acquire() {
     if (!handle)
@@ -281,7 +281,7 @@ bool Fence::acquire() {
     for (int attempt = 0; state == GL_TIMEOUT_EXPIRED && attempt < 120; ++attempt)
         state = glClientWaitSync(handle, attempt == 0 ? GL_SYNC_FLUSH_COMMANDS_BIT : 0, 500000000ull);
     if (state != GL_ALREADY_SIGNALED && state != GL_CONDITION_SATISFIED)
-        throw runtime_error(state == GL_WAIT_FAILED ? "Upload fence failed" : "Upload fence timed out");
+        throw runtime_error(state == GL_WAIT_FAILED ? "GPU fence failed" : "GPU fence timed out");
     glDeleteSync(handle);
     handle = nullptr;
     return waited;

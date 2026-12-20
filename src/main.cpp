@@ -414,6 +414,8 @@ class Report {
             << ",\"pose_bytes\":" << r.uploaded << ",\"buffer_bytes\":" << r.reserved
             << ",\"cpu_pose_ms\":" << r.cpuMs << ",\"cpu_build_ms\":" << r.buildMs
             << ",\"upload_ms\":" << r.uploadMs << ",\"waits\":" << r.waits
+            << ",\"queue_checks\":" << r.queueChecks << ",\"queue_waits\":" << r.queueWaits
+            << ",\"queue_throttle_ms\":" << r.throttleMs
             << ",\"fence_wait_ms\":" << r.fenceMs << ",\"gpu_trace_ms\":" << r.rayMs
             << ",\"gpu_post_ms\":" << r.postMs << ",\"readback_ms\":" << r.readMs
             << ",\"frame_ms\":" << r.elapsedMs << ",\"write_ms\":" << writeMs;

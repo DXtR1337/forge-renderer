@@ -7,6 +7,7 @@ import hashlib
 import json
 import io
 import math
+import shutil
 import struct
 import subprocess
 import sys
@@ -116,6 +117,21 @@ def check_parity():
     run("render", "--out", "resume.png", success=False)
     require(decode_png(work / "resume.png") == image, "unrequested overwrite")
     print("Moving camera, HDR and display", hashlib.sha256(ref).hexdigest())
+
+
+def check_incomplete():
+    # Simulate a single missing write in an otherwise valid display pass.
+    folder = work / "incomplete"
+    shutil.copytree(ROOT / "shaders", folder)
+    path = folder / "develop.glsl"
+    text = path.read_text()
+    require(text.count("imageStore(dest, ij,") == 1, "test needs an updated display shader")
+    path.write_text(text.replace("imageStore(dest, ij,", "if (ij.x != 17 || ij.y != 3) imageStore(dest, ij,"))
+    run("render", "--shaders", folder, "--width", 55, "--height", 33, "--spp", 2, "--out", "missing.png",
+        "--stats-json", "missing.json", success=False)
+    report = json.loads((work / "missing.json").read_text())
+    require(not report["complete"] and report["written"] == 0, "missing pixel marked complete")
+    require(not (work / "missing.png").exists(), "partial image escaped")
 
 
 def check_uploads():
@@ -280,6 +296,7 @@ def check_center():
 with tempfile.TemporaryDirectory(prefix="tmp-forge-test-") as directory:
     work = Path(directory)
     check_parity()
+    check_incomplete()
     check_uploads()
     check_refit()
     check_interchange()

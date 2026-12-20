@@ -261,6 +261,14 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
         r.cpuMs = r.buildMs = r.uploadMs = r.fenceMs = r.readMs = 0;
         r.uploaded = r.reserved = r.triangles = r.nodes = 0;
         r.launches = r.flushes = r.waits = r.refits = 0;
+        // Bound the amount of outstanding work even when long, single-frame
+        // captures have no host readbacks between phases. A flush alone does
+        // not wait for retirement. Keep one block of overlap across the fence.
+        Fence progress;
+        constexpr std::uint64_t interval = 32ull << 20;
+        std::uint64_t submitted = 0;
+        r.throttleMs = 0;
+        r.queueChecks = r.queueWaits = 0;
         if (o.countRays)
             counters.reset();
         glClearTexImage(faults.id, 0, GL_RED_INTEGER, GL_UNSIGNED_INT, nullptr);
@@ -326,6 +334,18 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
                     glUniform1i(4, y);
                     glDispatchCompute((w + 7) / 8, (std::min(rows, h - y) + 7) / 8, 1);
                     ++r.launches;
+                    submitted += std::uint64_t(w) * std::min(h - y, rows) * std::min(batch, end - j);
+                    if (submitted >= interval) {
+                        auto tick = Clock::now();
+                        if (progress.handle) {
+                            ++r.queueChecks;
+                            if (progress.acquire())
+                                ++r.queueWaits;
+                        }
+                        progress.signal();
+                        submitted = 0;
+                        r.throttleMs += elapsed(tick);
+                    }
                     if (rows < h && !o.phaseFlush) {
                         ++r.flushes;
                         glFlush();
@@ -386,12 +406,16 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
         glGenerateMipmap(GL_TEXTURE_2D);
         glMemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT);
         programs.develop.use();
+        // A dropped dispatch or stale readback must never silently become
+        // a valid (possibly all-black) still. Opaque alpha marks each write.
+        glClearTexImage(result.id, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
         result.image(0);
         glUniform1i(0, r.index);
         dispatch(w, h);
         timer.stamp(19);
         // Blocking readback is the frame fence. Fetch timestamps only once the work has retired.
         auto read = Clock::now();
+        r.rgba[3] = r.rgba.back() = 0;
         result.read(r.rgba.data());
         unsigned repaired = 0;
         faults.read(&repaired, GL_RED_INTEGER, GL_UNSIGNED_INT);
@@ -403,6 +427,10 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
                 throw std::runtime_error("Unexpected number of primary rays");
         }
         check("frame readback");
+        for (size_t i = 3; i < r.rgba.size(); i += 4)
+            if (r.rgba[i] != 255)
+                throw std::runtime_error("Incomplete GPU frame " + std::to_string(r.index) +
+                                         " at pixel " + std::to_string(i / 4) + ". Try --batch 1 --rows 64");
         r.readMs = elapsed(read);
         r.elapsedMs = elapsed(t);
         if (o.ring) {

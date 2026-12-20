@@ -32,6 +32,8 @@ struct Result {
     RayCounts rays;
     int index = 0;
     double cpuMs = 0, rayMs = 0, postMs = 0, elapsedMs = 0;
+    double throttleMs = 0;
+    int queueChecks = 0, queueWaits = 0;
     double buildMs = 0, uploadMs = 0, fenceMs = 0, readMs = 0;
     int rows = 0, batch = 0, launches = 0, flushes = 0, waits = 0, refits = 0;
     std::uint64_t uploaded = 0, reserved = 0, triangles = 0, nodes = 0;

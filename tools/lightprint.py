@@ -23,7 +23,7 @@ DETAIL = struct.Struct("<4I")
 TABLE_BYTES = 256*4
 MAX_CHUNK = 32 << 20
 STRIP = 64
-MARKS = (b"fgHD", b"fgPV", b"fgSC", b"fgED", b"fgRX")
+MARKS = (b"fgHD", b"fgPV", b"fgPQ", b"fgSC", b"fgED", b"fgRX")
 
 
 def put(out, label, data):
@@ -73,13 +73,17 @@ def descriptors(plate):
     return head
 
 
-def prepare(group):
+def predict(group):
     # Unsigned wraparound is part of the format. Keep adjacent moments for a pixel together.
     t = group.copy(order="C")
     t[:, :, :, 0] -= t[:, :, :, 1]
     t[:, :, :, 2] -= t[:, :, :, 1]
     t[:, 1:] -= t[:, :-1].copy()
-    return zlib.compress(t.tobytes(), 5)
+    return t
+
+
+def prepare(group):
+    return zlib.compress(predict(group).tobytes(), 5)
 
 
 def unpack(blob, w, h, n):
@@ -90,6 +94,68 @@ def unpack(blob, w, h, n):
     t[..., 0] += t[..., 1]
     t[..., 2] += t[..., 1]
     return t
+
+
+def compact_indices(n):
+    check(n in (5, 7, 9), "Compact prints need 5, 7 or 9 shutter phases")
+    keep = [0, n//2, n-1]
+    return keep, [i for i in range(n) if i not in keep]
+
+
+def compact(group):
+    """FGP2. Preserve three review instants. Quantize only pairs between them."""
+    import numpy as np
+    keys, sides = compact_indices(group.shape[2])
+    anchors = predict(group[:, :, keys]).tobytes()
+    # Full spatial resolution. Work on one pair at a time, in log codes.
+    shape = (3, len(sides)//2, *group.shape[:2])
+    means = np.empty(shape, dtype="u1")
+    details = np.empty(shape, dtype="u1")
+
+    def nearest(x, step):
+        return np.sign(x)*((np.abs(x)+step//2)//step)
+
+    for j,(left,right) in enumerate(zip(sides[::2],sides[1::2])):
+        a = group[:, :, left].astype(np.int16)
+        b = group[:, :, right].astype(np.int16)
+        # 0..170. The pair sum has at most one unit of roundoff per channel.
+        mid = ((a+b+1)//3).astype("u1")
+        mid[..., 0] -= mid[..., 1]
+        mid[..., 2] -= mid[..., 1]
+        mid[:, 1:] -= mid[:, :-1].copy()
+        means[:, j] = mid.transpose(2,0,1)
+        # YCoCg on the temporal difference, with a six-code step.
+        r,g,b = (b-a).transpose(2,0,1)
+        for k,d in enumerate((nearest(r-b,12), nearest(r+2*g+b,24), nearest(2*g-r-b,24))):
+            details[k, j] = ((d << 1) ^ (d >> 15)).astype("u1")
+    return zlib.compress(anchors + means.tobytes() + details.tobytes(), 4)
+
+
+def unpack_compact(blob, w, h, n):
+    import numpy as np
+    keys, sides = compact_indices(n)
+    data = np.frombuffer(expand(blob, h*w*n*3), "u1")
+    out = np.empty((h,w,n,3), "u1")
+    head = 9*h*w
+    anchors = data[:head].reshape(h,w,3,3).cumsum(axis=1, dtype="u1")
+    anchors[..., 0] += anchors[..., 1]
+    anchors[..., 2] += anchors[..., 1]
+    out[:, :, keys] = anchors
+    means, details = data[head:].reshape(2,3,len(sides)//2,h,w)
+    check(int(details.max()) <= 86, "Invalid compact difference")
+    for j,(left,right) in enumerate(zip(sides[::2],sides[1::2])):
+        mid = means[:,j].transpose(1,2,0).cumsum(axis=1, dtype="u1")
+        mid[..., 0] += mid[..., 1]
+        mid[..., 2] += mid[..., 1]
+        check(int(mid.max()) <= 170, "Invalid compact sum")
+        total = mid.astype(np.int16)*3
+        z = details[:,j].astype(np.int16)
+        co,y,cg = ((z >> 1) ^ -(z & 1))*6
+        delta = np.stack((y-cg+co, y+cg, y-cg-co), axis=-1)
+        first = (total-delta+1)//2
+        out[:, :, left] = first.clip(0,255)
+        out[:, :, right] = (total-first).clip(0,255)
+    return out
 
 
 def pack_error(exact, estimate):
@@ -132,8 +198,11 @@ def offset(w, h, i, layer, y):
     return HEADER.size + i*(PHASE.size+48*w*h)+PHASE.size+12*w*(layer*h+y)
 
 
-def make(plate, output, master, grade=None, scene=None):
+def make(plate, output, master, grade=None, scene=None, small=False):
     import numpy as np
+    if small:
+        check(not master, "Choose either Compact or Master")
+        compact_indices(len(plate.phases))
     check(output.suffix.lower() == ".png", "Use a .png filename")
     check(not output.exists(), "Use a new PNG path")
     w, h = plate.width, plate.height
@@ -150,7 +219,14 @@ def make(plate, output, master, grade=None, scene=None):
     proxy = plate.preview()
     neutral = plate.develop(grade)
     flags = int(master) | (2 if scene else 0)
-    head = CONTROL.pack(b"FGP1", flags, bytes.fromhex(plate.identity), hashlib.sha256(proxy).digest())
+    encoded = []
+    if small:
+        # Integrity covers exactly the log codes the editing client will see.
+        for group in range(4):
+            encoded.append(compact(proxy[:, :, :, group]))
+            proxy[:, :, :, group] = unpack_compact(encoded[-1], w, h, len(plate.phases))
+    head = CONTROL.pack(b"FGP2" if small else b"FGP1", flags, bytes.fromhex(plate.identity),
+                        hashlib.sha256(proxy).digest())
     head += descriptors(plate)
     table = np.expm1(np.arange(256, dtype=np.float64) * (LOG_RANGE/255)).astype("<f4")/np.float32(1024)
     if master:
@@ -165,7 +241,8 @@ def make(plate, output, master, grade=None, scene=None):
                 put(out, name, b)
             put(out, b"fgHD", head)
             for group in range(4):
-                put(out, b"fgPV", bytes([group])+prepare(proxy[:, :, :, group]))
+                blob = encoded[group] if small else prepare(proxy[:, :, :, group])
+                put(out, b"fgPQ" if small else b"fgPV", bytes([group])+blob)
             if stage_data is not None:
                 put(out, b"fgSC", stage_data)
             if grade_bytes is not None:
@@ -259,7 +336,8 @@ def recover(path, negative=None, recipe=None, scene=None):
         w, h, head = cover(stream)
         check(len(head) >= CONTROL.size+HEADER.size, "Missing Forge header")
         magic, flags, identity, proxy_sha = CONTROL.unpack_from(head)
-        check(magic == b"FGP1" and flags <= 3, "Unsupported light print")
+        small = magic == b"FGP2"
+        check((small and flags in (0,2)) or (magic == b"FGP1" and flags <= 3), "Unsupported light print")
         master = bool(flags & 1)
         check(not scene or flags & 2, "This PNG contains no scene")
         check(not negative or master, "Live prints only carry the editing proxy. Use a Master for full precision.")
@@ -282,8 +360,10 @@ def recover(path, negative=None, recipe=None, scene=None):
         proxy = np.empty((h, w, n, 4, 3), "u1")
         for group in range(4):
             kind, block = next(stream, (None, b""))
-            check(kind == b"fgPV" and block and block[0] == group, "Missing or misordered proxy group")
-            proxy[:, :, :, group] = unpack(block[1:], w, h, n)
+            check(kind == (b"fgPQ" if small else b"fgPV") and block and block[0] == group,
+                  "Missing or misordered proxy group")
+            decoder = unpack_compact if small else unpack
+            proxy[:, :, :, group] = decoder(block[1:], w, h, n)
         check(hashlib.sha256(proxy).digest() == proxy_sha, "Preview hash mismatch")
         grade = None
         first = next(stream, None)
@@ -319,7 +399,7 @@ def recover(path, negative=None, recipe=None, scene=None):
             with scene.open("xb") as out:
                 out.write(stage_raw)
     return dict(width=w, height=h, samples=spp, phases=n, source=identity.hex(),
-                preview=proxy_sha.hex(), grade=grade is not None, master_verified=master,
+                preview=proxy_sha.hex(), grade=grade is not None, master_verified=master, compact=small,
                 scene=hashlib.sha256(stage_raw).hexdigest() if stage_raw else None)
 
 
@@ -348,7 +428,9 @@ def main():
     pack.add_argument("negative", type=Path)
     pack.add_argument("png", type=Path)
     pack.add_argument("--scene", type=Path, help="include the full source .forge scene for this exposure")
-    pack.add_argument("--master", action="store_true", help="preserve every original float bit")
+    quality = pack.add_mutually_exclusive_group()
+    quality.add_argument("--compact", action="store_true", help="keep first, middle and last preview taps. Approximate the others")
+    quality.add_argument("--master", action="store_true", help="preserve every original float bit")
     pack.add_argument("--recipe", type=Path, help="include an existing grade and apply it to the cover")
     read = modes.add_parser("recover", help="check the print and optionally recover its contents")
     read.add_argument("png", type=Path)
@@ -370,7 +452,7 @@ def main():
             check(args.recipe.stat().st_size <= 1048576+2*plate.width*plate.height, "Unexpected recipe size")
             grade = json.loads(args.recipe.read_text(encoding="utf-8"))
             check(isinstance(grade, dict), "Expected a grade object")
-        make(plate, args.png, args.master, grade, args.scene)
+        make(plate, args.png, args.master, grade, args.scene, args.compact)
     else:
         print(json.dumps(recover(args.png, args.negative, args.recipe, args.scene), indent=2))
 

@@ -81,6 +81,51 @@ class Portable(unittest.TestCase):
         with self.png.open("rb") as f:
             return list(lp.chunks(f))
 
+    def test_compact(self):
+        for n in (5,7,9):
+            self.src.write_bytes(example(n=n))
+            plate = lp.Negative(self.src)
+            dst = self.root / ("compact%d.png" % n)
+            with contextlib.redirect_stdout(io.StringIO()):
+                lp.make(plate, dst, False, small=True)
+            result = lp.recover(dst)
+            self.assertTrue(result["compact"])
+            self.assertFalse(result["master_verified"])
+            with self.assertRaises(ValueError):
+                lp.recover(dst, self.out)
+            with dst.open("rb") as src:
+                chunks = list(lp.chunks(src))
+            raw = plate.preview()
+            for group, (kind, body) in enumerate(chunks[-4:]):
+                self.assertEqual((kind,body[0]),(b"fgPQ",group))
+                actual = lp.unpack_compact(body[1:],11,67,n)
+                ref = raw[:,:,:,group]
+                keys, sides = lp.compact_indices(n)
+                np.testing.assert_array_equal(actual[:,:,keys],ref[:,:,keys])
+                self.assertLessEqual(np.abs(actual.astype(int)-ref).max(),5)
+                for i,j in zip(sides[::2],sides[1::2]):
+                    self.assertLessEqual(np.abs(actual[:,:,i].astype(int)+actual[:,:,j]-
+                                                ref[:,:,i]-ref[:,:,j]).max(),6)
+            data = zlib.decompress(body[1:])
+            with self.assertRaisesRegex(ValueError,"difference"):
+                lp.unpack_compact(zlib.compress(data[:-1]+b"\xff"),11,67,n)
+            bad = chunks[:-1]+[(b"fgPV", body)]
+            rewrite(self.png, bad)
+            with self.assertRaises(ValueError):
+                lp.recover(self.png)
+        for n in (1,3):
+            with self.assertRaises(ValueError):
+                lp.compact_indices(n)
+        with self.assertRaises(ValueError):
+            lp.make(plate, self.out.with_suffix(".png"), True, small=True)
+
+    def test_difference_bound(self):
+        # Exercise independent colors and channels including the entire 8-bit domain.
+        samples = np.random.default_rng(42).integers(0,256,(257,73,9,3),dtype=np.uint8)
+        out = lp.unpack_compact(lp.compact(samples),73,257,9)
+        self.assertLessEqual(np.abs(samples.astype(int)-out).max(), 5)
+        np.testing.assert_array_equal(samples[:,:,[0,4,8]],out[:,:,[0,4,8]])
+
     def test_exact(self):
         grade = self.grade()
         self.pack(True, grade)

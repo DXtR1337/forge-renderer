@@ -143,13 +143,15 @@ std::string decode(const Bytes& data, std::array<u8,32>& digest) {
     std::copy_n(expected, digest.size(), digest.begin());
     return raw;
 }
-void describe(const Bytes& desc, Exposure& photo, std::array<float, 9>& times, bool& master) {
+void describe(const Bytes& desc, Exposure& photo, std::array<float, 9>& times, bool& master, bool& compact) {
     const u8* d = desc.data();
-    require(desc.size() >= 136 && word(d) == 0x31504746 && !std::memcmp(d + 72, "FGENEG1\n", 8),
-            "Expected an FGP1 exposure");
+    require(desc.size() >= 136 && !std::memcmp(d + 72, "FGENEG1\n", 8), "Expected a Forge exposure");
+    compact = word(d) == 0x32504746;
+    require(compact || word(d) == 0x31504746, "Unsupported light print");
     u32 flags = word(d + 4), spp = word(d + 88), phases = word(d + 92);
     require(flags == 2 || flags == 3, "This PNG has no embedded Forge scene");
     master = flags == 3;
+    require(!compact || (!master && phases >= 5), "Invalid compact grid");
     require(phases && (phases & 1) && phases <= 9 && spp >= phases && spp <= 4096 &&
                 desc.size() == 136 + phases * 8 + (master ? 1024 : 0),
             "Invalid exposure grid");
@@ -187,6 +189,7 @@ Exposure readExposure(const std::filesystem::path& path) {
     std::array<float, 9> times{};
     std::string raw;
     bool closed = false, firstData = false, grade = false, master = false, end = false;
+    bool compact = false;
     size_t cover = 0;
     int group = 0, strips = 0;
     Bytes data;
@@ -218,14 +221,15 @@ Exposure readExposure(const std::filesystem::path& path) {
                 firstData = true;
             } else if (tag == "fgHD") {
                 require(cover > 0, "Missing PNG data");
-                describe(data, photo, times, master);
+                describe(data, photo, times, master, compact);
             } else {
-                require((tag[0] & 32) && tag != "fgSC" && tag != "fgED" && tag != "fgRX" && tag != "fgPV",
+                require((tag[0] & 32) && tag != "fgSC" && tag != "fgED" && tag != "fgRX" &&
+                        tag != "fgPV" && tag != "fgPQ",
                         "Unexpected PNG chunk");
                 closed = firstData;
             }
         } else if (group < 4) {
-            require(tag == "fgPV" && n > 1 && data[0] == group, "Missing light layer");
+            require(tag == (compact ? "fgPQ" : "fgPV") && n > 1 && data[0] == group, "Missing light layer");
             ++group;
         } else if (raw.empty()) {
             require(tag == "fgSC", "Missing scene");

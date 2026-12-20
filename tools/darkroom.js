@@ -473,7 +473,7 @@ async function savePrint(){
   try{
     validateGrade(grade,db);
     const blob=await LightPrint.write(packet,img,grade);
-    download(blob,'forge-'+db.frame+(db.stage?'-stage':'')+(db.master?'-master':'-live')+'.png');
+    download(blob,'forge-'+db.frame+(db.stage?'-stage':'')+(db.master?'-master':db.compact?'-compact':'-live')+'.png');
     status('');
     set('message',L('Edited PNG ready. Open it again to keep working on the same exposure.',
                     'PNG jest gotowy. Otwórz go ponownie, żeby wrócić do ustawień i maski.'));
@@ -569,9 +569,11 @@ function activate(decoded,grade) {
   for(const name of ['shape','sliders','phases','looks'])q(name).replaceChildren();
   img.width=W;img.height=H;
   q('kind').classList.toggle('master',db.master);
-  set('kind',(db.master?'MASTER':'LIVE')+(db.stage?' · 3D':''));
+  set('kind',(db.master?'MASTER':db.compact?'COMPACT':'LIVE')+(db.stage?' · 3D':''));
   q('scene').hidden=!db.stage;
-  set('bundleLabel',db.master?'Master PNG':'Live PNG');
+  set('bundleLabel',db.master?'Master PNG':db.compact?'Compact PNG':'Live PNG');
+  q('kind').title=db.compact?L('First, middle and last preview samples preserved. Others approximate.',
+                               'Pierwsza, środkowa i ostatnia faza podglądu zachowane. Pozostałe są przybliżone.'):'';
   set('message','');
   q('welcome').hidden=true;
   q('bundle').hidden=q('sheet').hidden=q('footer').hidden=false;

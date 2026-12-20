@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// FGP1. Keep the master strips on disk until a full reconstruction is requested.
+// FGP1 and FGP2. Keep the master strips on disk until a full reconstruction is requested.
 'use strict';
 const LightPrint = (() => {
   const magic = [137,80,78,71,13,10,26,10];
@@ -114,11 +114,14 @@ const LightPrint = (() => {
   }
   function metadata(data,w,h) {
     const v=view(data),u=i=>v.getUint32(i,true),f=i=>v.getFloat32(i,true);
-    ensure(v.byteLength>=136 && u(0)===0x31504746 && u(4)<=3,'version');
+    ensure(v.byteLength>=136,'header');
+    const compact=u(0)===0x32504746;
+    ensure((compact && [0,2].includes(u(4))) || (u(0)===0x31504746 && u(4)<=3),'version');
     ensure(String.fromCharCode(...data.subarray(72,80))==='FGENEG1\n','negative');
     const master=!!(u(4)&1), stage=!!(u(4)&2), source=hex(data.subarray(8,40)), hash=hex(data.subarray(40,72));
     const samples=u(88),n=u(92),frame=u(96),fps=u(100),duration=f(112);
     ensure(w===u(80) && h===u(84) && u(128)===3 && u(132)===4 && !(u(104)&u(108)),'header');
+    ensure(!compact || n>=5,'compact grid');
     ensure([1,3,5,7,9].includes(n) && samples>=n && samples<=4096 && fps>=1 && fps<=1000,'samples');
     ensure(w*h*12*n<=80*1024*1024 && v.byteLength===136+8*n+(master?1024:0),'size');
     ensure(duration>=0 && duration<=1 && [116,120,124].every(i=>Math.abs(f(i))<=1e6),'camera');
@@ -130,7 +133,7 @@ const LightPrint = (() => {
     }
     ensure(poses.reduce((s,p)=>s+p.samples,0)===samples,'counts');
     const phases=poses.slice().sort((a,b)=>a.step-b.step);
-    return {width:w,height:h,samples,frame,fps,duration,source,hash,master,stage,poses,phases,
+    return {width:w,height:h,samples,frame,fps,duration,source,hash,master,stage,compact,poses,phases,
             saturation:f(116),gain:f(120),bloom:f(124),lamps:[word(u(104)),word(u(108))],
             log:Math.log1p(27*1024)};
   }
@@ -142,6 +145,38 @@ const LightPrint = (() => {
     for(let j=0,k=group*3;j<data.length;j+=3,k+=12){
       const g=data[j+1];
       raw[k]=data[j]+g;raw[k+1]=g;raw[k+2]=data[j+2]+g;
+    }
+  }
+  // Three protected time samples in pixel order. The other instants are
+  // paired, stored as a spatially predicted sum and a signed YCoCg difference.
+  function undoCompact(data,raw,w,h,n,group) {
+    const keys=[0,n>>1,n-1],sides=[];
+    for(let i=0;i<n;i++)if(!keys.includes(i))sides.push(i);
+    const pixels=w*h, pairs=sides.length>>1, base=pixels*9;
+    const stride=pixels*pairs, tail=base+3*stride;
+    const clip=x=>x<0?0:x>255?255:x;
+    const signed=x=>((x>>1)^-(x&1))*6;
+    for(let j=0;j<pixels;j++) {
+      const row=j%w===0, out=j*n*12+3*group;
+      for(let k=0;k<3;k++){
+        const i=j*9+k*3, t=out+keys[k]*12;
+        if(!row)for(let c=0;c<3;c++)data[i+c]+=data[i+c-9];
+        raw[t]=data[i]+data[i+1];raw[t+1]=data[i+1];raw[t+2]=data[i+2]+data[i+1];
+      }
+      for(let k=0;k<pairs;k++){
+        const i=base+k*pixels+j, z=tail+k*pixels+j;
+        const a=out+sides[2*k]*12, b=out+sides[2*k+1]*12;
+        ensure(data[z]<=86 && data[z+stride]<=86 && data[z+2*stride]<=86,'temporal code');
+        const co=signed(data[z]), y=signed(data[z+stride]), cg=signed(data[z+2*stride]);
+        if(!row)for(let c=0;c<3;c++)data[i+c*stride]+=data[i+c*stride-1];
+        for(let c=0;c<3;c++){
+          const total=3*((data[i+c*stride]+(c===1?0:data[i+stride]))&255);
+          ensure(total<=510,'temporal sum');
+          const delta=c===1?y+cg:(c===0?y-cg+co:y-cg-co);
+          const first=(total-delta+1)>>1;
+          raw[a+c]=clip(first);raw[b+c]=clip(total-first);
+        }
+      }
     }
   }
   function strip(rec,i,layer,y,rows){
@@ -167,7 +202,7 @@ const LightPrint = (() => {
         idat+=item.body.length;
         ensure(idat<=33554432,'size');
       }else{
-        ensure(/^[a-z][A-Za-z][A-Z][A-Za-z]$/.test(item.kind) && !['fgPV','fgRX','fgED','fgSC'].includes(item.kind),'cover');
+        ensure(/^[a-z][A-Za-z][A-Z][A-Za-z]$/.test(item.kind) && !['fgPV','fgPQ','fgRX','fgED','fgSC'].includes(item.kind),'cover');
         closed=started;
       }
       item=await next();
@@ -177,9 +212,10 @@ const LightPrint = (() => {
     const raw=new Uint8Array(w*h*n*12);
     for(let group=0;group<4;group++){
       item=await next();
-      ensure(item.kind==='fgPV' && item.body[0]===group,'layer');
+      ensure(item.kind===(db.compact?'fgPQ':'fgPV') && item.body[0]===group,'layer');
       const data=await inflate(item.body.subarray(1),raw.length/4);
-      undoPrediction(data,raw,w,n,group);
+      if(db.compact)undoCompact(data,raw,w,h,n,group);
+      else undoPrediction(data,raw,w,n,group);
       onProgress(item.end/file.size);
     }
     ensure(await digest(raw)===db.hash,'hash');

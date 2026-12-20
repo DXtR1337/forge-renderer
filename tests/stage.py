@@ -96,6 +96,17 @@ class Scene(unittest.TestCase):
         self.pack(True)
         self.assertEqual(plan(), 6)
 
+    def test_compact(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            lp.make(lp.Negative(self.negative), self.png, False, scene=self.scene, small=True)
+        self.assertTrue(lp.recover(self.png)["compact"])
+        if EXE:
+            self.assertEqual(self.invoke(), self.scene.read_bytes())
+            with self.png.open("rb") as src:
+                records = list(lp.chunks(src))
+            self.rewrite([(b"fgPV" if k == b"fgPQ" else k, v) for k,v in records])
+            self.invoke(good=False)
+
     def test_roundtrip(self):
         for master in (False, True):
             self.png = self.root / f"{master}.png"

@@ -150,7 +150,8 @@ void checkShaders(const std::filesystem::path& dir) {
     context.initialize();
     Options o;
     o.shaders = dir;
-    for (int k = 0; k < 8; ++k) {
+    constexpr int variants = 11;
+    for (int k = 0; k < variants; ++k) {
         o.path = k < 2 ? Path::Reference : k < 4 ? Path::Packed : Path::Tiles;
         o.tile = k == 5 ? 2 : k == 7 ? 8 : 4;
         o.detail = k != 1;
@@ -161,9 +162,19 @@ void checkShaders(const std::filesystem::path& dir) {
                    : k == 3         ? Effect::Embers
                    : k == 5         ? Effect::Jet
                                     : Effect::None;
+        // Exercise both optional feature macros separately and together.
+        o.countRays = k >= 9;
+        if (k == 8 || k == 10)
+            o.capture = [](int, int, int, const Stage&, const std::vector<float>&) {};
+        else
+            o.capture = {};
+        if (k == 8)
+            o.path = Path::Packed;
+        if (k == 9)
+            o.path = Path::Reference;
         Programs p;
-        p.init(o, k != 0, k > 1, k == 3 || k == 6);
-        std::cerr << "Shader variant " << k + 1 << "/8 linked\n";
+        p.init(o, k != 0, k > 1, k == 3 || k == 6 || k == 10);
+        std::cerr << "Shader variant " << k + 1 << "/" << variants << " linked\n";
     }
 }
 void render(World& world, const Options& o, bool retainHdr, const Submit& submit) {

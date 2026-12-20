@@ -592,11 +592,19 @@ function boot(){
   q('restore').onclick=()=>precision('fneg');
   q('pfm').onclick=()=>precision('pfm');
   q('bundle').onclick=savePrint;
-  q('scene').onclick=()=>{
+  q('scene').onclick=async()=>{
     if(!ready||working||!packet.scene)return;
-    download(new Blob([packet.scene],{type:'application/octet-stream'}),'forge-'+db.frame+'.forge');
-    set('message',L('Original 3D scene saved. Take the lighting grade separately as JSON.',
-                    'Oryginalna scena 3D zapisana. Ustawienia światła możesz osobno zapisać jako JSON.'));
+    begin(L('Checking 3D scene','Sprawdzam scenę 3D'));
+    try{
+      const data=await LightPrint.extract(packet);
+      download(new Blob([data],{type:'application/octet-stream'}),'forge-'+db.frame+'.forge');
+      status('');
+      set('message',L('Original 3D scene verified. Save the lighting grade separately as JSON.',
+                      'Scena 3D sprawdzona. Ustawienia światła możesz osobno zapisać jako JSON.'));
+    }catch{
+      status(L('Scene verification failed. Check the original file.',
+               'Weryfikacja sceny nie powiodła się. Sprawdź oryginalny plik.'),true);
+    }finally{lock(false);}
   };
   addEventListener('dragover',e=>{e.preventDefault();document.body.classList.add('drag');});
   addEventListener('dragleave',e=>{if(!e.relatedTarget)document.body.classList.remove('drag');});

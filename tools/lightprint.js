@@ -187,7 +187,9 @@ const LightPrint = (() => {
     if(db.stage){
       item=await next();
       ensure(item.kind==='fgSC','missing scene');
-      scene=await unpackStage(item.body);
+      // The PNG CRC was checked by scan(). Hold only a file slice while grading.
+      ensure(item.body.length>=48 && view(item.body).getUint32(0,true)===0x31534746,'stage tag');
+      scene=file.slice(item.start+8,item.end-4);
     }
     const core=file.slice(start,item.end);
     item=await next();
@@ -307,5 +309,9 @@ const LightPrint = (() => {
     for(let i=0;i<rgb.length;i+=step) reverse.set(rgb.subarray(i,i+step),rgb.length-step-i);
     return new Blob([header,reverse],{type:'application/octet-stream'});
   }
-  return {open,write,restore,develop,pfm};
+  async function extract(packet) {
+    ensure(packet.scene && packet.scene.size<=33554432,'scene');
+    return unpackStage(new Uint8Array(await packet.scene.arrayBuffer()));
+  }
+  return {open,write,restore,develop,pfm,extract};
 })();

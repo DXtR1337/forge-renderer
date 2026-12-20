@@ -167,7 +167,12 @@ class Scene(unittest.TestCase):
             self.assertEqual(self.invoke(), self.scene.read_bytes())
         scene = records[-1][1]
         bad = scene[:8]+bytes(4)+scene[12:]
-        for case in (records[:pos]+insert+[(b"IDAT", zlib.compress(b""))]+records[pos:],
+        # Recompute the PNG checksum but damage only the stored SHA-256.
+        wrong_hash = scene[:16]+bytes([scene[16]^1])+scene[17:]
+        for case in (records[:pos]+[(b"a2Cd", b"")]+records[pos:],
+                     records[:pos]+[(b"abcd", b"")]+records[pos:],
+                     records[:-1]+[(b"fgSC", wrong_hash)],
+                     records[:pos]+insert+[(b"IDAT", zlib.compress(b""))]+records[pos:],
                      records[:-1], records+records[-1:], records[:-1]+[(b"fgSC", bad)],
                      records[:pos]+records[-1:]+records[pos:]):
             self.rewrite(case)
@@ -175,6 +180,14 @@ class Scene(unittest.TestCase):
                 lp.recover(self.png)
             if EXE:
                 self.invoke(good=False)
+
+    def test_maximum_grid(self):
+        times = [1., .98, 1.02, .96, 1.04, .94, 1.06, .92, 1.08]
+        times = list(map(float, np.asarray(times,dtype="<f4")))
+        data = source(times)
+        packed = stage.encode(data,times)
+        self.assertEqual(stage.HEADER.unpack_from(packed)[3],stage.MAX_SPANS)
+        self.assertEqual(stage.decode(packed,times),data)
 
 
 if __name__ == "__main__":

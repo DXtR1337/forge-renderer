@@ -59,7 +59,7 @@ Each shutter phase gets its own camera, geometry, lights and acceleration struct
 
 ## Build from source
 
-Use a C++17 compiler and CMake 3.20 or newer. A system OpenGL driver supplies the API. On Ubuntu, install `build-essential cmake libegl1 libegl-mesa0 libgl1-mesa-dri` for the Mesa path. On Windows, install the Visual Studio C++ desktop tools with the Windows SDK.
+Use a C++17 compiler and CMake 3.20 or newer. A system OpenGL driver supplies the API. On Ubuntu, install `build-essential cmake libssl-dev libegl1 libegl-mesa0 libgl1-mesa-dri` for the Mesa path. On Windows, install the Visual Studio C++ desktop tools with the Windows SDK.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release

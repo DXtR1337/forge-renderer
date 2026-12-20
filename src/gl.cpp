@@ -155,11 +155,13 @@ void Context::initialize() {
     const int images = limit(GL_MAX_IMAGE_UNITS), inCompute = limit(GL_MAX_COMPUTE_IMAGE_UNIFORMS);
     const int bindings = limit(GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS);
     const int blocks = limit(GL_MAX_COMPUTE_SHADER_STORAGE_BLOCKS);
+    const int uniformBytes = limit(GL_MAX_UNIFORM_BLOCK_SIZE);
     computeImages = std::min(images, inCompute);
     std::cerr << "Image units " << images << " (compute " << inCompute << ") | SSBO bindings " << bindings
-              << " (compute " << blocks << ") | compute UBOs " << limit(GL_MAX_COMPUTE_UNIFORM_BLOCKS) << "\n";
+              << " (compute " << blocks << ") | compute UBOs " << limit(GL_MAX_COMPUTE_UNIFORM_BLOCKS)
+              << " | max UBO " << uniformBytes << " bytes\n";
     if (std::min(bindings, blocks) < 7 || computeImages < 5 || limit(GL_MAX_COMPUTE_TEXTURE_IMAGE_UNITS) < 16 ||
-        limit(GL_MAX_COMPUTE_UNIFORM_BLOCKS) < 1 || limit(GL_MAX_UNIFORM_BLOCK_SIZE) < int(sizeof(Stage)))
+        limit(GL_MAX_COMPUTE_UNIFORM_BLOCKS) < 1 || uniformBytes < int(sizeof(Stage)))
         throw runtime_error("Insufficient compute shader bindings");
     maxTexture = limit(GL_MAX_TEXTURE_SIZE);
     maxLayers = limit(GL_MAX_ARRAY_TEXTURE_LAYERS);

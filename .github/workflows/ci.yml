@@ -31,7 +31,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libegl1 libegl-mesa0 libgl1-mesa-dri ffmpeg
+          sudo apt-get install -y --no-install-recommends libssl-dev libegl1 libegl-mesa0 libgl1-mesa-dri ffmpeg
       - name: Exercise floating-point prints
         run: |
           python -m pip install --only-binary=:all: "numpy>=1.23,<3"

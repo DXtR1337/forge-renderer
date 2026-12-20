@@ -12,7 +12,7 @@ HEADER = struct.Struct("<4sIII32s")
 SPAN = struct.Struct("<4I")
 MAX_RAW = 64 << 20
 MAX_BODY = 32 << 20
-MAX_SPANS = 30
+MAX_SPANS = 3 * (1 + 9)  # header, vertices and faces for the set and each pose
 
 
 def mesh_spans(data, times):

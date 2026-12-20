@@ -4,7 +4,15 @@
 #include <cstring>
 #include <fstream>
 #include <memory>
-#include <sstream>
+#include <streambuf>
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <bcrypt.h>
+#else
+#include <openssl/evp.h>
+#endif
 
 namespace forge {
 namespace {
@@ -21,6 +29,36 @@ template <typename T = u32> T word(const u8* b) {
     std::memcpy(&value, b, sizeof(T));
     return value;
 }
+// Integrity of the stored bytes. The digest is part of the untrusted file,
+// so it does not authenticate the publisher.
+void verifyScene(u8* data, u32 count, const u8* expected) {
+    u8 digest[32]{};
+#ifdef _WIN32
+    BCRYPT_ALG_HANDLE algorithm{};
+    require(BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0) >= 0,
+            "SHA-256 unavailable");
+    auto status = BCryptHash(algorithm, nullptr, 0, data, count, digest, sizeof(digest));
+    BCryptCloseAlgorithmProvider(algorithm, 0);
+    require(status >= 0, "Stage SHA-256 calculation failed");
+#else
+    unsigned size = 0;
+    require(EVP_Digest(data, count, digest, &size, EVP_sha256(), nullptr) == 1 && size == sizeof(digest),
+            "Stage SHA-256 calculation failed");
+#endif
+    require(std::memcmp(digest, expected, sizeof(digest)) == 0, "Stage SHA-256 mismatch");
+}
+struct InputView final : std::streambuf {
+    explicit InputView(std::string& data) {
+        setg(data.data(), data.data(), data.data()+data.size());
+    }
+};
+bool validTag(const u8* tag) {
+    for (int i = 0; i < 4; ++i)
+        if ((tag[i] | 32) < 'a' || (tag[i] | 32) > 'z')
+            return false;
+    return !(tag[2] & 32);
+}
+
 struct Reader {
     const Bytes& data;
     size_t cursor = 0;
@@ -39,7 +77,7 @@ std::string decode(const Bytes& data) {
     require(in.next() == 0x31534746, "Expected FGS1 scene");
     u32 bytes = in.next(), check = in.next(), spans = in.next();
     require(bytes && bytes <= (64u << 20) && bytes % 4 == 0 && spans && spans <= 30, "Invalid stage size");
-    in.take(32); // SHA-256 is additionally checked by the browser and the Python reader.
+    const auto* expected = in.take(32);
     std::string raw(bytes, '\0');
     auto* out = reinterpret_cast<u8*>(raw.data());
     u32 p = 0;
@@ -84,6 +122,7 @@ std::string decode(const Bytes& data) {
     }
     require(p == bytes / 4 && in.cursor == data.size(), "Incomplete or trailing stage spans");
     require(~pngCrc(out, bytes, ~0u) == check, "Scene CRC mismatch");
+    verifyScene(out, bytes, expected);
     return raw;
 }
 void describe(const Bytes& desc, Exposure& photo, std::array<float, 9>& times, bool& master) {
@@ -136,6 +175,7 @@ Exposure readExposure(const std::filesystem::path& path) {
     for (int index = 0; index < 12288; ++index) {
         read(prefix, 8);
         const u32 n = be(prefix);
+        require(validTag(prefix + 4), "Invalid PNG chunk name");
         const std::string tag(reinterpret_cast<char*>(prefix + 4), 4);
         require(n <= (32u << 20), "Oversized PNG chunk");
         data.resize(n);
@@ -183,7 +223,8 @@ Exposure readExposure(const std::filesystem::path& path) {
     require(!master || strips == 4 * photo.shutter * ((photo.height + 63) / 64), "Incomplete Master");
     // Parse all poses before opening an output file. Enforce one exposure, even
     // when the consumer will export just the central pose.
-    std::istringstream in(raw, std::ios::binary);
+    InputView view(raw);
+    std::istream in(&view);
     auto& world = photo.world;
     world = readStream(in);
     validateMesh(world.fixed, world.materials.size());

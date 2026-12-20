@@ -14,6 +14,12 @@ endif()
 
 add_library(forge_core STATIC src/bvh.cpp src/eclipse.cpp src/scene.cpp src/stream.cpp src/image.cpp src/print.cpp src/obj.cpp)
 target_compile_features(forge_core PUBLIC cxx_std_17)
+if(WIN32)
+  target_link_libraries(forge_core PRIVATE bcrypt)
+else()
+  find_package(OpenSSL 1.1.1 REQUIRED COMPONENTS Crypto)
+  target_link_libraries(forge_core PRIVATE OpenSSL::Crypto)
+endif()
 target_include_directories(forge_core PUBLIC src)
 option(FORGE_AVX2 "Build an optional SIMD BVH builder with runtime CPU dispatch" ON)
 if(FORGE_AVX2 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64|x64|X86_64)$"

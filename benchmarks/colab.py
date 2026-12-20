@@ -70,6 +70,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run", action="store_true", help="opt in to build, test and time on a remote GPU")
     parser.add_argument("--stage-egl", action="store_true", help="stage pinned NVIDIA EGL files only if missing")
+    parser.add_argument("--oidn-lib", type=Path, help="trusted OIDN 2 library for orbit and horizon")
     parser.add_argument("--work", type=Path, default=ROOT / "tmp-colab", help="path to a new directory")
     parser.add_argument("--build-only", action="store_true", help="stop after the GL preflight and tests")
     source = parser.add_mutually_exclusive_group()
@@ -86,7 +87,12 @@ def main():
     python = [sys.executable, "-B", "-u"]
     task = [*python, ROOT / "benchmarks/tune.py", "--rounds", args.rounds, "--frames", args.frames,
             "--sweeps", *args.sweeps]
+    if args.oidn_lib:
+        task.extend(["--oidn-lib", args.oidn_lib.absolute()])
     invoke(*task)
+    if args.run and not args.build_only and any(k in ("orbit", "horizon") for k in args.sweeps):
+        if not args.oidn_lib or not args.oidn_lib.is_file():
+            raise ValueError("Supply --oidn-lib with a trusted CUDA-capable OIDN 2 library")
     if not args.run:
         print("Plan only. Use --run inside the GPU runtime to start.")
         return
@@ -104,7 +110,7 @@ def main():
     if args.build_only:
         return
     fixture = args.fixture.resolve() if args.fixture else base / "meridian.forge"
-    if args.sweeps != ["motion"]:
+    if any(s not in ("motion", "paired", "orbit", "horizon") for s in args.sweeps):
         if args.fetch_fixture:
             fetch(FIXTURE, fixture, FIXTURE_SHA)
         elif not args.fixture:

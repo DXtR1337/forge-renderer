@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Paired, same-device Forge experiments. Default action just prints the plan."""
 import argparse
+import copy
 from hashlib import sha256
 import json
 import math
@@ -10,13 +11,14 @@ import re
 import shutil
 from statistics import median
 import subprocess as sp
+import sys
 import tempfile
 import time
 
 from candidates import ROOT, SHADERS, TRIALS, generate
 
 
-# One knob per row, plus two explicitly named combinations.
+# Individual changes and named combinations.
 FLAGS = {
     "base": [],
     "ring": ["--upload", "ring"],
@@ -25,6 +27,12 @@ FLAGS = {
     "batched": ["--batch", "auto", "--flush", "phase"],
     "buffered": ["--batch", "auto", "--flush", "phase", "--upload", "ring"],
     "refit": ["--refit"],
+    "refit-phase": ["--refit", "--flush", "phase"],
+    "refit-auto": ["--refit", "--flush", "phase", "--batch", "auto"],
+    "refit-ring": ["--refit", "--flush", "phase", "--upload", "ring"],
+    "refit-group": ["--refit", "--flush", "phase", "--upload", "ring", "--batch", "auto"],
+    "full": [],
+    "refit-full": ["--refit"],
     "hub": ["--static-hub"],
     "refit-hub": ["--refit", "--static-hub"],
     "all": ["--refit", "--static-hub", "--batch", "auto", "--flush", "phase", "--upload", "ring"],
@@ -34,8 +42,14 @@ FLAGS = {
 }
 MOTION = ["base", "ring", "phase", "auto", "batched", "buffered", "refit", "hub", "refit-hub", "all"]
 SUBMIT = ["base", "ring", "phase", "auto", "batched", "buffered", "batch4", "batch16"]
+SHUTTER = ["base", "phase", "refit-phase", "refit-auto", "refit-ring", "refit-group", "full", "refit-full"]
+CUTS = {"orbit": (250, 120, "meridian", "none"), "horizon": (480, 360, "eclipse", "horizon")}
+PROCEDURAL = {"motion", "paired"}
 SWEEPS = {
     # width, height, samples, phases, strip height, baseline, alternatives
+    "paired": (320, 180, 25, 5, 48, "base", SHUTTER),
+    "orbit": (512, 288, 60, 5, 72, "base", SHUTTER),
+    "horizon": (512, 288, 60, 5, 72, "base", SHUTTER),
     "motion": (320, 180, 25, 5, 48, "base", MOTION),
     "submit": (512, 288, 12, 1, 64, "base", SUBMIT),
     "shader": (512, 288, 12, 1, 288, "base", ["base", "branch", "early", "static", "split", "old-mask"]),
@@ -92,8 +106,28 @@ def tests(sweep):
     return sorted({shader(n) for n in SWEEPS[sweep][-1]})
 
 
+def first_frame(sweep):
+    return CUTS[sweep][0] if sweep in CUTS else 95
+
+
+def study_input(exe, sweep, frames, dest):
+    """Use the original per-phase camera editor. No FFmpeg process or video output."""
+    sys.path.insert(0, str(ROOT / "examples"))
+    from reel import fill
+    start, cut, scene, _ = CUTS[sweep]
+    index = start if scene == "meridian" else start - cut
+    offset = cut / 60 if scene == "meridian" else 0
+    source = dest.with_name("source.forge")
+    sp.run([exe, "export", "--scene", scene, "--start", str(index), "--fps", "60", "--shutter", "5",
+            "--frames", str(frames), "--out", source], capture_output=True, check=True, timeout=120)
+    with source.open("rb") as src, dest.open("xb") as out:
+        fill(src, out, sweep, offset, frames, 5)
+
+
 def settings(sweep, name, frames):
     w, h, samples, phases, strip, _, _ = SWEEPS[sweep]
+    if name in ("full", "refit-full"):
+        strip = h
     opts = flags(sweep, name)
     size = int(opts[opts.index("--batch")+1]) if "--batch" in opts and "auto" not in opts else 1
     if "auto" in opts:
@@ -101,8 +135,8 @@ def settings(sweep, name, frames):
     size = min(size, samples // phases)
     launches = phases * math.ceil(h/strip) * math.ceil(samples/phases/size)
     flushes = phases if "phase" in opts else (launches if strip < h else 0) + (phases if phases > 1 else 0)
-    config = dict(width=w, height=h, spp=samples, shutter=phases, requested=frames, start=95,
-                  path="packed", tile=0, filter="guided" if sweep == "motion" else "off",
+    config = dict(width=w, height=h, spp=samples, shutter=phases, requested=frames, start=first_frame(sweep),
+                  path="packed", tile=0, filter="guided" if sweep in PROCEDURAL else "cuda" if sweep in CUTS else "off",
                   upload="ring" if "ring" in opts else "driver", flush="phase" if "phase" in opts else "default",
                   refit="--refit" in opts, static_hub="--static-hub" in opts)
     expected = dict(batch=size, rows=strip, dispatches=launches, flushes=flushes,
@@ -134,14 +168,16 @@ def compare(path, prior, bpp, size):
 
 
 def measure(args, sweep, label, n, trial, folder, references, device):
-    config, _ = settings(sweep, label, n)
+    config, counts = settings(sweep, label, n)
     w, h = config["width"], config["height"]
     with tempfile.TemporaryDirectory(prefix="tmp-shot-", dir=folder) as temp:
         dest = Path(temp)
-        scene = ["--scene", "meridian"] if sweep == "motion" else ["--input", args.fixture]
+        scene = ["--scene", "meridian"] if sweep in PROCEDURAL else ["--input", args.fixture]
+        if sweep in CUTS:
+            scene += ["--fps", "60", "--effect", CUTS[sweep][3], "--oidn-lib", args.oidn_lib]
         command = [args.forge, "render", "--shaders", folder / shader(label) / "shaders", *scene,
-                   "--start", 95, "--frames", n, "--width", w, "--height", h, "--spp", config["spp"],
-                   "--shutter", config["shutter"], "--rows", SWEEPS[sweep][4], "--path", "packed",
+                   "--start", config["start"], "--frames", n, "--width", w, "--height", h, "--spp", config["spp"],
+                   "--shutter", config["shutter"], "--rows", counts["rows"], "--path", "packed",
                    "--filter", config["filter"], "--out", "out.rgba", "--sums", "out.f32", "--audit",
                    "--stats-json", "info.json", *flags(sweep, label)]
         begin = time.perf_counter()
@@ -182,13 +218,19 @@ def run(args, sweep, output):
     if args.device:
         require(args.device.lower() in device[0].lower(), "requested adapter")
     keys = tests(sweep)
+    args = copy.copy(args)
     with tempfile.TemporaryDirectory(prefix="tmp-forge-tune-", dir=output.parent) as temp:
         folder = Path(temp).resolve()
         generate(folder, keys)
+        if sweep in CUTS:
+            args.fixture = folder / "cameras.forge"
+            study_input(args.forge, sweep, args.frames, args.fixture)
 
         def fingerprint():
             return dict(exe=digest(args.forge), rays=digest(args.rays), source=sources(),
-                        fixture=digest(args.fixture) if sweep != "motion" else None,
+                        fixture=digest(args.fixture) if sweep not in PROCEDURAL else None,
+                        camera=digest(ROOT / "examples/reel.py") if sweep in CUTS else None,
+                        oidn=digest(args.oidn_lib) if sweep in CUTS else None,
                         shaders=hashes(folder, keys))
 
         before = fingerprint()
@@ -229,7 +271,9 @@ def verify(data):
     files = data["files"]
     require(valid_sha(files["exe"]) and valid_sha(files["rays"]), "binary IDs")
     require(all(valid_sha(x) for x in files["source"].values()), "source IDs")
-    require(files["fixture"] is None if sweep == "motion" else valid_sha(files["fixture"]), "scene ID")
+    require(files["fixture"] is None if sweep in PROCEDURAL else valid_sha(files["fixture"]), "scene ID")
+    if sweep in CUTS:
+        require(valid_sha(files["camera"]) and valid_sha(files["oidn"]), "camera and filter IDs")
     keys = tests(sweep)
     require(set(data["rays"]) == set(files["shaders"]) == set(keys), "trial set")
     for key in keys:
@@ -250,7 +294,7 @@ def verify(data):
         require(math.isfinite(job["process_ms"]) and job["process_ms"] > 0, "wall time")
         cfg, counts = settings(sweep, label, n)
         for pos, row in enumerate(job["frames"]):
-            frame = 95 + pos
+            frame = first_frame(sweep) + pos
             require(row["frame"] == frame and all(row[k] == v for k, v in counts.items()), "frame counters")
             require(all(math.isfinite(row[t]) and row[t] >= 0 for t in TIMES), "timings")
             require(row["cpu_pose_ms"] >= row["cpu_build_ms"] and row["upload_ms"] >= row["fence_wait_ms"],
@@ -297,6 +341,7 @@ def main():
     parser.add_argument("--forge", type=Path, default=Path("build/forge"))
     parser.add_argument("--rays", type=Path, default=Path("build/forge_rays"))
     parser.add_argument("--fixture", type=Path, default=Path("benchmarks/native/meridian.forge"))
+    parser.add_argument("--oidn-lib", type=Path, help="trusted OIDN 2 library for orbit and horizon")
     parser.add_argument("--device", help="require a substring of GL_RENDERER")
     parser.add_argument("--output", type=Path, default=ROOT / "benchmarks/tmp-tuning")
     parser.add_argument("--rounds", type=int, choices=range(2, 13, 2), default=4)
@@ -310,7 +355,11 @@ def main():
     if args.run:
         args.forge, args.rays, args.fixture = (x.resolve() for x in (args.forge, args.rays, args.fixture))
         require(args.forge.is_file() and args.rays.is_file(), "build with FORGE_GPU_TESTS=ON")
-        require(args.sweeps == ["motion"] or args.fixture.is_file(), "provide the six-pose Meridian input")
+        if any(s in CUTS for s in args.sweeps):
+            require(args.oidn_lib and args.oidn_lib.is_file(), "supply an OIDN library for CUDA")
+            args.oidn_lib = args.oidn_lib.absolute()
+        if any(s not in PROCEDURAL and s not in CUTS for s in args.sweeps):
+            require(args.fixture.is_file(), "provide the six-pose Meridian input")
         args.output.mkdir(exist_ok=True, parents=True)
         require(all(not (args.output / (s + ".json")).exists() for s in args.sweeps), "new reports")
     for name in args.sweeps:

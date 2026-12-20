@@ -62,10 +62,10 @@ def inspect(browser, url, output, width, stock):
                     if(rows.length!==p.rounds*(k==='process_ms'?1:p.frames-1))throw Error('table');
                     if(by('plot').querySelectorAll('circle').length!==rows.length)throw Error('plot');
                     if(!widthOK())throw Error('overflow '+trial+'/'+k);
-                    const sorted=Array.from(rows,r=>Number(r.cells[k==='process_ms'?2:3].innerText)).sort((a,b)=>a-b);
+                    const sorted=Array.from(rows,r=>Number(r.cells[k==='process_ms'?2:3].textContent)).sort((a,b)=>a-b);
                     const half=sorted.length/2,expected=(sorted[half]+sorted[half-1])/2;
                     const shown=Number(by('valueA').textContent);
-                    if(!Number.isFinite(shown) || Math.abs(shown-expected)>.0501)throw Error('median');
+                    if(!Number.isFinite(shown) || Math.abs(shown-expected)>.0501)throw Error('median '+trial+' '+k+' '+shown+' vs '+expected);
                     results.push(shown);
                 }
             }

@@ -16,6 +16,21 @@ bool flatSlabs(float z) {
     return face && miss && reachable && opposite;
 }
 
+// Supply representative legal reciprocal errors directly to the production
+// predicate. No assumption about rounding on the device running this test.
+bool closeSlabs() {
+    Node box = Node(vec3(.4519999921321869, 0., 0.), 0, vec3(1., .45233601331710815, 1.), 0);
+    vec3 inv = vec3(2.2123899459838867, 2.210745334625244, 1.3);
+    float shortEnd = uintBitsToFloat(0x3f800001u);
+    bool tangent = bound(box, vec3(0.), inv, vec3(0.), 2.) < INF;
+    bool clipped = bound(box, vec3(0.), inv, vec3(0.), shortEnd) < INF;
+    bool prior = bound(box, vec3(0.), inv, vec3(0.), .9999) == INF;
+    box.lo = vec3(INF, -1., -1.);
+    box.hi = vec3(INF+2., 1., 1.);
+    bool cap = bound(box, vec3(0.), vec3(1.,1.e7,1.e7), vec3(0.), INF) < INF;
+    return tangent && clipped && prior && cap;
+}
+
 void main() {
     ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
     if (any(greaterThanEqual(pixel, imageSize(accum))))
@@ -28,6 +43,6 @@ void main() {
     bool shadow = blocked(origin, dir, 4.);
     bool before = blocked(origin, dir, 1.);
     bool halfOpen = unitRandom(0xffffffffu) < 1. && unitRandom(0u) == 0.;
-    bool checks = halfOpen && flatSlabs(dir.x == 0. ? dir.x : 0.);
+    bool checks = halfOpen && closeSlabs() && flatSlabs(dir.x == 0. ? dir.x : 0.);
     imageStore(accum, pixel, vec4(h.i < 0 ? -1. : h.t, float(shadow), float(before), float(checks)));
 }

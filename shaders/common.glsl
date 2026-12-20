@@ -186,6 +186,11 @@ float bound(Node b, vec3 p, vec3 iv, vec3 padding, float end) {
     vec3 t0 = min(l, r) - padding;
     vec3 t1 = max(l, r) + padding;
     float tn = max(t0.x, max(t0.y, t0.z)), tf = min(t1.x, min(t1.y, t1.z));
-    // Expand the far bound for roundoff on nearly coincident faces.
-    return tf + abs(tf) * 4.768372e-7 >= max(tn, .00005) && tn < end ? tn : INF;
+    // Round both predicates outward. Padding tf alone cannot fix a rounded-up
+    // entry at the current hit distance. See tests/slabs.py for the FP32 model.
+    const float pad = 9. / 16777216.;
+    float lo = tn - abs(tn) * pad, hi = tf + abs(tf) * pad;
+    // Keep the original child order. Only entries in the tiny upper guard
+    // region need clamping to avoid looking like the 1e6 miss sentinel.
+    return hi >= max(lo, .00005) && lo < end ? min(tn, 999999.9375) : INF;
 }

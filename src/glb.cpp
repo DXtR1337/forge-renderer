@@ -341,7 +341,7 @@ struct BinaryScene {
 };
 } // namespace
 
-void writeGlb(std::ostream& out, World& world, const Options& o) {
+void writeGlb(std::ostream& out, World& world, const Options& o, bool recordedTime) {
     if (o.frames > 121 || (o.shutter > 1 && o.frames > 1))
         throw runtime_error("Use one exposure or up to 121 one-phase animation frames for GLB");
     validateAssets(world);
@@ -365,7 +365,9 @@ void writeGlb(std::ostream& out, World& world, const Options& o) {
              std::memcmp(p.moving.faces.data(), m.faces.data(), m.faces.size() * sizeof(Face))) ||
             p.stage.rows[8].xyz.z != poses[0].stage.rows[8].xyz.z)
             throw runtime_error("GLB requires stable topology and light count");
-        times.push_back(sec);
+        // A Stage can carry nonuniform subframes, including a retimed exposure.
+        // Generated shots and explicit retiming use the requested frame grid.
+        times.push_back(recordedTime ? double(p.stage.rows[8].xyz.x) : sec);
     }
     BinaryScene glb;
     glb.begin(times);

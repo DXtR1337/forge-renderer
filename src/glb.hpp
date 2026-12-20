@@ -2,5 +2,5 @@
 #pragma once
 #include "renderer.hpp"
 namespace forge {
-void writeGlb(std::ostream&, World&, const Options&);
+void writeGlb(std::ostream&, World&, const Options&, bool recordedTime);
 }

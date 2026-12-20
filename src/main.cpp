@@ -531,10 +531,11 @@ int run(const std::vector<string>& args) {
         world = c.scene == "eclipse" ? eclipse() : c.staticHub ? meridianStaticHub() : meridian();
     reframe(world, c.orbit, c.distance);
     if (c.action == "export") {
-        if (c.out.extension()==".glb") {
-            std::ostringstream data(std::ios::binary);
-            writeGlb(data,world,o);
-            save(c.out,[&](std::ostream& out){out<<data.str();});
+        if (c.out.extension() == ".glb") {
+            std::stringstream data(std::ios::binary | std::ios::in | std::ios::out);
+            bool original = photo && !c.given.count("--fps") && !c.given.count("--exposure");
+            writeGlb(data, world, o, original);
+            save(c.out, [&](std::ostream& out) { out << data.rdbuf(); });
             return 0;
         }
         save(c.out, [&](std::ostream& out) {

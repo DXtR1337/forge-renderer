@@ -34,6 +34,10 @@ class Tuning(unittest.TestCase):
                 settings, counts = tune.settings(sweep, name, 4)
                 self.assertGreaterEqual(counts["dispatches"], settings["shutter"])
                 self.assertGreaterEqual(counts["batch"], 1)
+                requested = tune.dispatch_rows(counts["rows"])
+                self.assertEqual(requested % 8, 0)
+                self.assertEqual(min(settings["height"], requested), counts["rows"])
+        self.assertEqual(tune.dispatch_rows(180), 184)
 
     def test_reports(self):
         sha = "1" * 64

@@ -21,6 +21,7 @@ from candidates import ROOT, SHADERS, TRIALS, generate
 # Individual changes and named combinations.
 FLAGS = {
     "base": [],
+    "separate": ["--split-attributes"],
     "ring": ["--upload", "ring"],
     "phase": ["--flush", "phase"],
     "auto": ["--batch", "auto"],
@@ -44,9 +45,16 @@ MOTION = ["base", "ring", "phase", "auto", "batched", "buffered", "refit", "hub"
 SUBMIT = ["base", "ring", "phase", "auto", "batched", "buffered", "batch4", "batch16"]
 SHUTTER = ["base", "phase", "refit-phase", "refit-auto", "refit-ring", "refit-group", "full", "refit-full"]
 CUTS = {"orbit": (250, 120, "meridian", "none"), "horizon": (480, 360, "eclipse", "horizon")}
-PROCEDURAL = {"motion", "paired"}
+PROCEDURAL = {"motion", "paired", "geometry-motion"}
+# The geometry branch has a different native interface. Share only its report reader.
+LAYOUT_REPORTS = {
+    "geometry": (512, 288, 12, 1, 288, "base", ["base", "separate"]),
+    "geometry64": (512, 288, 64, 1, 288, "base", ["base", "separate"]),
+    "geometry-motion": (320, 180, 25, 5, 48, "base", ["base", "separate"]),
+}
 SWEEPS = {
     # width, height, samples, phases, strip height, baseline, alternatives
+    **LAYOUT_REPORTS,
     "paired": (320, 180, 25, 5, 48, "base", SHUTTER),
     "orbit": (512, 288, 60, 5, 72, "base", SHUTTER),
     "horizon": (512, 288, 60, 5, 72, "base", SHUTTER),
@@ -144,6 +152,11 @@ def settings(sweep, name, frames):
     return config, expected
 
 
+def dispatch_rows(rows):
+    # The CLI accepts workgroup multiples. The renderer reports the clamped height.
+    return (rows + 7) // 8 * 8
+
+
 def checked_report(info, config, device):
     require(info["format"] == 1 and info["complete"] is True and info["written"] == config["requested"],
             "completed frame list")
@@ -177,7 +190,7 @@ def measure(args, sweep, label, n, trial, folder, references, device):
             scene += ["--fps", "60", "--effect", CUTS[sweep][3], "--oidn-lib", args.oidn_lib]
         command = [args.forge, "render", "--shaders", folder / shader(label) / "shaders", *scene,
                    "--start", config["start"], "--frames", n, "--width", w, "--height", h, "--spp", config["spp"],
-                   "--shutter", config["shutter"], "--rows", counts["rows"], "--path", "packed",
+                   "--shutter", config["shutter"], "--rows", dispatch_rows(counts["rows"]), "--path", "packed",
                    "--filter", config["filter"], "--out", "out.rgba", "--sums", "out.f32", "--audit",
                    "--stats-json", "info.json", *flags(sweep, label)]
         begin = time.perf_counter()
@@ -337,7 +350,7 @@ def main():
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--run", action="store_true", help="actually launch hardware tests")
     action.add_argument("--verify", nargs="+", type=Path, help="check saved JSON without opening GL")
-    parser.add_argument("--sweeps", choices=SWEEPS, nargs="+", default=["motion", "submit", "shader"])
+    parser.add_argument("--sweeps", choices=[s for s in SWEEPS if s not in LAYOUT_REPORTS], nargs="+", default=["motion", "submit", "shader"])
     parser.add_argument("--forge", type=Path, default=Path("build/forge"))
     parser.add_argument("--rays", type=Path, default=Path("build/forge_rays"))
     parser.add_argument("--fixture", type=Path, default=Path("benchmarks/native/meridian.forge"))

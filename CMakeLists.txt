@@ -60,6 +60,7 @@ if(BUILD_TESTING)
   set_tests_properties(reject_bad_options PROPERTIES WILL_FAIL TRUE)
   find_package(Python3 3.9 QUIET COMPONENTS Interpreter)
   if(Python3_Interpreter_FOUND)
+    add_test(NAME timing_reports COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/tune.py")
     add_test(NAME inspect_scene COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/inspect_scene.py")
     add_test(NAME cli COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli.py"
              "$<TARGET_FILE:forge>" "${PROJECT_VERSION}")

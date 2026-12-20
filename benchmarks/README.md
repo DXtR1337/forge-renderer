@@ -15,6 +15,8 @@ The final job in the archived campaign was stopped before the first image was sa
 
 The [browser lighting experiment](../docs/hybrid.md) adds an optional preview path on a separate machine. It uses a different rotation, with no Blender processes.
 
+[Run paired Forge experiments on a GPU notebook](tuning.md) for phase timings, transfer bytes, shader controls and HDR comparisons.
+
 ## What runs
 
 | Path | Integration and output |

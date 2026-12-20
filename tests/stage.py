@@ -82,7 +82,7 @@ class Scene(unittest.TestCase):
             self.png = self.root / f"{master}.png"
             self.pack(master)
         def plan():
-            shots = [{"scene":f"{key}.png","frames":3} for key in (False,True)]
+            shots = [{"scene":f"{key}.png","frames":3} for key in (False,self.png.stem)]
             task = subprocess.run([EXE, "plan", "-"], cwd=self.root, timeout=15,
                                   capture_output=True, input=json.dumps({"shots":shots}).encode())
             self.assertEqual(task.returncode, 0, task.stderr)
@@ -92,6 +92,7 @@ class Scene(unittest.TestCase):
         data = bytearray(self.scene.read_bytes())
         struct.pack_into("<f", data, 32+64+8+128*48, .625)
         self.scene.write_bytes(data)
+        self.png = self.root / "moved.png"
         self.pack(True)
         self.assertEqual(plan(), 6)
 

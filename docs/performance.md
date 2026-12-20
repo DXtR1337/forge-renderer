@@ -2,6 +2,29 @@
 
 The [benchmark](../tools/benchmark.py) renders the same moving shot through several kernels. It compares raw pixel buffers before timing a separate render. A mode with different pixels gets a failing exit status and no speedup in the JSON report.
 
+## GeForce GTX 1080 results
+
+Measured on Windows x64, NVIDIA driver 582.66, AMD Ryzen 7 9800X3D, MSVC 19.44 Release. The [measured source](https://github.com/DXtR1337/forge-renderer/tree/22772219c51bd76373aac05e4ac2d542c8c277e8) uses the same OpenGL 4.5 shaders as the release. Each run uses **800 × 450, 12 paths per pixel, 3 shutter phases and the guided filter**. The gallery stills have a separate, higher-quality preset.
+
+| Scene | Mode | Median trace | Median frame | Frame p95 | Sum of frames | Process total | Frame speedup |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Meridian | reference | 1607.6 ms | 1627.6 ms | 1974.7 ms | 26.681 s | 34.671 s | 1.00× |
+| | packed-local | 1792.3 ms | 1815.2 ms | 2116.2 ms | 28.711 s | 36.903 s | 0.93× |
+| | **packed** | 349.6 ms | 371.3 ms | 446.3 ms | 5.857 s | 8.617 s | **4.56×** |
+| | tiles4 | 341.2 ms | 364.8 ms | 420.2 ms | 5.565 s | 8.134 s | 4.79× |
+| Eclipse | reference | 633.2 ms | 635.6 ms | 775.4 ms | 10.174 s | 14.032 s | 1.00× |
+| | packed-local | 620.1 ms | 623.9 ms | 788.6 ms | 10.256 s | 13.793 s | 0.99× |
+| | **packed** | 117.0 ms | 120.0 ms | 151.5 ms | 1.941 s | 3.488 s | **5.24×** |
+| | tiles4 | 118.4 ms | 121.4 ms | 155.4 ms | 1.973 s | 3.509 s | 5.16× |
+
+All compared frames matched the reference byte for byte in both RGBA32F sums and RGBA8 output on this machine. The reports include the per-frame timings, process times, GPU information, executable digest, shader digests and both image digests per frame.
+
+[Meridian JSON](benchmarks/meridian-gtx1080.json) · [Eclipse JSON](benchmarks/eclipse-gtx1080.json)
+
+The private stack accounts for most of the change here. Holding packed descriptors and uploads fixed, the per-call stack took **4.90×** as long on Meridian and **5.28×** on Eclipse. Packing alone was slightly slower than the reference on these runs. The tile pass helped Meridian and cost a little on Eclipse, so the default uses the private stack with plain packed traversal. Across the four processes, including launch and warm-up, reference took about **4.02×** as long as packed on each scene.
+
+These are comparisons between modes in this build of Forge. They cover two short shots on one GPU. They exclude encoding and optional OIDN. They do not predict the speedup for an entire film, another renderer, a different GPU or another driver.
+
 ## Reproduce the two shots
 
 From an extracted release, use a fresh filename for each report. Substitute `.\forge.exe` for `./forge` on Windows.

@@ -62,6 +62,12 @@ cmake --install build --config Release --prefix package
 
 Run `./package/forge check` to compile the shader variants on the current driver. To include GPU and end-to-end tests in CTest, add `-DFORGE_GPU_TESTS=ON` at configure time. For a small Linux CI test, use `LIBGL_ALWAYS_SOFTWARE=1` with Mesa.
 
+## Performance
+
+On a **GeForce GTX 1080**, the default packed kernel rendered the measured frames **4.56× faster on Meridian** and **5.24× faster on Eclipse** than Forge’s reference path. Both raw floating-point sums and display pixels matched. These are short 800 × 450 runs at 12 samples per pixel on one driver. Across whole processes with warm-up, the ratio was 4.02× for each scene.
+
+[Run the benchmark](docs/performance.md) · [Meridian data](docs/benchmarks/meridian-gtx1080.json) · [Eclipse data](docs/benchmarks/eclipse-gtx1080.json)
+
 ## Inside a frame
 
 - [Acceleration](src/bvh.cpp) builds separate 12-bin SAH hierarchies for the fixed set and each moving pose. Two 32-byte child records sit together. Packed leaf addresses keep an escape path for coincident faces.

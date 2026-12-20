@@ -266,6 +266,15 @@ void sheet(const std::vector<Work>& all, const Timeline& t, const fs::path& out)
 }
 } // namespace
 
+string saveProject(const Json& project, const fs::path& root) {
+    auto output = chooseName(root / "movie.json");
+    Staging files(root);
+    auto tmp = files.dir / "frame.part";
+    save(tmp, [&](std::ostream& out) { out << project.dump() << '\n'; });
+    publish(tmp, output);
+    return output.filename().u8string();
+}
+
 Json execute(const Json& request, Job job) {
     auto before = Clock::now();
     const bool preview = job.mode == "preview", plan = job.mode == "plan";
@@ -380,6 +389,8 @@ Json execute(const Json& request, Job job) {
     }
     fs::create_directory(job.cache);
     Staging files(job.cache);
+    if (job.charge)
+        job.charge(samples);
     double trace = 0, post = 0;
     for (const auto& row : work)
         renderShot(t, row, job, files, trace, post);
@@ -453,6 +464,38 @@ U64 natural(const string& s, U64 maximum) {
 } // namespace
 int command(const std::vector<string>& args) {
     try {
+        if (args[1] == "mcp" || args[1] == "agent") {
+            Job config;
+            config.mode = args[1];
+            config.root = fs::current_path();
+            config.budget = 2000000;
+            for (size_t j = 2; j < args.size(); ++j) {
+                if (args[j] == "--help") {
+                    std::cout
+                        << "forge agent|mcp [--root PROJECT] [--max-samples N] [--cuda "
+                           "ABSOLUTE_OIDN_LIBRARY]\n"
+                           "agent: JSON lines. mcp: stdio tool forge_film. Default session limit: 2000000.\n"
+                           R"({"project":{"scene":"meridian","seconds":2}})"
+                        << '\n'
+                        << R"({"action":"preview","edit":{"light":{"to":0.2,"last":12}}})" << '\n';
+                    return 0;
+                }
+                auto opt = args[j];
+                if (++j >= args.size())
+                    throw runtime_error("Missing value for " + opt);
+                if (opt == "--root")
+                    config.root = fs::canonical(fs::u8path(args[j]));
+                else if (opt == "--max-samples")
+                    config.budget = natural(args[j], UINT64_MAX);
+                else if (opt == "--cuda")
+                    config.oidn = fs::u8path(args[j]);
+                else
+                    throw runtime_error("Unknown server option " + opt);
+            }
+            if (!fs::is_directory(config.root))
+                throw runtime_error("Choose a project directory");
+            return stdioServer(config);
+        }
         if (args.size() == 2 || args[2] == "--help") {
             std::cout << help;
             return 0;

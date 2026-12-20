@@ -24,6 +24,7 @@ using std::string;
 namespace {
 const char* usage = R"(Forge 0.1.0   |   C++ / OpenGL cinematic renderer
 
+  forge agent|mcp [--root DIR] [--max-samples N]
   forge film --example
   forge plan|scout|preview|film MOVIE.json [--draft] [--max-samples N]
   forge info
@@ -451,6 +452,8 @@ int run(const std::vector<string>& args) {
         std::cout << "Forge 0.1.0\n";
         return 0;
     }
+    if (args[1] == "mcp" || args[1] == "agent")
+        return film::command(args);
     if (args[1] == "scout" || args[1] == "plan" || args[1] == "preview" || args[1] == "film")
         return film::command(args);
     Command c = parse(args);

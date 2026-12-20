@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Drive the actual stdio process, with isolated state and a zero-sample budget."""
+
+import base64
+import json
+from pathlib import Path
+import subprocess as sp
+import sys
+import tempfile
+import unittest
+
+EXE = Path(sys.argv[1]).resolve()
+GPU = "--gpu" in sys.argv[2:]
+SCENE = {"shots": [{"id": "ring", "seconds": 2}, {"id": "gate", "scene": "eclipse", "frames": 6}]}
+
+
+def initialize():
+    return [{"jsonrpc":"2.0", "id":"a", "method":"initialize", "params":{
+        "protocolVersion":"2025-11-25", "capabilities":{}, "clientInfo":{"name":"check", "version":"1"}}},
+            {"jsonrpc":"2.0", "method":"notifications/initialized"}]
+
+
+def call(num, args):
+    return {"jsonrpc": "2.0", "id": num, "method": "tools/call",
+            "params": {"name": "forge_film", "arguments": args}}
+
+
+class Protocol(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="tmp-forge-agent-")
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+
+    def send(self, *items, mode="agent", budget=0):
+        payload = "".join((entry if isinstance(entry, str) else json.dumps(entry))+"\n" for entry in items)
+        task = sp.run([EXE, mode, "--root", self.root, "--max-samples", str(budget)], input=payload.encode(),
+                      capture_output=True, timeout=100)
+        self.assertEqual(task.returncode, 0, task.stderr)
+        return list(map(json.loads, task.stdout.splitlines()))
+
+    def test_edit(self):
+        r = self.send({"project": SCENE}, {"action":"preview"}, {"action":"film"},
+                      {"edit":{"id":"ring","light":{"to":3,"last":12}}, "only":"ring"},
+                      {"edit":{"id":"ring","typo":1}}, {"action":"show"},
+                      {"action":"undo"}, {"action":"show"}, {"action":"undo"}, {"action":"save"},
+                      {"order":["gate","ring"]}, {"action":"save"}, {"action":"show"},
+                      {"edit":{"id":"ring","zoom":[0,1]}}, {"action":"show"},
+                      {"order":["gate","gate"]}, {"project":"movie.json"})
+        self.assertEqual(r[0]["frames"], 126)
+        for i in [1,2]:
+            self.assertEqual(r[i]["error"], "over_budget")
+        self.assertEqual(r[3]["frames"], 120)
+        self.assertFalse(r[4]["ok"])
+        self.assertEqual(r[5]["project"]["shots"][0]["light"]["last"], 12)
+        self.assertEqual(r[7]["project"], SCENE)
+        self.assertFalse(r[8]["ok"])
+        self.assertNotEqual(r[9]["file"], r[11]["file"])
+        self.assertEqual(json.loads((self.root / r[9]["file"]).read_text()), SCENE)
+        self.assertEqual(r[12]["project"]["shots"][0]["id"], "gate")
+        self.assertFalse(r[13]["ok"])
+        self.assertEqual(r[14], r[12])
+        self.assertFalse(r[15]["ok"])
+        self.assertEqual(r[16], r[0])
+        self.assertEqual(len(list(self.root.iterdir())), 2)
+
+    def test_sandbox(self):
+        cases = [{"project": "../test.json"}, {"project": "D:/demo.json"}, {"project":{"scene":"../file.obj"}},
+                 {"project":{"scene":"test.png\0invalid"}}, {"root":"x"}, {"project":SCENE, "shader":"other"},
+                 {"action":"save"}, '{"x":', '{"a":1,"a":2}', 'x'*1048577]
+        outputs = self.send(*cases, {"project":{"frames":1}})
+        self.assertEqual(len(outputs), len(cases)+1)
+        self.assertTrue(all(not r["ok"] for r in outputs[:-1]))
+        self.assertEqual(outputs[-1]["frames"], 1)
+        self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_mcp(self):
+        r = self.send(call(0, {}), *initialize(), {"jsonrpc":"2.0","method":"tools/list","id":1},
+                      {"jsonrpc":"2.0","method":"notifications/cancelled"}, call(2, {"project": SCENE}),
+                      call(3, {"action":"preview"}), call(4, {"action":"show"}),
+                      {"jsonrpc":"2.0","method":"nonexistent","id":5}, "a",
+                      {"jsonrpc":"2.0","method":"ping","id":"z"}, mode="mcp")
+        self.assertEqual([x["id"] for x in r], [0, "a", 1, 2, 3, 4, 5, None, "z"])
+        self.assertEqual(r[0]["error"]["code"], -32002)
+        self.assertEqual(r[1]["result"]["capabilities"], {"tools":{}})
+        tools = r[2]["result"]["tools"]
+        self.assertEqual([t["name"] for t in tools], ["forge_film"])
+        self.assertLess(len(json.dumps(tools)), 1800)
+        self.assertFalse(r[3]["result"]["isError"])
+        self.assertTrue(r[4]["result"]["isError"])
+        self.assertEqual(json.loads(r[5]["result"]["content"][0]["text"])["project"], SCENE)
+        self.assertEqual(r[6]["error"]["code"], -32601)
+        self.assertEqual(r[7]["error"]["code"], -32700)
+        self.assertEqual(r[8]["result"], {})
+
+    def test_scout(self):
+        good = {"scene":"meridian", "frames":12, "track":"core"}
+        self.assertEqual(self.send({"project":good, "action":"scout"})[0]["views"], 12)
+        self.assertFalse(self.send({"project":{"scene":"meridian", "track":"beacon"}})[0]["ok"])
+        self.assertFalse(self.send({"project":{"track":6}})[0]["ok"])
+        bad = {"scene":"meridian","start":3.70,"orbit":[213,170],"zoom":[1.21,2.06],
+               "roll":[-20,5],"ease":"in"}
+        r = self.send({"project":bad, "action":"scout"})[0]
+        self.assertGreaterEqual(r["foreground"][0]["percent"], 80)
+        multiplier = r["foreground"][0]["try_zoom_multiplier"]
+        fixed = dict(bad, zoom=[x*multiplier for x in bad["zoom"]])
+        self.assertEqual(self.send({"project": fixed, "action":"scout"})[0]["foreground"], [])
+
+    @unittest.skipUnless(GPU, "GL")
+    def test_budget_and_image(self):
+        shot = {"frames":6, "orbit":[0,20]}
+        r = self.send(*initialize(), call(1, {"project":shot,"action":"preview"}),
+                      call(2, {"action":"preview"}), call(3, {"action":"preview","edit":{"zoom":1.5}}),
+                      call(4, {"action":"show"}), mode="mcp", budget=5*320*180*3)
+        text, image = r[1]["result"]["content"]
+        doc = json.loads(text["text"])
+        self.assertEqual(image["type"], "image")
+        self.assertEqual(base64.b64decode(image["data"],validate=True), (self.root/doc["file"]).read_bytes())
+        self.assertEqual(doc["remaining"],0)
+        self.assertEqual(json.loads(r[2]["result"]["content"][0]["text"])["reuse"],5)
+        self.assertTrue(r[3]["result"]["isError"])
+        self.assertEqual(json.loads(r[4]["result"]["content"][0]["text"])["project"], shot)
+
+
+if __name__ == "__main__":
+    unittest.main(argv=[sys.argv[0]])

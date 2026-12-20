@@ -42,6 +42,7 @@ struct Job {
     string mode = "plan";
     string only;
     U64 budget = 0;
+    std::function<void(U64)> charge;
     int begin = 0, end = -1;
     bool draft = false, chunks = false, bounded = false;
 };
@@ -73,6 +74,7 @@ U64 fileId(const fs::path&);
 fs::path localAsset(const fs::path&, const string&);
 string readJson(std::istream&);
 Json scout(const Timeline&, const Shot&, int first, int end);
+string saveProject(const Json&, const fs::path&);
 Json execute(const Json&, Job);
 int stdioServer(const Job&);
 int command(const std::vector<string>&);

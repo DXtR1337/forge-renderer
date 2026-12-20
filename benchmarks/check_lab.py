@@ -42,7 +42,7 @@ def inspect(browser, url, output, width, stock):
         if stock:
             page.locator("#case").select_option("orbit")
             page.locator("[data-key='refit-full']").click()
-            require(page.locator("#count").inner_text() == "No ranking", "reject mismatched images")
+            require(page.locator("#count").text_content() == "No ranking", "reject mismatched images")
             require(page.locator("#check").inner_text() == "Pixels differ", "pixel warning")
             page.screenshot(path=output / f"{tag}-diff.png", full_page=True)
             page.locator("#case").select_option("high")

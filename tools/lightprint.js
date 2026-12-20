@@ -59,11 +59,64 @@ const LightPrint = (() => {
       return {kind,start,end:at,body:entry.subarray(4,-4)};
     };
   }
+  // Geometry is data only. Decode at most 64 MiB from nonoverlapping backward references.
+  async function unpackStage(data) {
+    const v=view(data);
+    let at=0, cursor=0;
+    function take(n) {
+      ensure(at+n<=data.length,'stage length');
+      const p=at;at+=n;return p;
+    }
+    const u=()=>v.getUint32(take(4),true);
+    ensure(u()===0x31534746,'stage tag');
+    const length=u(), checksum=u(), count=u();
+    ensure(length>0 && length<=64*1024*1024 && !(length%4) && count>0 && count<=30,'stage header');
+    const expected=hex(data.slice(take(32),at));
+    const bytes=new Uint8Array(length), out=view(bytes);
+    for(let s=0;s<count;s++){
+      const n=u(), lanes=u(), back=u(), entries=u();
+      ensure(n && cursor+n<=length/4 && (!back||(back>=n && back<=cursor)),'stage span');
+      if(!lanes){
+        ensure(!entries && !back,'stage literal');
+        bytes.set(data.subarray(take(4*n),at),4*cursor);
+      }else{
+        ensure((lanes===4||lanes===8) && !(n%lanes) && entries<=65536,'stage lanes');
+        if(!entries) {
+          ensure(back,'stage copy');
+          bytes.copyWithin(4*cursor,4*(cursor-back),4*(cursor-back+n));
+        }else{
+          const start=take(entries*32), blocks=Math.ceil(n/8), ids=take(2*blocks);
+          const offsets=new Uint32Array(blocks);
+          for(let k=0;k<blocks;k++){
+            const item=v.getUint16(ids+2*k,true);
+            ensure(item<entries,'stage token');
+            offsets[k]=start+32*item;
+          }
+          const get=i=>data[offsets[i>>>5]+(i&31)];
+          for(let i=n*4;i<blocks*32;i++) ensure(get(i)===0,'stage padding');
+          const rows=n/lanes;
+          for(let lane=0;lane<lanes;lane++){
+            let sum=0;
+            for(let j=0;j<rows;j++){
+              const i=j+lane*rows, tag=get(i)|(get(i+n)<<8)|(get(i+2*n)<<16)|(get(i+3*n)<<24);
+              sum=(sum+((tag>>>1)^-(tag&1)))>>>0;
+              const p=4*(cursor+j*lanes+lane);
+              out.setUint32(p,sum+(back?out.getUint32(p-4*back,true):0),true);
+            }
+          }
+        }
+      }
+      cursor+=n;
+    }
+    ensure(cursor*4===length && at===data.length && crc(bytes)===checksum,'stage crc');
+    ensure(await digest(bytes)===expected,'stage digest');
+    return bytes;
+  }
   function metadata(data,w,h) {
     const v=view(data),u=i=>v.getUint32(i,true),f=i=>v.getFloat32(i,true);
-    ensure(v.byteLength>=136 && u(0)===0x31504746 && u(4)<=1,'version');
+    ensure(v.byteLength>=136 && u(0)===0x31504746 && u(4)<=3,'version');
     ensure(String.fromCharCode(...data.subarray(72,80))==='FGENEG1\n','negative');
-    const master=u(4)===1, source=hex(data.subarray(8,40)), hash=hex(data.subarray(40,72));
+    const master=!!(u(4)&1), stage=!!(u(4)&2), source=hex(data.subarray(8,40)), hash=hex(data.subarray(40,72));
     const samples=u(88),n=u(92),frame=u(96),fps=u(100),duration=f(112);
     ensure(w===u(80) && h===u(84) && u(128)===3 && u(132)===4 && !(u(104)&u(108)),'header');
     ensure([1,3,5,7,9].includes(n) && samples>=n && samples<=4096 && fps>=1 && fps<=1000,'samples');
@@ -77,7 +130,7 @@ const LightPrint = (() => {
     }
     ensure(poses.reduce((s,p)=>s+p.samples,0)===samples,'counts');
     const phases=poses.slice().sort((a,b)=>a.step-b.step);
-    return {width:w,height:h,samples,frame,fps,duration,source,hash,master,poses,phases,
+    return {width:w,height:h,samples,frame,fps,duration,source,hash,master,stage,poses,phases,
             saturation:f(116),gain:f(120),bloom:f(124),lamps:[word(u(104)),word(u(108))],
             log:Math.log1p(27*1024)};
   }
@@ -105,13 +158,18 @@ const LightPrint = (() => {
     const w=header.getUint32(0), h=header.getUint32(4);
     ensure(w>0 && h>0 && w<=16384 && h<=16384 && w*h*12<=80*1024*1024,'size');
     ensure(first.body[8]===8 && [2,6].includes(first.body[9]) && first.body.slice(10).every(x=>!x),'png');
-    let idat=0, item=await next();
+    let idat=0, started=false, closed=false, item=await next();
     while(item.kind!=='fgHD') {
       ensure(item.kind!=='IEND','plain');
       if(item.kind==='IDAT'){
+        ensure(!closed,'nonconsecutive PNG data');
+        started=true;
         idat+=item.body.length;
         ensure(idat<=33554432,'size');
-      }else ensure(!idat && /^[a-z]/.test(item.kind) && !['fgPV','fgRX','fgED'].includes(item.kind),'cover');
+      }else{
+        ensure(/^[a-z][A-Za-z][A-Z][A-Za-z]$/.test(item.kind) && !['fgPV','fgRX','fgED','fgSC'].includes(item.kind),'cover');
+        closed=started;
+      }
       item=await next();
     }
     ensure(idat,'cover');
@@ -125,6 +183,12 @@ const LightPrint = (() => {
       onProgress(item.end/file.size);
     }
     ensure(await digest(raw)===db.hash,'hash');
+    let scene=null;
+    if(db.stage){
+      item=await next();
+      ensure(item.kind==='fgSC','missing scene');
+      scene=await unpackStage(item.body);
+    }
     const core=file.slice(start,item.end);
     item=await next();
     let grade=null;
@@ -145,7 +209,7 @@ const LightPrint = (() => {
       }
     }
     ensure(item.kind==='IEND' && item.body.length===0 && item.end===file.size,'end');
-    return {db,raw,head,core,grade,details:file.slice(detailStart,item.start)};
+    return {db,raw,head,core,grade,scene,details:file.slice(detailStart,item.start)};
   }
   async function write(packet,canvas,grade) {
     const body=encoder.encode(JSON.stringify(grade));

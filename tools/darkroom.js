@@ -21,7 +21,7 @@ const copy = {
          'Przeciągnij tu PNG z Forge. Zmień światło, wybierz chwilę i zamaluj miejsca, w których ruch ma się zatrzymać. Zapisz obraz razem z warstwami.'],
   privacy:['Everything stays in this tab.','Plik zostaje na Twoim urządzeniu.'],
   grade:['Grade · JSON','Ustawienia · JSON'],
-  png:['Flat PNG','Płaski PNG'],
+  png:['Flat PNG','Płaski PNG'], scene:['3D scene · .forge','Scena 3D · .forge'],
   restore:['Original .fneg','Oryginał .fneg'],pfm:['Develop HDR · PFM','Wywołaj HDR · PFM'],
   exactHint:['Full precision restores the recorded samples and verifies their SHA-256. Use a desktop with enough free memory.',
              'Pełna precyzja wymaga odtworzenia danych i sprawdzenia SHA-256. Wybierz komputer z zapasem wolnej pamięci.'],
@@ -473,7 +473,7 @@ async function savePrint(){
   try{
     validateGrade(grade,db);
     const blob=await LightPrint.write(packet,img,grade);
-    download(blob,'forge-'+db.frame+(db.master?'-master':'-live')+'.png');
+    download(blob,'forge-'+db.frame+(db.stage?'-stage':'')+(db.master?'-master':'-live')+'.png');
     status('');
     set('message',L('Edited PNG ready. Open it again to keep working on the same exposure.',
                     'PNG jest gotowy. Otwórz go ponownie, żeby wrócić do ustawień i maski.'));
@@ -569,7 +569,8 @@ function activate(decoded,grade) {
   for(const name of ['shape','sliders','phases','looks'])q(name).replaceChildren();
   img.width=W;img.height=H;
   q('kind').classList.toggle('master',db.master);
-  set('kind',db.master?'MASTER':'LIVE');
+  set('kind',(db.master?'MASTER':'LIVE')+(db.stage?' · 3D':''));
+  q('scene').hidden=!db.stage;
   set('bundleLabel',db.master?'Master PNG':'Live PNG');
   set('message','');
   q('welcome').hidden=true;
@@ -591,6 +592,12 @@ function boot(){
   q('restore').onclick=()=>precision('fneg');
   q('pfm').onclick=()=>precision('pfm');
   q('bundle').onclick=savePrint;
+  q('scene').onclick=()=>{
+    if(!ready||working||!packet.scene)return;
+    download(new Blob([packet.scene],{type:'application/octet-stream'}),'forge-'+db.frame+'.forge');
+    set('message',L('Original 3D scene saved. Take the lighting grade separately as JSON.',
+                    'Oryginalna scena 3D zapisana. Ustawienia światła możesz osobno zapisać jako JSON.'));
+  };
   addEventListener('dragover',e=>{e.preventDefault();document.body.classList.add('drag');});
   addEventListener('dragleave',e=>{if(!e.relatedTarget)document.body.classList.remove('drag');});
   addEventListener('drop',e=>{

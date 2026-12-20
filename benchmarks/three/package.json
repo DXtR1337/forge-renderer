@@ -4,7 +4,8 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "build": "esbuild render.js --bundle --platform=browser --target=chrome120 --format=esm --splitting --outdir=build"
+    "build": "esbuild render.js --bundle --platform=browser --target=chrome120 --format=esm --splitting --outdir=build --alias:three=./node_modules/three",
+    "viewer": "esbuild ../../examples/hybrid/viewer.js --bundle --platform=browser --target=chrome120 --format=iife --minify --outfile=build/viewer.js --alias:three=./node_modules/three"
   },
   "dependencies": {
     "three": "0.187.0",

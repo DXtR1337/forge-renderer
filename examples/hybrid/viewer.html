@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Meridian · Forge</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;font:15px/1.5 system-ui,sans-serif;--gold:#ffcb86;--muted:#bccecf;--surface:#0c141ae8;--edge:#bedbe334}
+body{background:#070e12;color:#f8f2e7;margin:0;overscroll-behavior:none}
+canvas{width:100%;height:100%;display:block;touch-action:none;outline-offset:-3px}
+#display{position:fixed;inset:0;cursor:grab}
+#display:active{cursor:grabbing}
+header,footer{position:fixed;left:0;right:0;display:flex;align-items:center;justify-content:space-between;padding:clamp(16px,3vw,44px);pointer-events:none}
+header{top:0;background:linear-gradient(#050c12dc,transparent)}
+h1{font-size:clamp(28px,3.8vw,60px);font-weight:500;letter-spacing:-.05em;line-height:1;margin:7px 0}
+.tag,#facts,time{font:12px/1.5 ui-monospace,Consolas,monospace;letter-spacing:.08em}
+.tag{color:var(--gold);text-transform:uppercase}
+#facts{color:var(--muted);font-variant-numeric:tabular-nums}
+nav{display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+button,select{pointer-events:auto;font:500 14px system-ui;color:inherit;cursor:pointer;background:var(--surface);border:1px solid var(--edge);padding:11px 15px;border-radius:20px;display:inline-flex;align-items:center;gap:9px}
+button:hover,select:hover{border-color:var(--gold)}
+button[aria-pressed=true]{color:var(--gold);background:#342818ed;border-color:#ffc47a7a}
+button[aria-pressed]::before{content:"";height:7px;width:7px;border-radius:100%;box-shadow:0 0 0 1px currentColor}
+button[aria-pressed=true]::before{background:var(--gold)}
+kbd{font:11px ui-monospace,Consolas,monospace;border:1px solid var(--edge);color:var(--muted);padding:1px 5px;border-radius:4px}
+footer{bottom:0;align-items:end;gap:18px;background:linear-gradient(transparent,#030a0edd)}
+#scrub{flex:1;min-width:100px;border-radius:16px;max-width:760px;background:var(--surface);display:flex;align-items:center;gap:14px;padding:12px 17px;border:1px solid var(--edge);pointer-events:auto}
+#motion{border:0;background:transparent;padding:4px 0;width:38px;justify-content:center;text-align:center}
+input{accent-color:var(--gold);width:100%;min-width:40px;cursor:ew-resize}
+time{white-space:nowrap;color:var(--gold)}
+#status{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);background:var(--surface);padding:14px 20px;border-radius:14px;max-width:94vw}
+#actions{display:grid;gap:8px;justify-items:end}
+#actions nav{pointer-events:auto}
+#help{width:min(560px,92vw);border-radius:16px;border:1px solid var(--edge);background:#101a20;padding:24px;color:inherit}
+#help::backdrop{background:#0009}
+#help h2{margin:0;font-weight:550}
+#help p{color:#d8e6e9}
+pre{white-space:pre-wrap;font-size:12px;color:var(--muted)}
+summary{cursor:pointer;margin-bottom:12px}
+a{color:var(--gold)}
+@media(max-width:720px){header{align-items:flex-start}header nav{display:grid}button,select{font-size:13px;padding:9px 12px}kbd{display:none}footer{flex-direction:column-reverse;gap:9px}#scrub{width:100%;gap:8px;padding:9px 12px}#actions{width:100%;justify-items:stretch;display:flex;align-items:center;justify-content:space-between}#facts{font-size:10px;letter-spacing:0}time{font-size:11px}#actions nav{flex-wrap:nowrap}}
+@media(max-width:440px){#actions{flex-wrap:wrap;justify-content:flex-end;gap:4px}#facts{position:absolute;left:16px;bottom:112px;background:var(--surface);padding:4px 8px;border-radius:12px}#actions nav{gap:4px}}
+@media(max-height:500px){header,footer{padding:10px}#facts,.tag{display:none}h1{font-size:23px}#actions nav{display:flex}footer{flex-direction:row}#scrub{max-width:60%;padding:6px 12px}#actions{width:auto}header nav{display:flex}}
+</style>
+</head>
+<body>
+<div id="display"></div>
+<header>
+<div><div class="tag">Forge &nbsp; / &nbsp; Studio 01</div><h1>Meridian</h1></div>
+<nav>
+<button id="bounce" aria-pressed="true"><span>Indirect light</span><kbd>G</kbd></button>
+<button id="mirror" aria-pressed="true"><span>Floor reflection</span><kbd>R</kbd></button>
+<button id="home">Reset view</button>
+</nav>
+</header>
+<footer>
+<div id="scrub"><button id="motion">Pause</button><input id="seek" type="range" min="0" max="8000" step="1" value="3958" aria-label="Animation time"><time id="clock">3.96 / 8 s</time></div>
+<div id="actions"><span id="facts"></span><nav><select aria-label="Pixel budget" id="quality"><option value="1">1 MP</option><option value="2" selected>2 MP</option><option value="8">8 MP</option><option value="0">Native</option></select><button id="save">↓ .forge</button><button id="about">Controls</button></nav></div>
+</footer>
+<div id="status" role="status">Loading the workshop…</div>
+<dialog id="help">
+<h2>Meridian</h2>
+<p id="guide">Drag to orbit, scroll or pinch to zoom. Space pauses the mechanism. Scrub the eight-second loop to inspect a pose. G switches the precomputed lighting. R switches the live floor reflection.</p>
+<p id="tech">Forge traces the fixed workshop into directional light probes and a reflection map. Three.js draws the moving mechanism and updates point shadows and the mirrored view. Watch the floor below the foot and the brass rings.</p>
+<p id="exportGuide">Save the current pose and camera as a .forge file. Render at the displayed aspect ratio. The offline renderer computes fresh lighting.</p>
+<p><a href="https://github.com/DXtR1337/forge-renderer" target="_blank" rel="noopener">Forge · C++ / OpenGL ↗</a></p>
+<details><summary>MIT · Forge + three.js</summary><pre>__FORGE_NOTICE__</pre></details>
+<form method="dialog"><button id="close">Close</button></form>
+</dialog>
+<script id="light" type="application/octet-stream">__FORGE_CACHE__</script>
+<script id="scene" type="application/octet-stream">__FORGE_SCENE__</script>
+<script id="loop" type="application/octet-stream">__FORGE_MOTION__</script>
+<script>__FORGE_APP__</script>
+</body>
+</html>

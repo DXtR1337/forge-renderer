@@ -29,6 +29,10 @@ The first command prints the device and driver limits. Allow time for the driver
 
 *Eclipse* &nbsp; / &nbsp; a moving beacon, a basalt causeway and a luminous disk. The [lensing shader](shaders/effects.glsl) integrates a bent ray through a rotating disk. See [gallery settings](docs/gallery.md) to reproduce both frames.
 
+## Explore the shot
+
+The experimental [Meridian viewer](examples/hybrid/README.md) bakes the fixed studio in Forge, runs the moving parts with Three.js, and exports an orbit and pose back into the C++ renderer. The [camera study](examples/reel.py) shows how to replace a procedural camera on each shutter phase while streaming into FFmpeg.
+
 ## Render a model
 
 ```sh

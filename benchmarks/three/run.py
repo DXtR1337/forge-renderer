@@ -4,6 +4,7 @@ import argparse
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -27,8 +28,8 @@ def sha(path):
 
 
 def measure(chromium, args, engine):
-    mode = "path" if engine == "webgl-pt" else "raster"
-    spp = 1 if engine == "webgl-1" else args.spp
+    mode = {"webgl-pt": "path", "webgl-hybrid": "hybrid"}.get(engine, "raster")
+    spp = 1 if engine in ("webgl-1", "webgl-hybrid") else args.spp
     dest = args.output / f"{args.tag}-{engine}"
     dest.mkdir(parents=True, exist_ok=False)
     if shutil.disk_usage(dest).free < NBYTES * args.frames + 300_000_000:
@@ -60,6 +61,8 @@ def measure(chromium, args, engine):
                 self.send_error(403)
             elif name == "/":
                 self.respond("text/html", HOME)
+            elif name == "/cache" and mode == "hybrid":
+                self.respond("application/octet-stream", args.cache.read_bytes())
             elif name == "/scene":
                 self.respond("application/octet-stream", args.scene.read_bytes())
             elif name in js:
@@ -96,7 +99,7 @@ def measure(chromium, args, engine):
             start = time.perf_counter()
             context = chromium.launch_persistent_context(
                 user_data_dir=args.output / "tmp-profile", executable_path=args.chrome,
-                args=flags, headless=True, chromium_sandbox=True)
+                args=flags, headless=True, chromium_sandbox=not args.isolated_root)
             try:
                 version = context.browser.version
                 page = context.pages[0] if context.pages else context.new_page()
@@ -127,6 +130,8 @@ def measure(chromium, args, engine):
                    scene_sha256=sha(args.scene), input_frames=args.frames, first_ms=finish[0],
                    total_ms=total, finish_ms=finish, next_ms=deltas, chrome=version,
                    options=flags, webgl=result, outputs=outputs)
+    if mode == "hybrid":
+        metrics["cache_sha256"] = sha(args.cache)
     (dest / "times.json").write_text(json.dumps(metrics, indent=2) + "\n", encoding="utf-8")
     print("END", dest.name, result["gpu"], "first", finish[0],
           "median", round(statistics.median(deltas), 3) if deltas else None,
@@ -136,11 +141,14 @@ def measure(chromium, args, engine):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("tag")
-    parser.add_argument("engines", nargs="+", choices=["webgl-1", "webgl-aa", "webgl-pt"])
+    parser.add_argument("engines", nargs="+", choices=["webgl-1", "webgl-aa", "webgl-pt", "webgl-hybrid"])
     parser.add_argument("--chrome", type=Path, required=True, help="Local Chrome executable")
     parser.add_argument("--require-gpu", default="", help="Required substring of the WebGL renderer")
+    parser.add_argument("--isolated-root", action="store_true",
+                        help="Allow a trusted local benchmark in a disposable Linux VM running as root")
     parser.add_argument("--angle", choices=["d3d11", "gl", "metal", "vulkan"])
     parser.add_argument("--scene", type=Path, required=True)
+    parser.add_argument("--cache", type=Path, help="Baked light.bin for webgl-hybrid")
     parser.add_argument("--output", type=Path, default=ROOT / "runs")
     parser.add_argument("--build", type=Path, default=ROOT / "build")
     parser.add_argument("--frames", type=int, default=6, choices=range(1, 7))
@@ -148,6 +156,14 @@ def main():
     args = parser.parse_args()
     if not re.fullmatch(r"[a-zA-Z0-9_-]+", args.tag) or not 1 <= args.spp <= 4096:
         parser.error("Use a simple tag and 1 to 4096 samples")
+    if args.isolated_root and (not hasattr(os, "geteuid") or os.geteuid() != 0):
+        parser.error("--isolated-root applies only inside an isolated root environment")
+    if "webgl-hybrid" in args.engines:
+        if not args.cache or not args.cache.is_file():
+            parser.error("Pass --cache with the baked light.bin")
+        info = json.loads(args.cache.with_name("bake.json").read_text(encoding="utf-8"))
+        if sha(args.scene) != info["scene_sha256"] or sha(args.cache) != info["cache_sha256"]:
+            parser.error("Lighting cache and scene disagree")
     args.chrome = args.chrome.resolve(strict=True)
     args.output = args.output.resolve()
     with sync_playwright() as pw:

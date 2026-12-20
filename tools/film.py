@@ -8,6 +8,16 @@ import subprocess
 from pathlib import Path
 
 
+def encoder_command(ffmpeg, partial, width, height, fps, nvenc):
+    encoder = (["-c:v", "h264_nvenc", "-preset", "p6", "-rc", "vbr", "-cq", "15", "-b:v", "0"]
+               if nvenc else ["-c:v", "libx264", "-threads", "4", "-crf", "16", "-preset", "medium"])
+    return [ffmpeg, "-nostdin", "-v", "error", "-n", "-f", "rawvideo", "-pixel_format", "rgba",
+               "-video_size", f"{width}x{height}", "-framerate", str(fps), "-i", "pipe:0",
+               "-an", "-vf", "scale=in_range=full:out_range=tv:out_color_matrix=bt709,format=yuv420p",
+               "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+               *encoder, "-movflags", "+faststart", str(partial)]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("executable", type=Path)
@@ -76,16 +86,10 @@ def main():
             renderer.extend(["--" + key, value])
     if args.oidn_lib:
         renderer.extend(["--oidn-lib", args.oidn_lib.resolve(strict=True)])
-    encoder = (["-c:v", "h264_nvenc", "-preset", "p6", "-rc", "vbr", "-cq", "15", "-b:v", "0"]
-               if args.nvenc else ["-c:v", "libx264", "-threads", "4", "-crf", "16", "-preset", "medium"])
     partial = args.output.absolute().with_name(args.output.stem + ".partial.mp4")
     if partial.exists():
         parser.error(f"An earlier partial export exists at {partial}")
-    command = [ffmpeg, "-nostdin", "-v", "error", "-n", "-f", "rawvideo", "-pixel_format", "rgba",
-               "-video_size", f"{args.width}x{args.height}", "-framerate", str(args.fps), "-i", "pipe:0",
-               "-an", "-vf", "scale=in_range=full:out_range=tv:out_color_matrix=bt709,format=yuv420p",
-               "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
-               *encoder, "-movflags", "+faststart", str(partial)]
+    command = encoder_command(ffmpeg, partial, args.width, args.height, args.fps, args.nvenc)
     with subprocess.Popen(list(map(str, renderer)), stdout=subprocess.PIPE) as render:
         try:
             proc = subprocess.Popen(command, stdin=render.stdout)

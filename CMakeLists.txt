@@ -45,7 +45,9 @@ add_dependencies(forge forge_shaders)
 install(TARGETS forge RUNTIME DESTINATION .)
 install(DIRECTORY shaders DESTINATION .)
 install(FILES LICENSE README.md CONTRIBUTING.md CMakeLists.txt .clang-format DESTINATION .)
-install(DIRECTORY docs examples tools src tests DESTINATION . PATTERN "__pycache__" EXCLUDE)
+install(DIRECTORY docs examples tools src tests benchmarks DESTINATION .
+  PATTERN "__pycache__" EXCLUDE PATTERN "node_modules" EXCLUDE PATTERN "build" EXCLUDE
+  PATTERN "tmp-*" EXCLUDE PATTERN "*.forge" EXCLUDE PATTERN "runs" EXCLUDE)
 include(CTest)
 option(FORGE_GPU_TESTS "Run OpenGL tests (requires a working driver)" OFF)
 if(BUILD_TESTING)

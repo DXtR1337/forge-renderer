@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // One WebGL2 renderer for the pinhole Meridian benchmark. Output is bottom-up linear RGB32F.
 import * as T from 'three';
+import {parse, shape, aim, material, illuminate} from './scene.js';
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 
 const settings = new URLSearchParams(location.search);
@@ -9,126 +10,9 @@ const spp = Number(settings.get('spp'));
 const count = Number(settings.get('frames'));
 const width = 512, height = 288;
 const traced = mode === 'path';
+const hybrid = mode === 'hybrid';
 const raster = !traced;
 const check = (v, msg) => { if (!v) throw new Error(msg); };
-
-function parse(bytes) {
-  let pos = 0;
-  function take(C, n) {
-    const data = new C(bytes, pos, n);
-    pos += 4 * n;
-    return data;
-  }
-  const u = n => take(Uint32Array, n);
-  const f = n => take(Float32Array, n);
-  check(u(1)[0] === 0x46534c41 && u(6).every(a => a === 0), 'Expected untextured Forge stream');
-  const materials = Array.from({length: u(1)[0]}, () => f(16));
-  function mesh() {
-    const [nv, nf] = u(2);
-    return { nv, nf, v: f(nv * 8), faces: u(nf * 4) };
-  }
-  const fixed = mesh(), poses = [];
-  while (pos < bytes.byteLength) poses.push({stage: f(576), moving: mesh()});
-  check(poses.length === 6 && materials.length === 14, 'Incorrect shot');
-  check(poses.every(p => p.moving.nf + fixed.nf === 109240), 'Incorrect triangle count');
-  return {materials, fixed, poses};
-}
-
-function material(row) {
-  const params = {
-    color: new T.Color().fromArray(row), metalness: row[3], roughness: row[7],
-    side: T.DoubleSide, shadowSide: T.DoubleSide,
-  };
-  if (row[12] === 1) {
-    params.color = new T.Color(0, 0, 0);
-    params.emissive = new T.Color().fromArray(row, 4);
-  }
-  return new T.MeshStandardMaterial(params);
-}
-
-// Use one indexed mesh per material. The tracer merges input meshes into its own groups.
-function shape(data, materials, scene, moving) {
-  const buckets = materials.map(() => []);
-  const faces = data.faces;
-  for (let i = 0; i < faces.length; i += 4) {
-    buckets[faces[i + 3]].push(faces[i], faces[i + 1], faces[i + 2]);
-  }
-  const updates = [];
-  buckets.forEach((g, m) => {
-    if (!g.length) return;
-    const geom = new T.BufferGeometry();
-    const remap = new Int32Array(data.nv).fill(-1);
-    const original = [];
-    const index = new Uint32Array(g.length);
-    for (let j = 0; j < g.length; j++) {
-      const k = g[j];
-      if (remap[k] === -1) remap[k] = original.push(k) - 1;
-      index[j] = remap[k];
-    }
-    geom.setIndex(new T.BufferAttribute(index, 1));
-    for (const [name, size] of [['position', 3], ['normal', 3], ['uv', 2]]) {
-      const attr = new T.BufferAttribute(new Float32Array(original.length * size), size);
-      if (moving) attr.setUsage(T.DynamicDrawUsage);
-      geom.setAttribute(name, attr);
-    }
-    const mesh = new T.Mesh(geom, materials[m]);
-    mesh.castShadow = mesh.receiveShadow = raster;
-    mesh.frustumCulled = false;
-    scene.add(mesh);
-    updates.push(src => {
-      const {position, normal, uv} = geom.attributes;
-      for (let i = 0; i < original.length; i++) {
-        const v = 8 * original[i];
-        position.setXYZ(i, src.v[v], src.v[v + 1], src.v[v + 2]);
-        normal.setXYZ(i, src.v[v + 3], src.v[v + 4], src.v[v + 5]);
-        uv.setXY(i, src.v[v + 6], src.v[v + 7]);
-      }
-      position.needsUpdate = normal.needsUpdate = uv.needsUpdate = true;
-      if (moving) geom.computeBoundingSphere();
-    });
-  });
-  const update = src => updates.forEach(fn => fn(src));
-  update(data);
-  return update;
-}
-
-function illuminate(scene, a) {
-  scene.background = new T.Color().fromArray(a, 16);
-  const values = new Float32Array(64 * 32 * 4);
-  for (let j = 0; j < values.length; j += 4) {
-    values.set(a.subarray(16, 19), j);
-    values[j + 3] = 1;
-  }
-  const env = new T.DataTexture(values, 64, 32, T.RGBAFormat, T.FloatType);
-  env.mapping = T.EquirectangularReflectionMapping;
-  env.colorSpace = T.LinearSRGBColorSpace;
-  env.needsUpdate = true;
-  scene.environment = env;
-  check(a[34] === 4, 'Expected exactly four point lights');
-  for (let i = 0, p = 64; i < 4; i++, p += 16) {
-    const light = new T.PointLight(new T.Color().fromArray(a, p + 4), a[p + 7], 0, 2);
-    light.position.fromArray(a, p);
-    light.castShadow = raster;
-    light.shadow.mapSize.set(512, 512);
-    light.shadow.camera.near = 0.02;
-    light.shadow.camera.far = 50;
-    light.shadow.normalBias = 0.004;
-    light.shadow.bias = -0.00004;
-    scene.add(light);
-  }
-}
-
-function aim(camera, a) {
-  check(a[11] === 0, 'Use the pinhole scene');
-  const basis = new T.Matrix4().makeBasis(new T.Vector3().fromArray(a, 4),
-    new T.Vector3().fromArray(a, 8), new T.Vector3().fromArray(a, 12).negate());
-  camera.position.fromArray(a);
-  camera.quaternion.setFromRotationMatrix(basis).normalize();
-  camera.fov = 2 * Math.atan(18 * height / (width * a[3])) * 180 / Math.PI;
-  camera.clearViewOffset();
-  camera.updateProjectionMatrix();
-  camera.updateMatrixWorld(true);
-}
 
 function radical(n, base) {
   let sum = 0;
@@ -153,7 +37,7 @@ function makeRaster(r, scene, camera) {
     fragmentShader: 'uniform sampler2D image; uniform float norm; void main(){gl_FragColor=vec4(texelFetch(image,ivec2(gl_FragCoord.xy),0).rgb*norm,1.);}',
   }));
   return () => {
-    r.shadowMap.needsUpdate = true;
+    if (!hybrid) r.shadowMap.needsUpdate = true;
     for (let k = 0; k < spp; k++) {
       if (sum) camera.setViewOffset(width, height, radical(k + 1, 2) - .5,
         radical(k + 1, 3) - .5, width, height);
@@ -208,9 +92,15 @@ async function run() {
   const scene = new T.Scene();
   const camera = new T.PerspectiveCamera(45, width / height, 0.01, 1000);
   const mats = input.materials.map(material);
-  shape(input.fixed, mats, scene, false);
-  const update = shape(input.poses[0].moving, mats, scene, true);
-  illuminate(scene, input.poses[0].stage);
+  shape(input.fixed, mats, scene, false, raster);
+  const update = shape(input.poses[0].moving, mats, scene, true, raster);
+  illuminate(scene, input.poses[0].stage, raster);
+  let lighting;
+  if (hybrid) {
+    const {installLighting, unpackCache} = await import('../../examples/hybrid/lighting.js');
+    const data = await (await fetch('/cache')).arrayBuffer();
+    lighting = installLighting(renderer, scene, mats, unpackCache(data), scene.background);
+  }
   const render = traced ? await makeTracer(renderer, scene, camera) : makeRaster(renderer, scene, camera);
   const rgba = new Float32Array(width * height * 4);
   const rgb = new Float32Array(width * height * 3);
@@ -237,6 +127,7 @@ async function run() {
     }
     check(error < .001, 'Projection mismatch');
     projectionErrors.push(error);
+    if (lighting) lighting.prepare(camera, width, height);
     const target = await render();
     check(target.texture.type === T.FloatType && target.width === width && target.height === height, 'Bad HDR target');
     renderer.readRenderTargetPixels(target, 0, 0, width, height, rgba);

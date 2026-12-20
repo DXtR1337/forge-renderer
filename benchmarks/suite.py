@@ -50,7 +50,8 @@ def fingerprints(args):
         raise ValueError("Check shaders beside the Forge binary and build the Three.js example")
     files = [args.forge, args.chrome, args.blender, args.scene, *paths,
              *sorted(args.build.glob("*.js")), ROOT / "three" / "render.js",
-             ROOT / "three" / "package-lock.json"]
+             ROOT / "three" / "package-lock.json", ROOT / "three" / "scene.js",
+             ROOT.parent / "examples" / "hybrid" / "lighting.js"]
     return {("build/" if p.parent == args.build else "") + p.name: sha(p) for p in files}
 
 

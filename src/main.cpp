@@ -57,7 +57,7 @@ Rendering
   --sequence               Stratify the first material choice
   --no-detail              Disable optional wet surface and textile detail
   --quick-edges            Skip the slower edge retest (may miss seams)
-  --shaders DIR            Read all shaders from this directory
+  --shaders DIR            Override the built-in shader set
   --audit                  Also read back and validate HDR signal on CPU
 
 Output
@@ -106,7 +106,6 @@ Command parse(const std::vector<string>& args) {
         throw runtime_error("Unknown command. Run forge --help");
     auto& o = c.o;
     o.consumeAssets = true;
-    o.shaders = gl::binaryRoot() / "shaders";
     auto& seen = c.given;
     for (size_t i = 2; i < args.size(); ++i) {
         string key = args[i];

@@ -17,7 +17,7 @@
 
 Forge runs on **Windows x64** with WGL or **Linux** with headless EGL. Both paths use OpenGL 4.5 core compute shaders. A dedicated GPU is recommended. Mesa software rendering also works for small tests.
 
-Extract the release, keep the `shaders` directory beside the binary and open a terminal in the extracted folder. On Windows PowerShell, use `.\forge.exe` in place of `./forge`.
+Extract the release and open a terminal. The executable contains its shaders and both procedural scenes. On Windows PowerShell, use `.\forge.exe` in place of `./forge`.
 
 ```sh
 ./forge info
@@ -84,7 +84,7 @@ On a **GeForce GTX 1080**, the [first revision](https://github.com/DXtR1337/forg
 - [Light transport](shaders/trace.glsl) traces a jittered thin-lens camera, direct lighting, glossy and diffuse bounces, alpha cutouts and tinted shadows. Rough reflections use visible GGX normals. Paths are deliberately shallow, with fill lighting and a radiance clamp for stable film work.
 - [Reconstruction](shaders/reconstruct.glsl) uses normal, depth and albedo guides. `--filter off` bypasses this filter. With an existing Open Image Denoise 2 installation, set `--filter oidn` or `--filter cuda` and pass `--oidn-lib` with the full path to its library. No OIDN files are distributed.
 - [Development](shaders/develop.glsl) applies bloom, a display curve and grain. `--pfm` gives you linear RGB before the denoiser and the film curve. `--sums` exposes the full accumulation buffer for comparison.
-- [C++ scene API](src/scene.hpp) and [Python example](examples/scene.py) provide two ways to build a custom shot. For render farms the shader search path is relative to the binary, with an explicit `--shaders` override.
+- [C++ scene API](src/scene.hpp) and [Python example](examples/scene.py) provide two ways to build a custom shot. The executable embeds the default shaders. Developers can supply an explicit `--shaders` override.
 
 ## What ships
 

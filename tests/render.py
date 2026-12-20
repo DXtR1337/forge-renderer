@@ -98,6 +98,9 @@ def check_parity():
         require(q["triangles"] >= q["surfaces"] > 0, "triangle tests")
         require(q["lamps"] >= q["weighted_lamps"] >= q["shadow"] >= q["occluded"] > 0,
                 "occlusion accounting")
+    loose = run(*common, "--shaders", ROOT / "shaders")
+    require(loose == ref, "embedded shaders differ from source")
+    run(*common, "--shaders", "no-such-folder", success=False)
     # Resume in a fresh process. Post effects must use the absolute index.
     resume = run("render", "--width", W, "--height", H, "--start", 96, "--spp", 6,
                  "--shutter", 3, "--out", "-")

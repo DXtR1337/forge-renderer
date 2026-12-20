@@ -49,7 +49,44 @@ forge_warnings(forge_core)
 forge_warnings(forge_gl)
 forge_warnings(forge)
 
-# Keep the executable relocatable. Recopy changed GLSL even without a C++ relink.
+# Package the GPU programs directly in the executable. No current-directory lookups.
+file(GLOB modules CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.glsl")
+set(bundle "#pragma once\n#include <stdexcept>\n#include <string>\nnamespace forge::gl {\ninline std::string embedded(const std::string& name) {\n")
+foreach(mod IN LISTS modules)
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${mod}")
+  get_filename_component(label "${mod}" NAME)
+  file(READ "${mod}" text)
+  string(REPLACE "\r\n" "\n" text "${text}")
+  if(text MATCHES "\\)FGLSL\"" OR NOT label MATCHES "^[a-zA-Z0-9_]+[.]glsl$")
+    message(FATAL_ERROR "Unsupported shader name or raw string delimiter in ${mod}")
+  endif()
+  string(APPEND bundle "  if (name == \"${label}\") {\n    std::string value;\n")
+  # MSVC limits the length of one literal. Append in separate statements.
+  string(LENGTH "${text}" n)
+  set(i 0)
+  while(i LESS n)
+    string(SUBSTRING "${text}" ${i} 7900 part)
+    string(APPEND bundle "    value += R\"FGLSL(${part})FGLSL\";\n")
+    math(EXPR i "${i}+7900")
+  endwhile()
+  string(APPEND bundle "    return value;\n  }\n")
+endforeach()
+string(APPEND bundle "  throw std::runtime_error(\"Missing built-in shader: \" + name);\n}\n}\n")
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/shaders.hpp" CONTENT "${bundle}" @ONLY)
+target_include_directories(forge_gl PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+
+# Cache entries survive shot edits, but never changes to the renderer or shaders.
+file(GLOB source_inputs CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/src/*.hpp")
+set(fingerprint "${CMAKE_CXX_COMPILER_ID}-${CMAKE_CXX_COMPILER_VERSION}-${CMAKE_SYSTEM_PROCESSOR}-${FORGE_AVX2}-${CMAKE_CXX_FLAGS}")
+foreach(input IN LISTS modules source_inputs)
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${input}")
+  file(SHA256 "${input}" digest)
+  string(APPEND fingerprint "-${digest}")
+endforeach()
+string(SHA256 revision "${fingerprint}")
+target_compile_definitions(forge PRIVATE FORGE_REVISION="${revision}-$<CONFIG>")
+
+# Also install the editable modules for --shaders and developer benchmarks.
 add_custom_target(forge_shaders ALL
   COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/shaders" "$<TARGET_FILE_DIR:forge>/shaders"
   COMMENT "Copying Forge compute shaders" VERBATIM)

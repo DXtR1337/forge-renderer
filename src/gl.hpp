@@ -165,7 +165,6 @@ class Context : Unique {
     std::string renderer, version;
     int maxTexture = 0, maxLayers = 0, computeImages = 0;
 };
-std::filesystem::path binaryRoot();
 void check(const std::string& stage);
 struct Program : Unique {
     GLuint id = 0;

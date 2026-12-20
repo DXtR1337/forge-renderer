@@ -1,4 +1,5 @@
 #include "gl.hpp"
+#include "shaders.hpp"
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -49,18 +50,6 @@ int limit(GLenum key) {
     return v;
 }
 } // namespace
-fs::path binaryRoot() {
-#ifdef _WIN32
-    std::wstring path(32768, 0);
-    auto n = GetModuleFileNameW(nullptr, path.data(), DWORD(path.size()));
-    if (!n || n >= path.size())
-        throw runtime_error("Could not locate Forge executable");
-    path.resize(n);
-    return fs::path(path).parent_path();
-#else
-    return fs::read_symlink("/proc/self/exe").parent_path();
-#endif
-}
 void Context::open() {
 #ifdef _WIN32
     window = CreateWindowW(L"STATIC", L"Forge", WS_POPUP, 0, 0, 8, 8, nullptr, nullptr,
@@ -195,10 +184,15 @@ void Program::compile(const fs::path& dir, std::initializer_list<const char*> na
     int ix = 0;
     for (auto name : names) {
         auto path = dir / name;
-        std::ifstream in(path, std::ios::binary);
-        if (!in)
-            throw runtime_error("Cannot read " + path.string());
-        string text((std::istreambuf_iterator<char>(in)), {});
+        string text;
+        if (dir.empty())
+            text = embedded(name);
+        else {
+            std::ifstream in(path, std::ios::binary);
+            if (!in)
+                throw runtime_error("Cannot read " + path.string());
+            text.assign(std::istreambuf_iterator<char>(in), {});
+        }
         if (text.rfind("\xef\xbb\xbf", 0) == 0)
             text.erase(0, 3);
         listing << ++ix << " = " << path.string() << "\n";

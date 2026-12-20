@@ -56,7 +56,11 @@ jobs:
         run: cmake --install build --config Release --prefix package
       - name: Verify the relocated binary and shader search path
         if: runner.os == 'Linux'
-        run: package/forge render --scene meridian --width 97 --height 61 --spp 2 --audit --out smoke.png
+        run: |
+          mkdir standalone
+          cp package/forge standalone/forge
+          cd standalone
+          ./forge render --scene meridian --width 97 --height 61 --spp 2 --audit --out smoke.png
       - name: Verify Windows CLI
         if: runner.os == 'Windows'
         run: ./package/forge.exe --help

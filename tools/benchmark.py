@@ -129,7 +129,7 @@ def main():
                 parser.error("Batch size must be from 1 to 16")
         except ValueError as exc:
             parser.error(str(exc))
-    base = [exe, "render", "--scene", opts.scene, "--width", opts.width, "--height", opts.height,
+    base = [exe, "render", "--shaders", shader_dir, "--scene", opts.scene, "--width", opts.width, "--height", opts.height,
             "--spp", opts.spp, "--shutter", opts.shutter, "--filter", "guided", "--rows", 0]
     if opts.quick_edges:
         base.append("--quick-edges")

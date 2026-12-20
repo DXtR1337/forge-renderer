@@ -8,7 +8,7 @@
 
 ## Pierwszy kadr na Windowsie
 
-Pobierz archiwum Windows x64, wypakuj je i otwórz PowerShell w katalogu z `forge.exe`. Zostaw obok niego folder `shaders`.
+Pobierz archiwum Windows x64, wypakuj je i otwórz PowerShell w katalogu z `forge.exe`. Shadery i obie sceny demonstracyjne są wbudowane w program.
 
 ```powershell
 .\forge.exe info

@@ -1,0 +1,17 @@
+{
+  "name": "forge-three-comparison",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "esbuild render.js --bundle --platform=browser --target=chrome120 --format=esm --splitting --outdir=build"
+  },
+  "dependencies": {
+    "three": "0.187.0",
+    "three-gpu-pathtracer": "0.0.28",
+    "three-mesh-bvh": "0.9.17"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12"
+  }
+}

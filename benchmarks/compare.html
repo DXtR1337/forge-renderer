@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meridian · Forge render comparison</title>
+<style>
+:root{color-scheme:dark;--bg:#0b0f13;--s:#121920;--text:#f4f3ef;--muted:#a6b0bd;--line:#2b353f;--gold:#ffbf69;--blue:#77dce8;--mono:ui-monospace,Consolas,monospace}
+*{box-sizing:border-box}
+body{margin:0;color:var(--text);background:var(--bg);font:15px/1.5 system-ui,-apple-system,sans-serif}
+main{width:min(1360px,94%);margin:0 auto;padding:24px 12px 40px}
+nav,.marks,.controls,.head,.title,.under,.metrics,.labels,.flags{display:flex;align-items:center;justify-content:space-between;gap:12px}
+nav{padding-bottom:18px;border-bottom:1px solid var(--line)}
+.brand{display:flex;gap:10px;align-items:center;text-decoration:none;color:var(--text);font-size:15px;font-weight:720;letter-spacing:.14em}
+.brand svg{height:30px;width:30px}
+.accent{color:var(--gold)}
+h1,h2,p{margin:0}
+h1{font-size:clamp(35px,4.7vw,68px);font-weight:550;letter-spacing:-.05em;line-height:1.04}
+h2{font-size:20px;letter-spacing:-.025em;font-weight:540}
+.meta,.tag{font:12px/1.45 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.flags{gap:18px}
+.tag{color:var(--gold)}
+.title{padding:24px 0 20px;flex-wrap:wrap;align-items:flex-end}
+.title .meta{margin:10px 0 0;letter-spacing:.018em;text-transform:none;font-size:13px}
+button,select{font:inherit;color:inherit;background:var(--s);border:1px solid var(--line);border-radius:8px;cursor:pointer;padding:9px 13px}
+select{max-width:100%;text-overflow:ellipsis}
+button:hover,select:hover{border-color:var(--muted)}
+button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible,a:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
+.controls{gap:5px;border:1px solid var(--line);border-radius:10px;padding:4px;background:var(--s)}
+.controls button{border:0;background:transparent;font:14px var(--mono);padding:10px 14px}
+.controls button:hover{background:#26303a}
+.controls button[aria-pressed=true]{background:var(--text);color:var(--bg)}
+.sample{display:grid;justify-items:end;gap:6px}
+.grid{display:grid;grid-template-columns:minmax(0,1.56fr) minmax(345px,1fr);gap:clamp(18px,2.5vw,36px);align-items:start}
+.shot{min-width:0}
+.viewer{position:relative;overflow:hidden;aspect-ratio:16/9;background:#080b0f;isolation:isolate;border-radius:12px;--at:50%;--zoom:1;--cx:50%;--cy:50%}
+.viewer img,.layer,.hit{position:absolute;inset:0;width:100%;height:100%;user-select:none;pointer-events:none}
+.viewer img{object-fit:contain;transform:scale(var(--zoom));transform-origin:var(--cx) var(--cy)}
+.viewer.zoomed img{image-rendering:pixelated}
+.layer{clip-path:inset(0 calc(100% - var(--at)) 0 0)}
+.line{position:absolute;top:0;bottom:0;left:var(--at);width:2px;background:#fff;transform:translateX(-1px);box-shadow:0 0 4px #000b}
+.line b{position:absolute;top:81%;left:50%;transform:translate(-50%,-50%);border-radius:50%;background:#fff;color:#0b0f13;width:36px;height:36px;display:grid;place-items:center;box-shadow:0 1px 5px #0007;font-size:20px}
+.hit{margin:0;opacity:0;cursor:ew-resize;pointer-events:auto;touch-action:pan-y}
+.viewer:focus-within{outline:2px solid var(--blue);outline-offset:3px}
+.labels{position:absolute;inset:12px 12px auto;pointer-events:none}
+.labels span{padding:4px 9px;border-radius:5px;background:#080b0fde;font:600 13px/1.5 system-ui;color:var(--gold)}
+.labels span+span{color:var(--blue)}
+.under{margin-top:12px}
+.under label{min-width:0;flex:1}
+.under select{width:100%;padding:10px}
+#left{color:var(--gold)}
+#right{color:var(--blue)}
+#switch{width:42px;padding:6px;font-size:20px}
+.head{margin:14px 0 10px;align-items:baseline}
+.head p,.muted,footer{font-size:13px;color:var(--muted)}
+#zoom,#language{font:13px var(--mono);padding:7px 10px;white-space:nowrap}
+#zoom[aria-pressed=true]{border-color:var(--blue);color:var(--blue)}
+.chart{background:var(--s);border:1px solid var(--line);border-radius:14px;padding:17px 19px}
+.chart .controls{background:#0b1016;margin:13px 0 12px;gap:1px}
+.chart .controls button{font:500 13px/1.25 system-ui;flex:1;white-space:nowrap;padding:9px 4px}
+.row{display:block;width:100%;padding:7px 0 9px;margin:0;text-align:left;background:none;border:0;border-radius:0;font:14px system-ui}
+.row:hover .name{text-decoration:underline}
+.marks,.marks span{display:flex;align-items:center}
+.marks{gap:4px}
+.value{font:14px var(--mono);white-space:nowrap}
+.key{display:inline-grid!important;place-items:center;background:var(--ink);height:18px;min-width:18px;border-radius:4px;color:#0b0f13;font:700 12px var(--mono);margin-right:7px}
+.row[aria-pressed=true] .name{color:var(--ink);font-weight:600}
+.bar{margin-top:7px;background:#26313a;height:6px;border-radius:8px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--ink);border-radius:8px}
+.note{padding-top:12px;margin-top:8px;border-top:1px solid var(--line);font-size:13px;color:var(--muted)}
+.note strong{color:var(--text);font-weight:500}
+table{width:100%;border-collapse:collapse;font:13px var(--mono);font-variant-numeric:tabular-nums}
+th,td{text-align:right;border-bottom:1px solid var(--line);padding:11px 8px;white-space:nowrap}
+th{font:500 13px system-ui;color:var(--muted)}
+th:first-child,td:first-child{text-align:left;padding-left:0}
+.details{margin:18px 0;border-top:1px solid var(--line)}
+details{padding:16px 0;border-bottom:1px solid var(--line)}
+summary{cursor:pointer;list-style-position:inside;font-weight:550}
+.scroll{overflow-x:auto;margin-bottom:12px}
+details p{max-width:950px;color:var(--muted);font-size:14px;margin-top:12px}
+footer{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+a{color:var(--blue);text-decoration:underline;text-underline-offset:3px}
+@media(max-width:900px){main{width:100%;padding:18px}.grid{grid-template-columns:1fr}.chart{padding:16px}.sample{justify-items:start}.row{padding-block:8px}.flags .meta{display:none}.title{padding:22px 0}.shot .head{margin-bottom:0}}
+@media(max-width:480px){main{padding:12px}.labels{inset:7px 7px auto}.labels span{font-size:11px}.title .meta{font-size:12px}.controls button{padding:9px 12px}.under{gap:6px}.under select{padding:10px 2px;font-size:13px}.chart{padding:12px}.chart .controls button{font-size:12px}.name,.value{font-size:13px}.tag{font-size:11px}.line b{width:28px;height:28px}}
+</style>
+</head>
+<body>
+<main>
+<nav>
+<a class="brand" href="https://github.com/DXtR1337/forge-renderer">
+<svg viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" class="accent"><circle cx="18" cy="18" r="15"/><ellipse cx="18" cy="18" rx="8" ry="15" transform="rotate(42 18 18)"/><circle cx="18" cy="18" r="3" fill="currentColor" stroke="none"/></svg>
+FORGE</a>
+<div class="flags"><span class="meta">GTX 1080 &nbsp; / &nbsp; 582.66</span><button id="language">PL</button></div>
+</nav>
+<div class="title">
+<div><h1>Meridian</h1><p class="meta" id="spec"></p></div>
+<div class="sample"><span class="tag" id="sampleLabel"></span><div class="controls" id="spp"></div></div>
+</div>
+<div class="grid">
+<section class="shot">
+<div class="viewer" id="viewer">
+<img id="imageB" alt="B">
+<div class="layer"><img id="imageA" alt="A"></div>
+<div class="line"><b aria-hidden="true">↔</b></div>
+<div class="labels"><span id="labelA"></span><span id="labelB"></span></div>
+<input class="hit" id="wipe" type="range" min="0" max="100" step="0.1" value="50">
+</div>
+<div class="under">
+<label><select id="left" aria-label="A"></select></label>
+<button id="switch">⇄</button>
+<label><select id="right" aria-label="B"></select></label>
+</div>
+<div class="head"><p id="caption"></p><button id="zoom" aria-pressed="false">2×</button></div>
+</section>
+<section class="chart">
+<div class="metrics"><h2 id="duration"></h2><span class="meta">ms</span></div>
+<div class="controls" id="metric"></div>
+<div id="bars"></div>
+<p class="note" id="lead" aria-live="polite"></p>
+</section>
+</div>
+<div class="details">
+<details open><summary id="tableTitle"></summary><div class="scroll"><table><thead id="thead"></thead><tbody id="tbody"></tbody></table></div><p id="cost"></p></details>
+<details><summary id="method"></summary><p id="exp1"></p><p id="exp2"></p><p id="exp3"></p></details>
+</div>
+<footer><span>Windows 11 &nbsp; · &nbsp; Ryzen 7 9800X3D &nbsp; · &nbsp; GeForce GTX 1080</span><a id="source" href="https://github.com/DXtR1337/forge-renderer/tree/main/benchmarks"></a></footer>
+</main>
+<script type="application/json" id="data">__FORGE_RESULTS__</script>
+<script>
+'use strict';
+const q = id => document.getElementById(id);
+const db = JSON.parse(q('data').textContent);
+const names = {forge:'Forge',cycles:'Cycles CUDA',eevee:'EEVEE', 'webgl-1':'Three.js · 1×','webgl-aa':'Three.js · AA','webgl-pt':'Three.js · PT'};
+let pl = navigator.language.startsWith('pl'), metric = 'next_ms', spp = 12;
+const t = (en,pol) => pl ? pol : en;
+const num = (x,k=1) => x.toLocaleString(pl?'pl-PL':'en-US',{minimumFractionDigits:k,maximumFractionDigits:k});
+const choose = id => q(id).value;
+const n = id => id==='webgl-1'?1:spp;
+const row = id => db.results[id][n(id)];
+const value = id => row(id)[metric];
+const stat = id => num(value(id))+' ms';
+const keys = Object.keys(names);
+const list = (parent, options, selected, act) => {
+  const box=q(parent); box.replaceChildren();
+  for(const [key,text] of options){
+    const b=document.createElement('button');
+    b.textContent=text; b.setAttribute('aria-pressed',String(selected===key));
+    b.onclick=()=>{act(key); refresh();box.children[options.findIndex(pair=>pair[0]===key)].focus({preventScroll:true})};
+    box.append(b);
+  }
+};
+for (const id of ['left','right']){
+  for (const key of keys) q(id).add(new Option(names[key],key));
+  q(id).onchange=()=>{
+    if(choose('left')===choose('right')) q(id==='left'?'right':'left').value=keys.find(k=>k!==choose(id));
+    refresh();
+  };
+}
+q('left').value='forge';q('right').value='cycles';
+q('switch').onclick=()=>{const x=choose('left');q('left').value=choose('right');q('right').value=x;refresh()};
+q('language').onclick=()=>{pl=!pl;refresh()};
+q('wipe').oninput=()=>{q('viewer').style.setProperty('--at',q('wipe').value+'%')};
+q('zoom').onclick=()=>{
+  const zoom=q('viewer').classList.toggle('zoomed');
+  q('viewer').style.setProperty('--zoom',zoom?'2':'1');
+  q('zoom').setAttribute('aria-pressed',String(zoom));
+};
+q('viewer').onpointermove=e=>{
+  if(!q('viewer').classList.contains('zoomed') || e.buttons) return;
+  const r=q('viewer').getBoundingClientRect();
+  q('viewer').style.setProperty('--cx',Math.min(100,Math.max(0,100*(e.clientX-r.left)/r.width))+'%');
+  q('viewer').style.setProperty('--cy',Math.min(100,Math.max(0,100*(e.clientY-r.top)/r.height))+'%');
+};
+function refresh(){
+  const a=choose('left'),b=choose('right');
+  document.documentElement.lang=pl?'pl':'en'; q('language').textContent=pl?'EN':'PL';
+  q('spec').textContent=t('Frame 95  /  512 × 288  /  109,240 triangles','Klatka 95  /  512 × 288  /  109 240 trójkątów');
+  q('sampleLabel').textContent=t('Requested samples','Liczba próbek');
+  q('duration').textContent=t('Median elapsed time','Mediana czasu');
+  q('caption').textContent=t('Drag across the dial to inspect reflections. The exposure stays fixed.','Przesuń linię po tarczy i porównaj odbicia przy tej samej ekspozycji.');
+  q('wipe').setAttribute('aria-label',t('Reveal image A','Odsłoń obraz A'));
+  q('switch').setAttribute('aria-label',t('Swap images','Zamień strony'));
+  q('zoom').setAttribute('aria-label',t('Double magnification','Dwukrotne powiększenie'));
+  list('spp',[12,32,64,128,256].map(n=>[n,n]),spp,x=>spp=x);
+  const titles = [['first_ms',t('First frame','Pierwsza')],['next_ms',t('Next frame','Kolejna')],['total_ms',t('Six frames','Sześć klatek')]];
+  list('metric',titles,metric,x=>metric=x);
+  for(const [key,side] of [[a,'A'],[b,'B']]){
+    const image=q('image'+side), label=side+'  '+names[key];
+    const path=db.images[key+'-'+n(key)];
+    if(image.getAttribute('src')!==path) image.src=path;
+    image.alt=label;q('label'+side).textContent=label;
+  }
+  const sorted=[...keys].sort((x,y)=>value(x)-value(y));
+  const max=value(sorted[sorted.length-1]);
+  q('bars').replaceChildren(); q('tbody').replaceChildren();
+  q('thead').innerHTML='<tr>'+[t('Renderer','Silnik'),...titles.map(t=>t[1]),t('Draw + read¹','Rysowanie + odczyt¹'),t('Error²','Błąd²')].map(s=>'<th scope="col">'+s+'</th>').join('')+'</tr>';
+  for (const id of sorted) {
+    const side=id===a?'A':id===b?'B':'', c=id===a?'var(--gold)':id===b?'var(--blue)':'#8c9aaa';
+    const sel=document.createElement('button');sel.className='row';sel.style.setProperty('--ink',c);
+    sel.setAttribute('aria-pressed',String(!!side));
+    sel.innerHTML='<span class="marks"><span class="name">'+(side?'<span class="key">'+side+'</span>':'')+names[id]+'</span><span class="value">'+stat(id)+'</span></span><div class="bar"><i style="width:'+100*value(id)/max+'%"></i></div>';
+    sel.onclick=()=>{if(id===a){q('switch').click()}else{q('right').value=id;refresh()}};
+    q('bars').append(sel);
+    const r=row(id), quality=db.errors[id+'-'+n(id)];
+    const cells=[names[id],...titles.map(([k])=>num(r[k])),r.draw_read_ms?num(r.draw_read_ms):'—',quality==null?'—':num(quality,4)];
+    const tr=document.createElement('tr');
+    for (const item of cells){const td=document.createElement('td');td.textContent=item;tr.append(td)}
+    q('tbody').append(tr);
+  }
+  const ratio=num(Math.max(value(a),value(b))/Math.min(value(a),value(b)),2);
+  const slower=names[value(a)>value(b)?a:b],faster=names[value(a)>value(b)?b:a];
+  q('lead').innerHTML='<strong>'+slower+' / '+faster+' &nbsp; '+ratio+'×</strong><br>'+t('Elapsed time includes file output. The 1× raster stays at one pass.','Czas obejmuje zapis pliku. Raster 1× zawsze ma jedną próbkę.');
+  q('tableTitle').textContent=t('Timing in milliseconds and convergence','Czas w milisekundach i zbieżność');
+  q('cost').textContent=t('¹ WebGL update, draw and readback before file transfer. ² Mean frame RMSE after the display curve, relative to each renderer’s own 256-sample output. This measures convergence within a method.','¹ Aktualizacja, rysowanie i odczyt WebGL przed przesłaniem do zapisu. ² Średni błąd RMSE sześciu klatek po krzywej tonalnej względem własnego obrazu przy 256 próbkach. Mierzy zbieżność w obrębie jednej metody.');
+  q('method').textContent=t('How to read the test','Jak czytać pomiary');
+  q('exp1').textContent=t('Frames 95–100 share the same camera, geometry, material parameters and four point lights. Shadows and light transport differ. Forge, Cycles and Three.js PT trace paths. EEVEE uses screen tracing. Three.js AA averages jittered raster passes. The 1× reference uses one pass at every setting.','Klatki 95–100 mają wspólną kamerę, geometrię, parametry materiałów i cztery światła punktowe. Silniki inaczej liczą światło i cienie. Forge, Cycles i Three.js PT śledzą ścieżki. EEVEE wykorzystuje dane z obrazu. Three.js AA uśrednia przesunięte próbki rastra. Wariant 1× zawsze rysuje scenę raz.');
+  q('exp2').textContent=t('First frame includes process launch. Next frame uses '+row('forge').intervals+' intervals between saved frames. Six frames includes shutdown. Each process starts fresh after a separate warm-up. Browser timings include Chrome, local transfer and writing floating-point RGB.','Pierwsza klatka obejmuje uruchomienie procesu. Kolejna to mediana z '+row('forge').intervals+' odstępów między zapisami. Czas sześciu klatek obejmuje też zamknięcie. Każdy pomiar ruszał w osobnym procesie po rozgrzewce. W przeglądarce zegar uwzględnia Chrome, lokalny transfer i zapis zmiennoprzecinkowego RGB.');
+  q('exp3').textContent=t('One workstation and a short animation at low resolution. Matching sample counts do not guarantee matching images. All recorded intervals contribute to the median, including slow frames.','Jedna stacja robocza i krótka animacja w małej rozdzielczości. Równa liczba próbek nie gwarantuje równej jakości. Mediana obejmuje wszystkie zarejestrowane odstępy, łącznie z długimi klatkami.');
+  q('source').textContent=t('Raw data and reproduction steps ↗','Surowe dane i instrukcja ↗');
+}
+refresh();
+</script>
+</body>
+</html>

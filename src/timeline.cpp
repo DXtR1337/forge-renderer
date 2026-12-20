@@ -203,14 +203,8 @@ Timeline::Timeline(const Json& input, const Job& job) {
         single.push_back(input);
     if (rows->empty() || rows->size() > 1024)
         throw runtime_error("Provide 1 to 1024 shots");
-    if (job.mode == "preview" || job.draft) {
-        int longest = job.mode == "preview" ? 320 : 512;
-        double scale = std::min(1., longest / double(std::max(width, height)));
-        width = std::max(2, 2 * int(std::round(width * scale / 2)));
-        height = std::max(2, 2 * int(std::round(height * scale / 2)));
-        spp = std::min(spp, job.mode == "preview" ? 3 : 6);
-        shutter = std::min(shutter, spp >= 3 && job.mode != "preview" ? 3 : 1);
-    }
+    if (job.mode == "preview" || job.draft)
+        shrink(job.mode == "preview");
     std::set<string> names;
     std::map<string, std::shared_ptr<Source>> sources;
     for (const auto& item : *rows) {
@@ -292,6 +286,15 @@ Timeline::Timeline(const Json& input, const Job& job) {
             throw runtime_error(row + " " + e.what());
         }
     }
+}
+
+void Timeline::shrink(bool preview) {
+    int longest = preview ? 320 : 512;
+    double scale = std::min(1., longest / double(std::max(width, height)));
+    width = std::max(2, 2 * int(std::round(width * scale / 2)));
+    height = std::max(2, 2 * int(std::round(height * scale / 2)));
+    spp = std::min(spp, preview ? 3 : 6);
+    shutter = std::min(shutter, spp >= 3 && !preview ? 3 : 1);
 }
 
 Sample Shot::sample(double frame, int fps) const {

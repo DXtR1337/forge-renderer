@@ -84,6 +84,40 @@ class Protocol(unittest.TestCase):
         self.assertEqual(single[2]["project"]["shots"],list(reversed(c["project"]["shots"])))
         self.assertEqual(list(self.root.iterdir()), [])
 
+    def test_compare_plan(self):
+        req = {"action":"compare","edit":{"id":"ring","light":{"to":.12,"last":12}}}
+        a,b,c,d,e,f = self.send({"project":SCENE},req,{"action":"show"},
+                                 dict(req,edit={"id":"ring","light":1}),
+                                 dict(req,edit={"id":"ring","seconds":3}),
+                                 {"action":"compare"})
+        self.assertEqual(b["error"],"over_budget")
+        self.assertEqual(b["changed"],12)
+        self.assertEqual(b["picks"],{"before":[108,113,119],"after":[108,113,119]})
+        self.assertEqual(b["samples"],6*320*180*3)
+        self.assertEqual(c["project"],SCENE)
+        self.assertTrue(d["ok"])
+        self.assertEqual((d["changed"],d["samples"]),(0,0))
+        self.assertFalse(e["ok"] or f["ok"])
+        self.assertEqual(list(self.root.iterdir()),[])
+
+    @unittest.skipUnless(GPU,"GL")
+    def test_compare_image(self):
+        shot = {"frames":12,"light":{"to":3,"last":4}}
+        new = {"light":{"to":.12,"last":4}}
+        r = self.send(*initialize(), call(1,{"action":"compare","project":shot,"edit":new}),
+                      call(2,{"action":"undo"}),call(3,{"action":"show"}),
+                      call(4,{"action":"compare","edit":new}),mode="mcp",budget=6*320*180*3)
+        before, image = r[1]["result"]["content"]
+        data = json.loads(before["text"])
+        self.assertEqual(data["changed"],4)
+        self.assertEqual(data["picks"]["before"],[8,9,11])
+        self.assertEqual(data["remaining"],0)
+        self.assertEqual(json.loads(r[3]["result"]["content"][0]["text"])["project"],shot)
+        second, restored = r[4]["result"]["content"]
+        self.assertEqual(json.loads(second["text"])["reuse"],6)
+        self.assertEqual(image,restored)
+        self.assertEqual(image["type"],"image")
+
     def test_sandbox(self):
         cases = [{"project": "../test.json"}, {"project": "D:/demo.json"}, {"project":{"scene":"../file.obj"}},
                  {"project":{"scene":"test.png\0invalid"}}, {"root":"x"}, {"project":SCENE, "shader":"other"},

@@ -277,8 +277,48 @@ string saveProject(const Json& project, const fs::path& root) {
 
 Json execute(const Json& request, Job job) {
     auto before = Clock::now();
-    const bool preview = job.mode == "preview", plan = job.mode == "plan";
+    const bool compare = job.mode == "compare", preview = compare || job.mode == "preview";
+    const bool plan = job.mode == "plan";
     Timeline t(request, job);
+    Json result = Json::object(), changes = Json::object();
+    std::vector<int> pairs;
+    if (compare) {
+        // Look up the exact changes at production shutter times *before* reducing
+        // the exposure to thumbnail quality. The top strip is the original.
+        Json baseline = Json::object();
+        if (request.has("shots"))
+            for (auto& field : request.fields)
+                if (field.first != "shots")
+                    baseline[field.first] = field.second;
+        baseline["shots"] = Json::array();
+        baseline["shots"].list.push_back(job.prior);
+        Timeline previous(baseline, job);
+        auto it = std::find_if(t.shots.begin(), t.shots.end(),
+                               [&](auto& shot) { return job.only.empty() || shot.name == job.only; });
+        if (it == t.shots.end())
+            throw runtime_error("Unknown shot for comparison");
+        Shot a = previous.shots.front(), b = *it;
+        if (a.count != b.count)
+            throw runtime_error("Compare equal lengths. Use preview for a change in duration");
+        std::vector<int> delta;
+        for (int i = 0; i < b.count; ++i)
+            if (previous.key(a, i, "") != t.key(b, i, ""))
+                delta.push_back(i);
+        result["shot"] = b.name;
+        result["changed"] = int(delta.size());
+        if (delta.empty()) {
+            result["ok"] = true;
+            result["new"] = result["samples"] = result["frames"] = result["reuse"] = 0;
+            return result;
+        }
+        pairs = {delta.front(), delta[(delta.size()-1)/2], delta.back()};
+        pairs.erase(std::unique(pairs.begin(), pairs.end()), pairs.end());
+        a.name = "before";
+        b.name = "after";
+        t.shots = {a,b};
+        t.shrink(true);
+        job.mode = "preview";
+    }
     if (job.end < 0)
         job.end = t.frames;
     if (job.begin < 0 || job.begin >= job.end || job.end > t.frames)
@@ -325,10 +365,9 @@ Json execute(const Json& request, Job job) {
     int pending = 0, selected = 0;
     std::vector<Work> work;
     std::unordered_set<string> seen;
-    Json result = Json::object(), changes = Json::object();
     Bytes tmp;
     for (const auto& shot : t.shots) {
-        auto indices = choose(shot, job);
+        auto indices = compare ? pairs : choose(shot, job);
         if (indices.empty())
             continue;
         if (preview && work.size() >= 12)

@@ -13,9 +13,9 @@ using std::runtime_error;
 // Project paths, runtime limits, shaders, libraries and codec flags are not model-controlled.
 constexpr char tool[] = R"tool({
 "name":"forge_film",
-"description":"Make a 3D film. First send project, then omit it. Example {\"project\":{\"scene\":\"meridian\",\"seconds\":2,\"orbit\":[0,80],\"track\":\"core\"}}. Or use {fps,size:[w,h],spp,shutter,shots:[{id,scene,seconds}]}. Scenes: meridian, eclipse, local .obj/.forge/Stage .png. Animate zoom/orbit/roll/focus/ev/light with a value, [from,to] or {to,last:frames}. Edit one shot by id. Null clears a property. plan estimates, scout checks obstructions, preview returns frames, film reuses cached video. Ranges are half-open.",
+"description":"Make a 3D film. First send project, then omit it. Example {\"project\":{\"scene\":\"meridian\",\"seconds\":2,\"orbit\":[0,80],\"track\":\"core\"}}. Or use {fps,size:[w,h],spp,shutter,shots:[{id,scene,seconds}]}. Scenes: meridian, eclipse, local .obj/.forge/Stage .png. Animate zoom/orbit/roll/focus/ev/light with a value, [from,to] or {to,last:frames}. Edit one shot by id. Null clears a property. plan estimates, scout checks obstructions, preview returns frames, compare + edit shows changed frames before/after, film reuses cache. Ranges are half-open.",
 "inputSchema":{"type":"object","additionalProperties":false,"properties":{
-"action":{"type":"string","enum":["plan","scout","preview","film","save","show","undo"],"default":"plan"},
+"action":{"type":"string","enum":["plan","scout","preview","compare","film","save","show","undo"],"default":"plan"},
 "project":{"oneOf":[{"type":"object"},{"type":"string","description":"Project JSON file"}]},
 "edit":{"type":"object","description":"Example {id:'dial',light:{to:0.2,last:12}}"},
 "add":{"type":"object","description":"Append a shot or reuse e.g. {from:'dial',id:'replay',trim:[108,120],reverse:true}"},
@@ -67,7 +67,7 @@ Json loadProject(const Json& p, const fs::path& root) {
     std::ifstream file(path, std::ios::binary);
     return Json::parse(readJson(file));
 }
-void edit(Json& project, const Json& delta) {
+void edit(Json& project, const Json& delta, Job& job) {
     if (delta.type != Json::Object)
         throw runtime_error("edit must be a shot patch");
     Json* shot = nullptr;
@@ -81,6 +81,10 @@ void edit(Json& project, const Json& delta) {
         shot = &project;
     if (!shot || shot->type != Json::Object)
         throw runtime_error("Supply edit.id of an existing shot");
+    if (job.mode == "compare") {
+        job.prior = *shot;
+        job.only = id;
+    }
     for (auto& pair : delta.fields) {
         if (pair.first == "id")
             continue;
@@ -183,8 +187,13 @@ struct Session {
         Job job = config;
         job.mode = args.get("action", "plan");
         if (job.mode != "plan" && job.mode != "preview" && job.mode != "film" && job.mode != "scout" &&
-            job.mode != "save" && job.mode != "show" && job.mode != "undo")
+            job.mode != "save" && job.mode != "show" && job.mode != "undo" && job.mode != "compare")
             throw runtime_error("Unknown film action");
+        if (job.mode == "compare") {
+            args.only("comparison", {"action", "project", "edit"});
+            if (!args.has("edit"))
+                throw runtime_error("Use compare with a single shot edit");
+        }
         bool splicing = args.has("add") || args.has("drop");
         bool update = splicing || args.has("project") || args.has("edit") || args.has("order");
         if ((job.mode == "undo" || job.mode == "show") && args.fields.size() != 1)
@@ -193,10 +202,13 @@ struct Session {
         Json next = undo ? backup : args.has("project") ? loadProject(args.at("project"), job.root) : project;
         if (next.type == Json::Null && !args.has("add"))
             throw runtime_error(undo ? "No previous shot edit" : "Supply project first");
+        Json baseline;
+        if (job.mode == "compare" && args.has("project"))
+            baseline = next;
         if (splicing)
             splice(next, args);
         if (args.has("edit"))
-            edit(next, args.at("edit"));
+            edit(next, args.at("edit"), job);
         if (args.has("order"))
             order(next, args.at("order"));
         if (next.dump().size() > 1048576u)
@@ -214,7 +226,7 @@ struct Session {
             job.mode = "plan";
         if (job.mode != "film")
             job.audio.clear();
-        job.only = args.get("only", "");
+        job.only = args.get("only", job.only);
         job.draft = flag(args, "draft");
         if (args.has("range")) {
             auto& range = args.at("range");
@@ -223,7 +235,7 @@ struct Session {
             job.begin = range.list[0].integer("begin", 0, 216000);
             job.end = range.list[1].integer("end", 1, 216000);
         }
-        job.bounded = job.mode == "preview" || job.mode == "film";
+        job.bounded = job.mode == "preview" || job.mode == "compare" || job.mode == "film";
         job.charge = [this](U64 n) { config.budget -= n; };
         Json result = execute(next, job);
         result["remaining"] = config.budget;
@@ -233,6 +245,8 @@ struct Session {
             result["file"] = saveProject(next, job.root);
         if (update || undo) {
             backup = std::move(project);
+            if (job.mode == "compare" && args.has("project"))
+                backup = std::move(baseline);
             project = std::move(next);
             if (undo)
                 backup = Json();
@@ -310,7 +324,8 @@ struct Session {
             result["isError"] = answer.at("ok").str != "true";
             result["content"] = Json::array();
             result["content"].list.push_back(std::move(text));
-            if (input.has("action") && input.at("action").str == "preview" && answer.has("file") &&
+            if (input.has("action") && (input.at("action").str == "preview" ||
+                                        input.at("action").str == "compare") && answer.has("file") &&
                 answer.at("bytes").real("bytes", 0, 100000000) <= (2 << 20)) {
                 Json img = Json::object();
                 img["type"] = "image";

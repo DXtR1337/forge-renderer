@@ -45,6 +45,7 @@ struct Job {
     fs::path root, output, cache, oidn, audio;
     string mode = "plan";
     string only;
+    Json prior;
     U64 budget = 0;
     std::function<void(U64)> charge;
     int begin = 0, end = -1;
@@ -55,6 +56,7 @@ struct Timeline {
     double exposure = .5;
     std::vector<Shot> shots;
     Timeline(const Json&, const Job&);
+    void shrink(bool preview);
     World open(const Shot&, std::shared_ptr<std::istream>&) const;
     string key(const Shot&, int frame, const string& profile) const;
 };

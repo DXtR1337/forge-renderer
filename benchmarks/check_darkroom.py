@@ -17,8 +17,17 @@ def require(ok, label):
         raise RuntimeError(label)
 
 
+def until(page, expression):
+    # The viewer deliberately disallows dynamic code evaluation in its own world.
+    start = time.monotonic()
+    while not page.evaluate(expression):
+        if time.monotonic() - start > 35:
+            raise RuntimeError(f"Did not reach {expression} ({page.locator('#busy').inner_text()})")
+        page.wait_for_timeout(40)
+
+
 def ready(page):
-    page.wait_for_function("document.documentElement.dataset.ready === 'true' && !recompose", timeout=35000)
+    until(page, "document.documentElement.dataset.ready === 'true' && !recompose")
 
 
 def check(browser, source, out, width, height, plate):
@@ -95,7 +104,7 @@ def check(browser, source, out, width, height, plate):
         ready(page)
         require(page.evaluate("sample()") == original, "neutral after reset")
         page.locator("#file").set_input_files(recipe)
-        page.wait_for_function("maskSize && !recompose")
+        until(page, "maskSize && !recompose")
         require(page.evaluate("sample()") == edited, "restore recipe")
         page.locator("#val0").press("End")
         ready(page)
@@ -104,7 +113,7 @@ def check(browser, source, out, width, height, plate):
         ready(page)
         page.locator("#clear").click()
         page.locator("#file").set_input_files(dict(name="bad.json", mimeType="application/json", buffer=b"{}"))
-        page.wait_for_function("document.querySelector('#message').textContent.length > 10")
+        until(page, "document.querySelector('#message').textContent.length > 10")
         require(page.evaluate("!maskSize && document.documentElement.scrollWidth<=innerWidth"), "responsive layout")
         if width == 1360:
             with page.expect_download() as picture:

@@ -195,6 +195,52 @@ def check_negative():
     run(*options, "--negative", "negative.fneg", success=False)
 
 
+def check_lamp_replay():
+    # Single-lamp phases allow an independent full retrace with two different gains.
+    # No sky, fill, fog or firefly caps are active. A red key, blue kicker and green
+    # material emission can also be identified independently by channel.
+    w, h = 61, 35
+    wall = [([(-6, 0, -6), (6, 0, -6), (6, 0, 6), (-6, 0, 6)], (0, -1, 0), 0)]
+
+    def source(red, blue, glow):
+        data = scene.integers(0x46534C41, 0, 0, 0, 0, 0, 0, 1)
+        data += scene.material((.45, .45, .45), emission=(0., .03125*glow, 0.)) + scene.mesh(wall)
+        for i in [0, -1, 1]:
+            stage = [(0.,)*4]*144
+            stage[:4] = [(0, -2, 0, 38), (1, 0, 0, 2), (0, 0, 1, 0), (0, 1, 0, 0)]
+            stage[7] = (.86, 1, 1, 0)
+            stage[8] = (i, 1, 2, 0)
+            stage[16:18] = [(-1, -2, 1, .2), (1, 0, 0, red if i != 1 else 0.)]
+            stage[20:22] = [(1, -1.5, 1, .3), (0, 0, 1, blue if i == 1 else 0.)]
+            data += b"".join(scene.floats(*row) for row in stage)+scene.mesh([])
+        return data
+
+    opts = ["render", "--input", "-", "--width", w, "--height", h, "--shutter", 3, "--spp", 11,
+            "--batch", 2, "--discard", "--filter", "off"]
+    run(*opts, "--negative", "lamps.fneg", data=source(1., 1., 1.))
+    run(*opts, "--sums", "relit.f32", data=source(2., .25, .5))
+    data = (work / "lamps.fneg").read_bytes()
+    target = struct.unpack(f"<{w*h*4}f", (work / "relit.f32").read_bytes())
+    values = [0.]*(w*h*3)
+    offset = 64
+    for i in range(3):
+        offset += 8
+        for group, gain in enumerate((0., 2., .25, .5)):
+            rgb = struct.unpack_from(f"<{w*h*3}f", data, offset)
+            offset += w*h*12
+            if group:
+                channel = (0, 2, 1)[group-1]
+                for k, value in enumerate(rgb):
+                    if k % 3 != channel:
+                        require(value == 0., "energy leaked between lamp groups")
+                    values[k] += gain*value
+    for c in range(3):
+        require(sum(values[c::3]) > 1., "missing lamp or emission")
+    error = max(abs(v-target[4*(k//3)+k%3]) for k, v in enumerate(values))
+    print("Lamp and emission replay vs independent retrace, max linear error", error/11)
+    require(error/11 < 1e-6, "lamp replay did not track the controlled retrace")
+
+
 def check_center():
     # Only the last pose's display exposure changes. Using it for post would shift
     # every pixel even though the shutter-centre camera and raw radiance match.
@@ -219,4 +265,5 @@ with tempfile.TemporaryDirectory(prefix="tmp-forge-test-") as directory:
     check_interchange()
     check_center()
     check_negative()
+    check_lamp_replay()
 print("Render checks passed")

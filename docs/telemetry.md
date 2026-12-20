@@ -17,6 +17,12 @@ Use an isolated output directory. The ordinary driver-managed path and one-sampl
 
 See the [controlled CPU and device measurements](../benchmarks/cpu/README.md) for a nine-pose example with both builders and the same output bytes.
 
+## Count rays in a diagnostic run
+
+Use `--count-rays --stats-json counts.json`. This compiles an instrumented shader variant. Its atomic operations alter performance. Keep the flag off for timing comparisons. The optional `rays` object records primary samples, continuation and shadow rays, occlusions, moving and static walks, box and triangle tests, surface evaluations, candidate and weighted lamps and maximum observed stack occupancy. Walks may terminate early. Counts exclude the tile candidate prepass. See the [measurements](film-tests.md).
+
+For long frames, the renderer inserts a fence after about 32 Mi primary samples and retires the preceding fence before issuing another. This limits queued work while leaving room for overlap. `queue_checks` and `queue_waits` record polls and waits. `queue_throttle_ms` is host time spent on the queue guard and may overlap GPU tracing. The display readback also verifies that all pixels received an opaque alpha.
+
 ## Reading a frame record
 
 The top-level fields cover dimensions, samples, shutter, first frame, requested frame count, traversal mode, tile size, filter, upload and submission settings. Each item in `frames` records the absolute frame index, driver, renderer and the following counters.

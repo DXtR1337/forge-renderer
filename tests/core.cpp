@@ -175,6 +175,37 @@ void motionBounds() {
         expect(!h.refit(m, w.materials, packed), "refit after scratch release");
     }
 }
+void splitStreams() {
+    auto w = triangle();
+    w.materials[0].kind = 3;
+    w.materials[0].maps[0] = 0;
+    w.materials[0].cutoff = .5f;
+    w.fixed.vertices[1].u = .7f;
+    w.fixed.faces.assign(65, Face{0, 1, 2, 0});
+    w.fixed.faces[2].m = 22u << 13;
+    Hierarchy packed, separate(true);
+    for (int i = 0; i < 2; ++i) {
+        if (i == 0) {
+            packed.build(w.fixed, w.materials);
+            separate.build(w.fixed, w.materials);
+        } else {
+            w.fixed.vertices[0].p.x += .25f;
+            w.fixed.vertices[1].n = {0, 1, 0};
+            expect(packed.refit(w.fixed, w.materials) && separate.refit(w.fixed, w.materials),
+                   "stream refit");
+        }
+        expect(separate.triangles.empty() && separate.attrib.empty(), "duplicate buffers");
+        expect(separate.count() == packed.count(), "split face count");
+        for (size_t j = 0; j < separate.count(); ++j) {
+            auto& t = packed.triangles[j];
+            auto& v = separate.geometry[j];
+            auto& s = separate.shading[j];
+            expect(square(t.a - v.a) + square(t.b - v.b) + square(t.c - v.c) == 0.f, "split vertices");
+            expect(t.na == s.na && t.nb == s.nb && t.nc == s.nc, "split normals and flags");
+            expect(!std::memcmp(&packed.attrib[j], &s.data, sizeof(Data)), "split attributes");
+        }
+    }
+}
 void staticPartition() {
     auto base = meridian();
     auto hub = meridianStaticHub();
@@ -355,6 +386,7 @@ int main() {
         layout();
         tree();
         motionBounds();
+        splitStreams();
         staticPartition();
         validation();
         importer();

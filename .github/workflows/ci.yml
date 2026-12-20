@@ -1,7 +1,7 @@
 name: Build and verify
 on:
   push:
-    branches: [main, perf/p0]
+    branches: [main, perf/p0, perf/geometry]
   pull_request:
 
 permissions:

@@ -42,6 +42,7 @@ Rendering
   --batch N|auto           Samples per compute dispatch, 1..16 or bounded auto (default 1)
   --upload driver|ring     Dynamic buffers or three persistent slots (default driver)
   --flush phase            Flush once per phase instead of after every strip
+  --split-attributes       Use 36-byte positions and 44-byte hit records (experimental)
   --refit                  Refit the moving BVH within each frame (render only)
   --static-hub             Build Meridian's stationary hub once (render only)
   --local-stack            Profile the older per-call BVH stack in packed modes
@@ -172,6 +173,8 @@ Command parse(const std::vector<string>& args) {
             c.stats = fs::u8path(value());
         else if (key == "--stats-json")
             c.json = fs::u8path(value());
+        else if (key == "--split-attributes")
+            o.separate = true;
         else if (key == "--refit")
             o.refit = true;
         else if (key == "--static-hub")
@@ -193,6 +196,8 @@ Command parse(const std::vector<string>& args) {
     }
     if (c.staticHub && (c.action != "render" || c.scene != "meridian" || !c.input.empty() || !c.obj.empty()))
         throw runtime_error("--static-hub requires rendering the built-in Meridian scene");
+    if (o.separate && c.action != "render")
+        throw runtime_error("--split-attributes requires render");
     if (o.refit && c.action != "render")
         throw runtime_error("--refit requires render");
     if (c.action == "check" || c.action == "info")
@@ -341,6 +346,7 @@ class Report {
             << ",\"tile\":" << (o.path == Path::Tiles ? o.tile : 0) << ",\"filter\":" << jsonText(c.filter)
             << ",\"upload\":\"" << (o.ring ? "ring" : "driver") << "\",\"flush\":\""
             << (o.phaseFlush ? "phase" : "default") << "\",\"refit\":" << (o.refit ? "true" : "false")
+            << ",\"split_attributes\":" << (o.separate ? "true" : "false")
             << ",\"static_hub\":" << (c.staticHub ? "true" : "false") << ",\"frames\":[";
     }
     void frame(const Result& r, double writeMs) {

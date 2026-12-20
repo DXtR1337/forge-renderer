@@ -32,10 +32,12 @@ constexpr Ray probes[] = {{0, 0, 0, 0},
                           {0, 0, -1.e-28f, 0},
                           {0, 0, 0, .1762991100549698f, .9843366742134094f}};
 constexpr int N = sizeof(probes) / sizeof(probes[0]);
-void test(bool packed, int count, const std::filesystem::path& root, bool gap = false, bool dynamic = false) {
+void test(bool packed, int count, const std::filesystem::path& root, bool separate, bool gap = false,
+          bool dynamic = false) {
     Program program;
     program.compile(root, {"shaders/common.glsl", "shaders/intersect.glsl", "tests/rays.glsl"},
-                    packed ? "#define PACKED_LEAVES 1\n" : "");
+                    std::string(packed ? "#define PACKED_LEAVES 1\n" : "") +
+                        (separate ? "#define SPLIT_ATTRIBUTES 1\n" : ""));
     program.use();
     glUniform1i(3, dynamic ? 2 : 0);
     Mesh m;
@@ -60,15 +62,20 @@ void test(bool packed, int count, const std::filesystem::path& root, bool gap = 
                 below = std::nextafter(below, 0.f);
         }
     }
-    Hierarchy h, empty;
+    Hierarchy h(separate), empty(separate);
     h.build(m, {Material{}}, packed);
     Buffer buffers[8];
     empty.build(Mesh{}, {Material{}}, packed);
     for (int base : {0, 3}) {
         auto& mesh = (base != 0) == dynamic ? h : empty;
         buffers[base].upload(base, mesh.nodes);
-        buffers[base + 1].upload(base + 1, mesh.triangles);
-        buffers[base + 2].upload(base + 2, mesh.attrib);
+        if (separate) {
+            buffers[base + 1].upload(base + 1, mesh.geometry);
+            buffers[base + 2].upload(base + 2, mesh.shading);
+        } else {
+            buffers[base + 1].upload(base + 1, mesh.triangles);
+            buffers[base + 2].upload(base + 2, mesh.attrib);
+        }
     }
     buffers[6].put(6, nullptr, 64);
     Stage rays{};
@@ -107,13 +114,14 @@ int main(int argc, char** argv) {
             throw std::runtime_error("Pass source root");
         Context glContext;
         glContext.initialize();
-        for (auto packed : {false, true}) {
-            for (int count : {0, 1, 63, 64, 65, 4096})
-                test(packed, count, argv[1]);
-            for (auto dynamic : {false, true})
-                test(packed, 2, argv[1], true, dynamic);
-        }
-        std::cout << N * 16 << " ray cases passed, including visibility and near occlusion\n";
+        for (bool separate : {false, true})
+            for (auto packed : {false, true}) {
+                for (int count : {0, 1, 63, 64, 65, 4096})
+                    test(packed, count, argv[1], separate);
+                for (auto dynamic : {false, true})
+                    test(packed, 2, argv[1], separate, true, dynamic);
+            }
+        std::cout << N * 32 << " ray cases passed, including visibility and near occlusion\n";
         return 0;
     } catch (const std::exception& e) {
         std::cerr << e.what() << "\n";

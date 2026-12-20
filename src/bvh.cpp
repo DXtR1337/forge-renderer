@@ -144,18 +144,30 @@ void Hierarchy::pack(const Mesh& mesh, const std::vector<Material>& materials) {
             visibility[i] |= 0x40000000u;
     }
 
-    triangles.resize(nf);
-    attrib.resize(nf);
+    if (separate) {
+        geometry.resize(nf);
+        shading.resize(nf);
+    } else {
+        triangles.resize(nf);
+        attrib.resize(nf);
+    }
     for (int i = 0; i < nf; i++) {
         auto& f = faces[refs[i].idx];
         auto& a = vertices[f.a];
         auto& b = vertices[f.b];
         auto& c = vertices[f.c];
         V e = b.p - a.p, d = c.p - a.p;
-        triangles[i] = {a.p, packn(a.n) | visibility[f.m & 8191u], b.p, packn(b.n), c.p, packn(c.n)};
+        u32 na = packn(a.n) | visibility[f.m & 8191u], nb = packn(b.n), nc = packn(c.n);
         float du = b.u - a.u, dv = b.v - a.v, su = c.u - a.u, sv = c.v - a.v;
         float ratio = sqrtf((du * du + dv * dv + su * su + sv * sv) / max(1e-12f, square(e) + square(d)));
-        attrib[i] = {a.u, a.v, b.u, b.v, c.u, c.v, f.m, ratio};
+        Data data{a.u, a.v, b.u, b.v, c.u, c.v, f.m, ratio};
+        if (separate) {
+            geometry[i] = {a.p, b.p, c.p};
+            shading[i] = {data, na, nb, nc};
+        } else {
+            triangles[i] = {a.p, na, b.p, nb, c.p, nc};
+            attrib[i] = data;
+        }
     }
 }
 
@@ -183,7 +195,7 @@ bool Hierarchy::refit(const Mesh& mesh, const std::vector<Material>& materials, 
             // Escapes store the original positive offset, as do the reference leaves.
             u32 begin = node.offset < 0 ? address & 0xffffffu : address;
             for (u32 j = begin; j < begin + u32(node.count); ++j) {
-                const auto& t = triangles[j];
+                auto t = separate ? geometry[j] : Points{triangles[j].a, triangles[j].b, triangles[j].c};
                 auto& r = refs[j];
                 r.bb = {smaller(smaller(t.a, t.b), t.c), larger(larger(t.a, t.b), t.c)};
                 r.ctr = (r.bb.lo + r.bb.hi) * .5f;

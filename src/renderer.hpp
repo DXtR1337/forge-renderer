@@ -8,7 +8,7 @@ struct Options {
         batch = 1, tile = 4;
     double exposureTime = .5;
     bool audit = false, detail = true, sequence = false, quickEdges = false;
-    bool localStack = false;
+    bool localStack = false, separate = false;
     bool ring = false, autoBatch = false, phaseFlush = false, refit = false;
     // Only the owning CLI releases CPU copies after upload. Library callers may reuse their World.
     bool consumeAssets = false;

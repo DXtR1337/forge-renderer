@@ -110,6 +110,11 @@ def check_uploads():
     for frame in ("000095", "000096"):
         require((work / f"driver-{frame}.f32").read_bytes() == (work / f"ring-{frame}.f32").read_bytes(),
                 "ring changed floating point sums")
+    grouped = run(*options, "--split-attributes", "--upload", "ring", "--sums", "separate.f32")
+    require(grouped == expected, "attribute layout changed RGBA")
+    for frame in ("000095", "000096"):
+        require((work / f"driver-{frame}.f32").read_bytes() == (work / f"separate-{frame}.f32").read_bytes(),
+                "attribute layout changed HDR")
     for name in ("ring", "driver"):
         info = json.loads((work / (name + ".json")).read_text())
         require(info["upload"] == name and info["complete"] and info["written"] == 2, name)
@@ -158,6 +163,8 @@ def check_interchange():
     for tile in (2, 4, 8):
         result = run(*flags, "--path", "tiles", "--tile", tile, "--rows", 24, data=card.getvalue())
         require(ref == result, f"cutout/glass regression at tile {tile}")
+    two = run(*flags, "--path", "tiles", "--tile", 4, "--split-attributes", data=card.getvalue())
+    require(two == ref, "split UVs or visibility flags")
     # A missing moving mesh still needs valid empty SSBO bindings.
     test = run(*args, "--obj", ROOT / "examples/beacon.obj", "--upload", "ring")
     require(len(test) == 81*47*4 and len(set(test[::4])) > 32, "OBJ studio failed")

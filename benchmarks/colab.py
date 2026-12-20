@@ -104,7 +104,7 @@ def main():
     if args.build_only:
         return
     fixture = args.fixture.resolve() if args.fixture else base / "meridian.forge"
-    if args.sweeps != ["motion"]:
+    if not all(x.endswith("motion") for x in args.sweeps):
         if args.fetch_fixture:
             fetch(FIXTURE, fixture, FIXTURE_SHA)
         elif not args.fixture:

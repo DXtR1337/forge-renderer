@@ -21,8 +21,16 @@ struct Surf {
     float rough, metal, type, trans;
 };
 Surf surface(vec3 p, vec3 d, Hit h, float cone, bool detail) {
-    Tri t = h.dyn ? tri1[h.i] : tri0[h.i];
-    Data f = h.dyn ? data1[h.i] : data0[h.i];
+    Tri t = faceAt(h.dyn, h.i);
+#ifdef SPLIT_ATTRIBUTES
+    HitDetails extra = h.dyn ? hit1[h.i] : hit0[h.i];
+    Data f = details(extra);
+    t.an = extra.an;
+    t.bn = extra.bn;
+    t.cn = extra.cn;
+#else
+    Data f = attributesAt(h.dyn, h.i);
+#endif
     Material m = mat[f.id & 8191u];
     uint tint = f.id >> 13u;
     if (tint != 0u) {

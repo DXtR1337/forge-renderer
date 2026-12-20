@@ -20,6 +20,12 @@ python -B benchmarks/colab.py --run --stage-egl --fetch-fixture --work tmp-colab
 
 The runner compiles in Release mode with `FORGE_GPU_TESTS=ON`, runs CTest, launches each sweep and rechecks the resulting JSON. The new directory contains `results/*.json`, `forge-results.zip` and a build tree. Download the ZIP before releasing a temporary runtime. The package holds timing records, counters and hashes. Raw frames live only during the comparison. No personal files or upload tokens are needed.
 
+## Separate position and shading streams
+
+This experimental branch adds `--split-attributes`. The GPU sees a 36-byte position record and a 44-byte record for UVs, material, ratio, packed normals and visibility bits. The total is still 80 bytes per triangle. GLSL declares scalar fields to maintain the intended strides. Both layouts are generated directly in the common BVH packing pass. Camera and shadow walks can test positions independently of surface data. Masked or tinted shadow hits still consult the visibility flags.
+
+Use `--sweeps geometry geometry64 geometry-motion` to compare the layouts in the same binary on the shared pinhole scene at 12 and 64 samples, then the five-phase shot. Only the record sizes follow directly from the layout. To establish bytes transferred by hardware, use device counters.
+
 ## Choose a sweep
 
 | Name | Under test | Settings |

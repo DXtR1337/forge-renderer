@@ -58,7 +58,7 @@ bool walk(vec3 o, vec3 d, bool dynamic, bool shadow, inout Hit h) {
                 ct = z.count;
             }
             for (int a = begin; a < begin + ct; a++) {
-                Tri f = dynamic ? tri1[a] : tri0[a];
+                Tri f = faceAt(dynamic, a);
                 vec3 edge1 = f.b - f.p, edge2 = f.c - f.p;
                 vec3 g = cross(d, edge2);
                 float det = dot(edge1, g);
@@ -81,8 +81,8 @@ bool walk(vec3 o, vec3 d, bool dynamic, bool shadow, inout Hit h) {
                     if (shadow) {
 // Check the 2 flags stored alongside the flat shading normal before touching any textures.
 #ifdef CUTOUT_SHADOW
-                        if ((f.an & 0x80000000u) != 0u) {
-                            Data tag = dynamic ? data1[a] : data0[a];
+                        if ((flagsAt(dynamic, a, f) & 0x80000000u) != 0u) {
+                            Data tag = attributesAt(dynamic, a);
                             Material mask = mat[tag.id & 8191u];
                             vec2 uv = tag.a * (1. - u - v) + tag.b * u + tag.c * v;
                             if (texmap(mask.maps.x, uv, -3.).a < mask.surf.y)
@@ -90,8 +90,8 @@ bool walk(vec3 o, vec3 d, bool dynamic, bool shadow, inout Hit h) {
                         }
 #endif
 #ifdef TINTED_SHADOW
-                        if ((f.an & 0x40000000u) != 0u) {
-                            Data tag = dynamic ? data1[a] : data0[a];
+                        if ((flagsAt(dynamic, a, f) & 0x40000000u) != 0u) {
+                            Data tag = attributesAt(dynamic, a);
                             Material pane = mat[tag.id & 8191u];
                             vec3 trans = pane.surf.x == 7. ? vec3(.513, .877, .746)
                                                            : (pane.base.a > .61 ? vec3(.417, .445, .562)
@@ -132,7 +132,7 @@ bool knownStatic(vec3 o, vec3 d, inout Hit h) {
     int a = imageLoad(hints, tile).x;
     if (a < 0)
         return a == -1;
-    Tri f = tri0[a];
+    Tri f = faceAt(false, a);
     vec3 edge1 = f.b - f.p, edge2 = f.c - f.p;
     vec3 g = cross(d, edge2);
     float det = dot(edge1, g);

@@ -51,6 +51,35 @@ struct Light {
 layout(std430, binding = 0) readonly buffer A0 {
     Node node0[];
 };
+#ifdef SPLIT_ATTRIBUTES
+struct PositionOnly {
+    float ax, ay, az, bx, by, bz, cx, cy, cz;
+};
+struct HitDetails {
+    float au, av, bu, bv, cu, cv;
+    uint id;
+    float ratio;
+    uint an, bn, cn;
+};
+layout(std430, binding = 1) readonly buffer A1 { PositionOnly pos0[]; };
+layout(std430, binding = 2) readonly buffer A2 { HitDetails hit0[]; };
+layout(std430, binding = 3) readonly buffer A3 { Node node1[]; };
+layout(std430, binding = 4) readonly buffer A4 { PositionOnly pos1[]; };
+layout(std430, binding = 5) readonly buffer A5 { HitDetails hit1[]; };
+Tri faceAt(bool dynamic, int i) {
+    PositionOnly p = dynamic ? pos1[i] : pos0[i];
+    return Tri(vec3(p.ax,p.ay,p.az), 0u, vec3(p.bx,p.by,p.bz), 0u, vec3(p.cx,p.cy,p.cz), 0u);
+}
+uint flagsAt(bool dynamic, int i, Tri t) {
+    return dynamic ? hit1[i].an : hit0[i].an;
+}
+Data details(HitDetails h) {
+    return Data(vec2(h.au,h.av), vec2(h.bu,h.bv), vec2(h.cu,h.cv), h.id, h.ratio);
+}
+Data attributesAt(bool dynamic, int i) {
+    return details(dynamic ? hit1[i] : hit0[i]);
+}
+#else
 layout(std430, binding = 1) readonly buffer A1 {
     Tri tri0[];
 };
@@ -66,6 +95,10 @@ layout(std430, binding = 4) readonly buffer A4 {
 layout(std430, binding = 5) readonly buffer A5 {
     Data data1[];
 };
+Tri faceAt(bool dynamic, int i) { return dynamic ? tri1[i] : tri0[i]; }
+uint flagsAt(bool dynamic, int i, Tri t) { return t.an; }
+Data attributesAt(bool dynamic, int i) { return dynamic ? data1[i] : data0[i]; }
+#endif
 layout(std430, binding = 6) readonly buffer A6 {
     Material mat[];
 };

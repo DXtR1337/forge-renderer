@@ -83,7 +83,7 @@ void makeTile(vec3 o, vec3 d, vec3 ro, vec3 rd, ivec2 start) {
                 }
                 int first = token & 0xffffff, ct = (token >> 24) & 63;
                 for (int j = first; j < first + ct; ++j) {
-                    Tri f = tri0[j];
+                    Tri f = faceAt(false, j);
                     float nearHit;
                     if (!plausible(f, o, d, ro, rd, limit, nearHit))
                         continue;

@@ -19,6 +19,7 @@ from candidates import ROOT, SHADERS, TRIALS, generate
 # One knob per row, plus two explicitly named combinations.
 FLAGS = {
     "base": [],
+    "separate": ["--split-attributes"],
     "ring": ["--upload", "ring"],
     "phase": ["--flush", "phase"],
     "auto": ["--batch", "auto"],
@@ -36,6 +37,9 @@ MOTION = ["base", "ring", "phase", "auto", "batched", "buffered", "refit", "hub"
 SUBMIT = ["base", "ring", "phase", "auto", "batched", "buffered", "batch4", "batch16"]
 SWEEPS = {
     # width, height, samples, phases, strip height, baseline, alternatives
+    "geometry": (512, 288, 12, 1, 288, "base", ["base", "separate"]),
+    "geometry64": (512, 288, 64, 1, 288, "base", ["base", "separate"]),
+    "geometry-motion": (320, 180, 25, 5, 48, "base", ["base", "separate"]),
     "motion": (320, 180, 25, 5, 48, "base", MOTION),
     "submit": (512, 288, 12, 1, 64, "base", SUBMIT),
     "shader": (512, 288, 12, 1, 288, "base", ["base", "branch", "early", "static", "split", "old-mask"]),
@@ -102,8 +106,9 @@ def settings(sweep, name, frames):
     launches = phases * math.ceil(h/strip) * math.ceil(samples/phases/size)
     flushes = phases if "phase" in opts else (launches if strip < h else 0) + (phases if phases > 1 else 0)
     config = dict(width=w, height=h, spp=samples, shutter=phases, requested=frames, start=95,
-                  path="packed", tile=0, filter="guided" if sweep == "motion" else "off",
+                  path="packed", tile=0, filter="guided" if sweep.endswith("motion") else "off",
                   upload="ring" if "ring" in opts else "driver", flush="phase" if "phase" in opts else "default",
+                  split_attributes="--split-attributes" in opts,
                   refit="--refit" in opts, static_hub="--static-hub" in opts)
     expected = dict(batch=size, rows=strip, dispatches=launches, flushes=flushes,
                     refits=phases-1 if config["refit"] else 0)
@@ -138,7 +143,7 @@ def measure(args, sweep, label, n, trial, folder, references, device):
     w, h = config["width"], config["height"]
     with tempfile.TemporaryDirectory(prefix="tmp-shot-", dir=folder) as temp:
         dest = Path(temp)
-        scene = ["--scene", "meridian"] if sweep == "motion" else ["--input", args.fixture]
+        scene = ["--scene", "meridian"] if sweep.endswith("motion") else ["--input", args.fixture]
         command = [args.forge, "render", "--shaders", folder / shader(label) / "shaders", *scene,
                    "--start", 95, "--frames", n, "--width", w, "--height", h, "--spp", config["spp"],
                    "--shutter", config["shutter"], "--rows", SWEEPS[sweep][4], "--path", "packed",
@@ -188,7 +193,7 @@ def run(args, sweep, output):
 
         def fingerprint():
             return dict(exe=digest(args.forge), rays=digest(args.rays), source=sources(),
-                        fixture=digest(args.fixture) if sweep != "motion" else None,
+                        fixture=digest(args.fixture) if not sweep.endswith("motion") else None,
                         shaders=hashes(folder, keys))
 
         before = fingerprint()
@@ -229,7 +234,7 @@ def verify(data):
     files = data["files"]
     require(valid_sha(files["exe"]) and valid_sha(files["rays"]), "binary IDs")
     require(all(valid_sha(x) for x in files["source"].values()), "source IDs")
-    require(files["fixture"] is None if sweep == "motion" else valid_sha(files["fixture"]), "scene ID")
+    require(files["fixture"] is None if sweep.endswith("motion") else valid_sha(files["fixture"]), "scene ID")
     keys = tests(sweep)
     require(set(data["rays"]) == set(files["shaders"]) == set(keys), "trial set")
     for key in keys:
@@ -310,7 +315,7 @@ def main():
     if args.run:
         args.forge, args.rays, args.fixture = (x.resolve() for x in (args.forge, args.rays, args.fixture))
         require(args.forge.is_file() and args.rays.is_file(), "build with FORGE_GPU_TESTS=ON")
-        require(args.sweeps == ["motion"] or args.fixture.is_file(), "provide the six-pose Meridian input")
+        require(all(x.endswith("motion") for x in args.sweeps) or args.fixture.is_file(), "provide the six-pose Meridian input")
         args.output.mkdir(exist_ok=True, parents=True)
         require(all(not (args.output / (s + ".json")).exists() for s in args.sweeps), "new reports")
     for name in args.sweeps:

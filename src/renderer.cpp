@@ -17,8 +17,13 @@ struct GpuMesh {
     Buffer nodes, triangles, attributes;
     void upload(const Hierarchy& h, int slot, bool orphan) {
         nodes.upload(slot, h.nodes, orphan);
-        triangles.upload(slot + 1, h.triangles, orphan);
-        attributes.upload(slot + 2, h.attrib, orphan);
+        if (h.separate) {
+            triangles.upload(slot + 1, h.geometry, orphan);
+            attributes.upload(slot + 2, h.shading, orphan);
+        } else {
+            triangles.upload(slot + 1, h.triangles, orphan);
+            attributes.upload(slot + 2, h.attrib, orphan);
+        }
         check("BVH upload");
     }
 };
@@ -30,8 +35,13 @@ struct UploadSlot : Unique {
     }
     void publish(const Hierarchy& h, const Stage& s) {
         nodes.upload(3, h.nodes);
-        triangles.upload(4, h.triangles);
-        attributes.upload(5, h.attrib);
+        if (h.separate) {
+            triangles.upload(4, h.geometry);
+            attributes.upload(5, h.shading);
+        } else {
+            triangles.upload(4, h.triangles);
+            attributes.upload(5, h.attrib);
+        }
         stage.publish(7, &s, sizeof(Stage));
         check("mapped pose upload");
     }
@@ -54,6 +64,8 @@ struct Programs {
         std::string defs = "#define GGX_VISIBLE 1\n";
         if (o.path != Path::Reference)
             defs += "#define PACKED_LEAVES 1\n";
+        if (o.separate)
+            defs += "#define SPLIT_ATTRIBUTES 1\n";
         if (o.localStack)
             defs += "#define LOCAL_STACK 1\n";
         if (masked)
@@ -164,14 +176,14 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
     materials.upload(6, world.materials);
     GpuMesh fixed, moving;
     {
-        Hierarchy h0;
+        Hierarchy h0(o.separate);
         h0.build(world.fixed, world.materials, packed);
         h0.releaseScratch();
         if (o.consumeAssets)
             world.fixed = Mesh{};
         fixed.upload(h0, 0, false);
-        std::cerr << "Static triangles " << h0.triangles.size() << " | nodes " << h0.nodes.size()
-                  << " | depth " << h0.maxDepth << "\n";
+        std::cerr << "Static triangles " << h0.count() << " | nodes " << h0.nodes.size() << " | depth "
+                  << h0.maxDepth << "\n";
     }
     Texture accum, info, guide, aa[2], result, hints, faults;
     accum.make(6, w, h, GL_RGBA32F);
@@ -199,7 +211,7 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
     r.rgba.resize(size_t(w) * h * 4);
     if (retainHdr)
         r.accum.resize(r.rgba.size());
-    Hierarchy live;
+    Hierarchy live(o.separate);
     Pose pose;
     Stage center;
     for (int frame = 0; frame < o.frames; ++frame) {
@@ -231,10 +243,10 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
                 live.build(pose.moving, world.materials, packed);
             r.buildMs += elapsed(build);
             r.cpuMs += elapsed(prep);
-            r.triangles += live.triangles.size();
+            r.triangles += live.count();
             r.nodes += live.nodes.size();
-            r.uploaded += live.nodes.size() * sizeof(Node) +
-                          live.triangles.size() * (sizeof(Tri) + sizeof(Data)) + sizeof(Stage);
+            r.uploaded += live.nodes.size() * sizeof(Node) + live.count() * (sizeof(Tri) + sizeof(Data)) +
+                          sizeof(Stage);
             auto transfer = Clock::now();
             auto& current = slots[cursor];
             if (o.ring) {
@@ -258,7 +270,7 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
             programs.trace.use();
             if (external)
                 glUniform1i(1, o.spp);
-            glUniform1i(3, int(live.triangles.size()));
+            glUniform1i(3, int(live.count()));
             const int begin = nextSample;
             const int end = begin + shutterSamples(sub, o.shutter, o.spp);
             nextSample = end;

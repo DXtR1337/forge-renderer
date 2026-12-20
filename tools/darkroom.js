@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: MIT
 'use strict';
 const q = id => document.getElementById(id);
-const db = JSON.parse(q('data').textContent);
-q('data').remove();
-const W = db.width, H = db.height, N = db.phases.length, M = N >> 1;
+let db=null, W=0, H=0, N=0, M=0, D=0, pixels=0, packet=null, working=false;
 const img = q('image'), ctx = img.getContext('2d', {alpha:false,willReadFrequently:true});
-const D = 12 * N, pixels = W*H;
 let pl = navigator.language.toLowerCase().startsWith('pl');
 const L = (en,polish) => pl ? polish : en;
 const copy = {
@@ -18,8 +15,18 @@ const copy = {
   off:['View','Widok'],pin:['Freeze','Zamroź'],erase:['Erase','Gumka'],clear:['Clear','Wyczyść'],
   undo:['Undo','Cofnij'],radius:['Brush size','Rozmiar pędzla'],
   more:['How it works','Jak to działa'],
-  fineprint:['All edits stay in this file’s tab. The PNG uses a compact preview. Save the grade and apply it to the original .fneg for full precision.',
-             'Edycja odbywa się w tej karcie. PNG korzysta z podglądu. Zapisz ustawienia i nałóż je na oryginalny plik .fneg, by zachować pełną precyzję.']
+  openPrint:['Open PNG','Otwórz PNG'], selectPrint:['Choose a PNG','Wybierz plik PNG'],
+  welcome:['Light and time in one photograph','Światło i czas w jednym zdjęciu'],
+  intro:['Drop a Forge PNG here. Change the lamps, choose the moment and paint where motion stops. Your next PNG can keep every layer.',
+         'Przeciągnij tu PNG z Forge. Zmień światło, wybierz chwilę i zamaluj miejsca, w których ruch ma się zatrzymać. Zapisz obraz razem z warstwami.'],
+  privacy:['Everything stays in this tab.','Plik zostaje na Twoim urządzeniu.'],
+  grade:['Grade · JSON','Ustawienia · JSON'],
+  png:['Flat PNG','Płaski PNG'],
+  restore:['Original .fneg','Oryginał .fneg'],pfm:['Develop HDR · PFM','Wywołaj HDR · PFM'],
+  exactHint:['Full precision restores the recorded samples and verifies their SHA-256. Use a desktop with enough free memory.',
+             'Pełna precyzja wymaga odtworzenia danych i sprawdzenia SHA-256. Wybierz komputer z zapasem wolnej pamięci.'],
+  fineprint:['Live PNG includes the light layers, time samples and brush mask. Master PNG also keeps the original negative. Send the original file to keep these edits. Flat PNG exports the visible preview only.',
+             'Live PNG zachowuje światła, fazy ruchu i maskę pędzla. Master PNG zawiera też pełny negatyw. Wyślij go jako plik, bo serwisy mogą usunąć warstwy. Płaski PNG zawiera sam podgląd.']
 };
 const labels = [['Light A','Lampy A'],['Light B','Lampy B'],['Emission','Emisja'],['Environment & rest','Otoczenie i reszta'],['Exposure','Ekspozycja']];
 const names = {open:['Full exposure','Cały ruch'],single:['One moment','Jedna faza'],
@@ -36,13 +43,14 @@ const palette = [
 const original = {shape:'open', colors:palette[0][2], values:palette[0][3], pick:M, look:0};
 let s = {...original}, mode='off', ready=false, holding=false, paint=null;
 let raw, field, pin, saved, baseImage, neutralReady=false, recompose=0, maskSize=0;
-const mask = new Uint8Array(pixels), historyStack = [];
+let mask=null;
+const historyStack = [];
 const thumbs = [], controls = [], looks = [];
 const tr = a => a[pl?1:0];
 const number = (x,k=0) => x.toFixed(k).replace('.',pl?',':'.');
 const fmt = x => Math.abs(x)<.005 ? '0' : (x>0?'+':'−')+number(Math.abs(x),1);
 const cap = (v,lo=0,hi=1) => Math.min(hi,Math.max(lo,v));
-const start = db.phases[M].time;
+let start=0;
 const ms = i => (db.phases[i].time-start)*1000;
 const st = () => performance.now();
 const set = (id,val) => { q(id).textContent=val; };
@@ -61,7 +69,8 @@ function decode(s) {
 function adjust(input) {
   input.style.setProperty('--at',100*(+input.value-input.min)/(input.max-input.min)+'%');
 }
-function weights(state, local) {
+function weights(state, local, db=packet.db) {
+  const N=db.phases.length, M=N>>1;
   // Entries are chronological, matching the JSON recipe. Renormalise for unequal samples.
   const shape=local?'single':state.shape;
   const rgba=state.colors.map(hex=>[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)/255));
@@ -249,6 +258,9 @@ function translate(){
   document.documentElement.lang=pl?'pl':'en';
   document.querySelectorAll('[data-text]').forEach(el=>{el.textContent=tr(copy[el.dataset.text]);});
   set('lang',L('PL','EN'));
+  if(!db)return;
+  q('bundle').title=L('Save an editable PNG with all layers','Zapisz PNG razem z warstwami');
+  q('bundle').setAttribute('aria-label',q('bundle').title);
   set('over',L('Original exposure','Oryginalna ekspozycja'));
   set('resolution',W+' × '+H+'  ·  '+db.samples+' spp  ·  '+N+' '+L('phases','faz'));
   set('source','SHA-256  '+db.source.slice(0,14)+'…');
@@ -372,34 +384,118 @@ function currentRecipe(){
   return {format:'forge-grade/1',source:db.source,gain:weights(s,false),paint:weights(s,true),
           mask:maskSize?bytes64(mask):null,settings:s};
 }
+function validateGrade(x,plate) {
+  if(!x || x.format!=='forge-grade/1'||x.source!==plate.source)throw Error('origin');
+  const n=plate.phases.length,count=plate.width*plate.height;
+  const state=x.settings, {colors,values,pick,look,shape}=state||{};
+  if(!Array.isArray(colors)||colors.length!==4||!colors.every(c=>typeof c==='string'&&/^#[a-f0-9]{6}$/i.test(c))||
+     !Array.isArray(values)||values.length!==5||!values.every((v,i)=>Number.isFinite(v)&&v>=(i===4?-3:0)&&v<=(i===4?3:4))||
+     !Number.isInteger(look)||look< -1||look>=palette.length||!Number.isInteger(pick)||pick<0||pick>=n||
+     typeof shape!=='string'||!Object.hasOwn(names,shape))throw Error('settings');
+  if(x.mask!==null && (typeof x.mask!=='string' || x.mask.length!==Math.ceil(count/3)*4))throw Error('mask');
+  const fresh=x.mask===null?new Uint8Array(count):decode(x.mask);
+  if(fresh.length!==count)throw Error('mask');
+  for(const [key,local] of [['gain',false],['paint',true]]) {
+    const expected=weights(state,local,plate);
+    if(!Array.isArray(x[key])||x[key].length!==n)throw Error('gains');
+    for(let i=0;i<n;i++) {
+      const row=x[key][i];
+      if(!Array.isArray(row)||row.length!==4||!row.every((v,g)=>Array.isArray(v)&&v.length===3&&
+        v.every((z,c)=>Number.isFinite(z)&&z>=0&&z<=1024&&Math.abs(expected[i][g][c]-z)<1e-8)))throw Error('gain mismatch');
+    }
+  }
+  return {state:{colors,values,shape,pick,look},fresh};
+}
+function loadGrade({state,fresh}){
+  historyStack.length=0;
+  s=state;mask.set(fresh);mode='off';
+  updateMask();refreshControls();schedule();
+  set('message',L('Grade restored.','Ustawienia i maska wczytane.'));
+}
 async function load(file) {
   try {
     if(!file || file.size>2*pixels+1048576)throw Error('size');
+    const before=db;
     const x=JSON.parse(await file.text());
-    if(x.format!=='forge-grade/1'||x.source!==db.source)throw Error('origin');
-    const state=x.settings, {colors,values,pick,look,shape}=state;
-    if(!Array.isArray(colors)||colors.length!==4||!colors.every(c=>typeof c==='string'&&/^#[a-f0-9]{6}$/i.test(c))||
-       !Array.isArray(values)||values.length!==5||!values.every((v,i)=>Number.isFinite(v)&&v>=(i===4?-3:0)&&v<=(i===4?3:4))||
-       !Number.isInteger(look)||look< -1||look>=looks.length||!Number.isInteger(pick)||pick<0||pick>=N||
-       typeof shape!=='string'||!Object.hasOwn(names,shape))throw Error('settings');
-    const fresh=x.mask===null?new Uint8Array(pixels):decode(x.mask);
-    if(fresh.length!==pixels)throw Error('mask');
-    for(const [key,local] of [['gain',false],['paint',true]]) {
-      const expected=weights(state,local);
-      if(!Array.isArray(x[key])||x[key].length!==N)throw Error('gains');
-      for(let i=0;i<N;i++) {
-        const row=x[key][i];
-        if(!Array.isArray(row)||row.length!==4||!row.every((v,g)=>Array.isArray(v)&&v.length===3&&
-          v.every((z,c)=>Number.isFinite(z)&&Math.abs(expected[i][g][c]-z)<1e-8)))throw Error('gain mismatch');
-      }
-    }
-    historyStack.length=0;
-    s={colors,values,shape,pick,look};mask.set(fresh);mode='off';
-    updateMask();refreshControls();schedule();
-    set('message',L('Grade restored.','Ustawienia i maska wczytane.'));
+    if(before===db && !working)loadGrade(validateGrade(x,db));
   } catch {
     set('message',L('Choose a grade saved in this negative’s editor.','Wybierz ustawienia zapisane w edytorze tego negatywu.'));
   }
+}
+
+function status(message,failed=false) {
+  q('notice').hidden=!message;
+  q('notice').classList.toggle('error',failed);
+  set('notice',message);
+}
+function lock(on){
+  working=on;
+  q('sheet').inert=on;
+  for(const id of ['bundle','openPrint','selectPrint','lang'])q(id).disabled=on;
+}
+function begin(action){
+  lock(true);
+  let percent=-1;
+  status(action+'…');
+  return ratio=>{
+    const value=Math.round(100*ratio);
+    if(percent!==value)status(action+'… '+value+'%');
+    percent=value;
+  };
+}
+async function openPicture(file) {
+  if(working || !file)return;
+  const progress=begin(L('Checking light layers','Sprawdzam warstwy światła'));
+  document.documentElement.dataset.ready='loading';
+  try {
+    const decoded=await LightPrint.open(file,progress);
+    const grade=decoded.grade?validateGrade(decoded.grade,decoded.db):null;
+    activate(decoded,grade);
+    status('');
+  } catch (e) {
+    status(e.message==='plain'
+      ?L('This looks like a flat image. Choose a Live or Master PNG saved by Forge.',
+         'Ten plik nie ma warstw Forge. Wybierz oryginalny plik Live PNG lub Master PNG.')
+      :e.message==='browser'
+        ?L('Open this file locally in a current desktop browser.','Otwórz plik lokalnie w aktualnej przeglądarce.')
+        :L('Could not verify this exposure. Check the original file.','Nie udało się potwierdzić poprawności danych. Sprawdź oryginalny plik.'));
+  } finally {
+    q('notice').classList.toggle('error',!q('notice').hidden);
+    lock(false);
+    document.documentElement.dataset.ready=String(ready);
+  }
+}
+async function savePrint(){
+  if(!ready||working)return;
+  updateMask();flush();showReference(false);
+  const grade=currentRecipe();
+  begin(L('Saving an editable PNG','Zapisuję PNG z warstwami'));
+  try{
+    validateGrade(grade,db);
+    const blob=await LightPrint.write(packet,img,grade);
+    download(blob,'forge-'+db.frame+(db.master?'-master':'-live')+'.png');
+    status('');
+    set('message',L('Edited PNG ready. Open it again to keep working on the same exposure.',
+                    'PNG jest gotowy. Otwórz go ponownie, żeby wrócić do ustawień i maski.'));
+  }catch{
+    status(L('Could not save this exposure.','Nie udało się zapisać obrazu z warstwami.'),true);
+  }finally{lock(false);}
+}
+async function precision(format) {
+  if(!ready||working||!db.master)return;
+  updateMask();flush();showReference(false);
+  const progress=begin(L('Rebuilding and verifying the negative','Odtwarzam i sprawdzam negatyw'));
+  try{
+    const original=await LightPrint.restore(packet,progress);
+    const data=format==='fneg'?new Blob([original],{type:'application/octet-stream'}):
+      LightPrint.pfm(db,LightPrint.develop(db,original,currentRecipe(),mask));
+    download(data,'forge-'+db.frame+'.'+format);
+    status('');
+    set('message',L('Original samples verified. SHA-256 matches.','Oryginalne dane potwierdzone. Suma SHA-256 jest zgodna.'));
+  }catch{
+    status(L('Could not restore a verified Master. Check the file or use the Python reader.',
+             'Nie udało się potwierdzić negatywu. Sprawdź plik lub użyj czytnika w Pythonie.'),true);
+  }finally{lock(false);}
 }
 
 function bind(){
@@ -438,7 +534,7 @@ function bind(){
   button.onpointerup=button.onlostpointercapture=button.onpointercancel=()=>showReference(false);
   button.oncontextmenu=e=>e.preventDefault();
   addEventListener('keydown',e=>{
-    if(!ready||e.altKey||e.ctrlKey||e.metaKey||e.repeat)return;
+    if(!ready||working||e.altKey||e.ctrlKey||e.metaKey||e.repeat)return;
     if(e.code==='Space'&&(e.target===document.body||e.target===button||e.target===img)){
       e.preventDefault();showReference(true);
     }
@@ -459,23 +555,52 @@ function bind(){
   q('load').onclick=()=>{if(ready)q('file').click();};
   q('file').onchange=e=>{const file=e.target.files[0];if(file)load(file);e.target.value='';};
 }
-async function initialize() {
-  s={...s,colors:s.colors.slice(),values:s.values.slice()};
-  construct();img.width=W;img.height=H;
-  set('busy',L('Unpacking the shutter…','Rozpakowuję warstwy światła…'));
-  const packed=decode(db.pixels);
-  db.pixels=null;
-  const stream=new Blob([packed]).stream().pipeThrough(new DecompressionStream('deflate'));
-  raw=new Uint8Array(await new Response(stream).arrayBuffer());
-  if(raw.length!==D*pixels||raw.length!==db.size)throw Error('Incorrect plate size');
+function activate(decoded,grade) {
+  if(recompose)cancelAnimationFrame(recompose);
+  ready=false;holding=false;paint=null;neutralReady=false;recompose=0;
+  q('over').hidden=true;pressed(q('hold'),false);
+  packet=decoded;db=decoded.db;raw=decoded.raw;
+  W=db.width;H=db.height;N=db.phases.length;M=N>>1;D=N*12;pixels=W*H;
+  start=db.phases[M].time;
+  s={...original,colors:original.colors.slice(),values:original.values.slice(),pick:M};
+  mode='off';maskSize=0;mask=new Uint8Array(pixels);
+  historyStack.length=0;thumbs.length=0;controls.length=0;looks.length=0;
+  basis=null;shapeKey='';pinKey='';
+  for(const name of ['shape','sliders','phases','looks'])q(name).replaceChildren();
+  img.width=W;img.height=H;
+  q('kind').classList.toggle('master',db.master);
+  set('kind',db.master?'MASTER':'LIVE');
+  set('bundleLabel',db.master?'Master PNG':'Live PNG');
+  set('message','');
+  q('welcome').hidden=true;
+  q('bundle').hidden=q('sheet').hidden=q('footer').hidden=false;
+  q('exact').hidden=!db.master;
   field=new Float32Array(pixels*3);pin=new Float32Array(pixels*3);
   saved=ctx.createImageData(W,H);
+  construct();
   thumbs.forEach((b,i)=>makeThumb(b.firstChild,i));
-  bind();ready=true;display();
+  ready=true;display();
+  if(grade){loadGrade(grade);flush();}
   q('busy').hidden=true;
-  document.documentElement.dataset.ready='true';
 }
-initialize().catch(e=>{
-  console.error(e);
-  set('busy',L('Could not open this exposure. Use a current desktop browser.','Nie udało się odczytać warstw. Otwórz plik w aktualnej przeglądarce.'));
-});
+
+function boot(){
+  bind();translate();
+  q('openPrint').onclick=q('selectPrint').onclick=()=>q('picture').click();
+  q('picture').onchange=e=>{const file=e.target.files[0];e.target.value='';openPicture(file);};
+  q('restore').onclick=()=>precision('fneg');
+  q('pfm').onclick=()=>precision('pfm');
+  q('bundle').onclick=savePrint;
+  addEventListener('dragover',e=>{e.preventDefault();document.body.classList.add('drag');});
+  addEventListener('dragleave',e=>{if(!e.relatedTarget)document.body.classList.remove('drag');});
+  addEventListener('drop',e=>{
+    e.preventDefault();document.body.classList.remove('drag');
+    const file=e.dataTransfer.files[0];
+    if(file && ready && !working && file.name.toLowerCase().endsWith('.json'))load(file);
+    else openPicture(file);
+  });
+  const embedded=JSON.parse(q('data').textContent);
+  q('data').remove();
+  if(embedded)openPicture(new Blob([decode(embedded)],{type:'image/png'}));
+}
+boot();

@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Portable, editable PNG. A master recovers the original Forge negative byte for byte."""
 import argparse
+import base64
 import hashlib
 import shutil
 import json
@@ -294,6 +295,24 @@ def recover(path, negative=None, recipe=None):
                 preview=proxy_sha.hex(), grade=grade is not None, master_verified=master)
 
 
+def viewer(path, image=None):
+    """Emit the same offline reader with or without a built-in Live print."""
+    check(path.suffix.lower() == ".html" and not path.exists(), "Use a new .html filename")
+    base = Path(__file__).parent
+    template = (base/"darkroom.html").read_text(encoding="utf-8")
+    code = "\n".join((base/name).read_text(encoding="utf-8") for name in ("lightprint.js", "darkroom.js"))
+    check(template.count("__FORGE_PLATE__") == template.count("__FORGE_SCRIPT__") == 1,
+          "Incomplete viewer template")
+    payload = None
+    if image:
+        check(image.stat().st_size <= 100 << 20, "Load large images directly into the reader")
+        payload = base64.b64encode(image.read_bytes()).decode("ascii")
+    html = template.replace("__FORGE_PLATE__", json.dumps(payload)).replace("__FORGE_SCRIPT__", code)
+    with path.open("x", encoding="utf-8", newline="\n") as out:
+        out.write(html)
+    print(digest(path), path.name)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_subparsers(dest="action", required=True)
@@ -306,8 +325,15 @@ def main():
     read.add_argument("png", type=Path)
     read.add_argument("--negative", type=Path, help="restore the .fneg from a Master")
     read.add_argument("--recipe", type=Path, help="write the saved settings and mask")
+    html = modes.add_parser("reader", help="build a standalone offline browser editor")
+    html.add_argument("html", type=Path)
+    html.add_argument("--embed", type=Path, help="optionally include a small editable PNG")
     args = parser.parse_args()
-    if args.action == "pack":
+    if args.action == "reader":
+        if args.embed:
+            recover(args.embed)
+        viewer(args.html, args.embed)
+    elif args.action == "pack":
         plate = Negative(args.negative)
         grade = None
         if args.recipe:

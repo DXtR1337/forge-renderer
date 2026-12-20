@@ -142,6 +142,38 @@ footer>div{max-width:86ch}
  #phases{gap:2px}
  button svg{width:14px;height:14px}
 }
+#welcome{display:grid;grid-template-columns:46% minmax(0,1fr);align-items:center;width:min(940px,100%);margin:clamp(35px,10vh,140px) auto 48px;background:radial-gradient(ellipse at 18% 52%,#173240,#11181f 41%,#11161b 72%);border:1px solid #35444d;border-radius:20px;overflow:hidden;padding:clamp(25px,4vw,70px) 2%}
+.sky svg{width:100%;display:block}
+.intro{padding:0 10% 0 4%}
+.intro h1{margin:18px 0;font-size:clamp(33px,3.8vw,52px);line-height:1.04}
+.intro p{line-height:1.55;color:#b9c5cc;font-size:15px}
+.intro button{padding:13px 22px;margin:26px 0 14px}
+.intro .note{display:block;color:#9eb0bb}
+#notice{position:sticky;z-index:3;top:8px;background:#1a2829;border:1px solid #437467;color:var(--cyan);padding:11px 14px;text-align:center;border-radius:7px;margin:0 0 12px}
+#notice.error{background:#351f19;border-color:#945742;color:#ffd9bc}
+body.drag{outline:2px dashed var(--gold);outline-offset:-7px}
+.extras,#exact{border-top:1px solid var(--line);margin-top:14px;padding-top:13px;gap:8px}
+.extras .k{margin-right:4px}
+.extras button,#exact button{padding:6px 9px;color:#c9d5d9}
+#exact #exactHint{max-width:84ch}
+#kind{padding:3px 6px;border:1px solid #3e665e;color:#a6e8d9;font:11px var(--mono);letter-spacing:.08em;border-radius:4px}
+#kind.master{border-color:#795836;color:var(--gold)}
+@media(max-width:720px){
+ #welcome{width:min(520px,100%);margin:20px auto 28px;display:block;padding:18px 6% 30px}
+ .sky svg{width:65%;max-width:255px;margin:0 auto 15px}
+ .intro{padding:0;text-align:center}
+ .intro p{font-size:14px}
+ .intro h1{margin:13px 0;font-size:clamp(30px,7vw,39px)}
+ .intro button{margin:22px 0 12px}
+ .logo{gap:7px}.logo i{font-size:18px;padding-left:9px}
+ header{gap:7px}
+}
+@media(max-width:485px){
+ .logo i{display:none}.actions button{padding:8px 7px;font-size:12px}
+ #kind{font-size:10px}.extras{gap:9px}.extras button{padding:6px 8px}
+ .extras .k{letter-spacing:.02em}
+}
+@media(max-width:360px){.logo svg{width:22px;height:22px}.logo{font-size:13px}.actions{gap:3px}.actions button{font-size:11px;padding:8px 5px}}
 </style>
 </head>
 <body>
@@ -149,14 +181,50 @@ footer>div{max-width:86ch}
  <div class="logo"><svg viewBox="0 0 42 42" fill="none" stroke="currentColor" aria-hidden="true"><circle cx="21" cy="21" r="18"/><ellipse cx="21" cy="21" rx="8" ry="19" transform="rotate(41 21 21)"/><ellipse cx="21" cy="21" rx="9" ry="16" transform="rotate(-52 21 21)"/><path d="M21 11l2.2 7.8L31 21l-7.8 2.2L21 31l-2.2-7.8L11 21l7.8-2.2Z" fill="currentColor" stroke="none"/></svg>FORGE<i>Darkroom</i></div>
  <div class="actions">
   <button id="lang">PL</button>
-  <button id="load"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M10 15V3m-5 5 5-5 5 5M3 13v4h14v-4"/></svg><span class="long" data-text="load"></span></button>
-  <input hidden type="file" id="file" accept=".json,application/json">
-  <button id="save"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M10 2v12m-5-5 5 5 5-5M3 13v4h14v-4"/></svg><span class="long" data-text="save"></span></button>
-  <button id="png" class="primary"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M10 2v12m-5-5 5 5 5-5M3 13v4h14v-4"/></svg>PNG</button>
+  <input hidden type="file" id="picture" accept=".png,image/png">
+  <button id="openPrint" data-text="openPrint"></button>
+  <button id="bundle" class="primary" hidden><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M10 2v12m-5-5 5 5 5-5M3 13v4h14v-4"/></svg><span id="bundleLabel">Live PNG</span></button>
  </div>
 </header>
 <main>
- <div class="sheet">
+ <div id="welcome">
+  <div class="sky" aria-hidden="true">
+   <svg viewBox="0 0 400 320" fill="none">
+    <defs>
+      <radialGradient id="sun"><stop stop-color="#fffad5"/><stop offset=".42" stop-color="#ffc16a"/><stop offset="1" stop-color="#ff5c15" stop-opacity="0"/></radialGradient>
+      <linearGradient id="arc" x2="1" y2=".6"><stop stop-color="#9ee6ea"/><stop offset=".45" stop-color="#ea8751"/><stop offset=".65" stop-color="#ffe2a5"/><stop offset="1" stop-color="#b0794a"/></linearGradient>
+    </defs>
+    <g transform="translate(200 160)">
+     <circle r="138" stroke="#3b5560" stroke-dasharray="1 9"/>
+     <circle r="120" stroke="#a27e4d" stroke-width="6" stroke-dasharray="1 4"/>
+     <circle r="125" stroke="#f8c587" stroke-width="2" stroke-dasharray="48 8 4 6"/>
+     <circle r="105" stroke="#9cd7dd" stroke-dasharray="140 50 6 8"/>
+     <g stroke="url(#arc)" stroke-width="2">
+      <ellipse rx="39" ry="115" transform="rotate(32)"/>
+      <ellipse rx="39" ry="115" transform="rotate(49)" opacity=".26"/>
+      <ellipse rx="39" ry="115" transform="rotate(67)" opacity=".15"/>
+      <ellipse rx="39" ry="115" transform="rotate(84)" opacity=".28"/>
+      <ellipse rx="39" ry="115" transform="rotate(100)"/>
+      <ellipse rx="39" ry="115" transform="rotate(124)"/>
+     </g>
+     <path d="M-166 0H166M0-146V146" stroke="#7eaabd" opacity=".3"/>
+     <circle r="69" fill="url(#sun)" opacity=".42"/>
+     <circle r="22" fill="#ffe2a3"/><circle r="30" stroke="#ffc476"/>
+     <g fill="#ccfcff"><circle cx="-125" r="3.6"/><circle cx="125" r="3.6"/></g>
+     <path d="M-6-134L0-127L6-134Z" fill="#ffe6aa"/>
+    </g>
+   </svg>
+  </div>
+  <div class="intro">
+   <div class="k mint">F G P 1 &nbsp; / &nbsp; LIVE &amp; MASTER</div>
+   <h1 data-text="welcome"></h1>
+   <p data-text="intro"></p>
+   <button id="selectPrint" class="primary" data-text="selectPrint"></button>
+   <span class="note" data-text="privacy"></span>
+  </div>
+ </div>
+ <div id="notice" role="status" hidden></div>
+ <div id="sheet" class="sheet" hidden>
   <div>
    <div class="row line1">
     <div class="titleline"><h1 data-text="headline"></h1></div>
@@ -167,11 +235,30 @@ footer>div{max-width:86ch}
     <div id="over" hidden></div><div id="cursor"></div>
     <div id="busy" role="status">Loading light layers…</div>
    </div>
-   <div class="row info"><span class="readout" id="resolution"></span><span class="legend" id="clock"></span></div>
+   <div class="row info"><div class="group"><span id="kind"></span><span class="readout" id="resolution"></span></div><span class="legend" id="clock"></span></div>
    <div class="timeline">
     <div class="row"><h2 data-text="time"></h2><span id="time" class="readout gold"></span></div>
     <div id="phases"></div>
     <p id="hint" class="note"></p>
+   </div>
+   <div class="row extras">
+    <div class="group">
+     <span data-text="grade" class="k"></span>
+     <button id="load" class="mini" data-text="load"></button>
+     <input hidden type="file" id="file" accept=".json,application/json">
+     <button id="save" class="mini" data-text="save"></button>
+    </div>
+    <button id="png" class="mini" data-text="png"></button>
+   </div>
+   <div id="exact" hidden>
+    <div class="row">
+     <span class="k mint">MASTER &nbsp; / &nbsp; RGB32F</span>
+     <div class="group">
+      <button id="restore" class="mini" data-text="restore"></button>
+      <button id="pfm" class="mini" data-text="pfm"></button>
+     </div>
+    </div>
+    <p class="help" id="exactHint" data-text="exactHint"></p>
    </div>
   </div>
   <aside>
@@ -199,7 +286,7 @@ footer>div{max-width:86ch}
  </div>
  <div id="message" aria-live="polite"></div>
 </main>
-<footer><div><span id="fineprint" data-text="fineprint"></span> <a href="https://github.com/DXtR1337/forge-renderer/blob/v0.1.0/docs/negative.md" target="_blank" rel="noopener noreferrer" data-text="more"></a></div><span id="source"></span></footer>
+<footer hidden id="footer"><div><span id="fineprint" data-text="fineprint"></span> <a href="https://github.com/DXtR1337/forge-renderer/blob/v0.1.0/docs/lightprint.md" target="_blank" rel="noopener noreferrer" data-text="more"></a></div><span id="source"></span></footer>
 <script id="data" type="application/json">__FORGE_PLATE__</script>
 <script>
 __FORGE_SCRIPT__

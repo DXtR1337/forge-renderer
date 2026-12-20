@@ -161,19 +161,12 @@ class Negative:
         return dst
 
     def viewer(self, path):
-        template = Path(__file__).with_name("darkroom.html").read_text(encoding="utf-8")
-        code = Path(__file__).with_name("darkroom.js").read_text(encoding="utf-8")
-        table = self.preview()
-        pack = zlib.compress(memoryview(table).cast("B"), level=5)
-        payload = dict(self.metadata, source=self.identity, size=table.nbytes, log=LOG_RANGE,
-                       pixels=base64.b64encode(pack).decode("ascii"))
-        check(template.count("__FORGE_PLATE__") == template.count("__FORGE_SCRIPT__") == 1,
-              "Incomplete viewer template")
-        html = template.replace("__FORGE_PLATE__", json.dumps(payload, allow_nan=False, separators=(",", ":")))
-        html = html.replace("__FORGE_SCRIPT__", code)
-        with path.open("x", encoding="utf-8", newline="\n") as out:
-            out.write(html)
-        print(digest(path), path.name)
+        import tempfile
+        from lightprint import make, viewer
+        with tempfile.TemporaryDirectory(prefix="tmp-exposure-", dir=path.parent) as temp:
+            image = Path(temp)/"exposure.png"
+            make(self, image, False)
+            viewer(path, image)
 
 
 def print_curve(x, meta):

@@ -1,0 +1,434 @@
+// SPDX-License-Identifier: MIT
+'use strict';
+const q = id => document.getElementById(id);
+const db = JSON.parse(q('data').textContent);
+q('data').remove();
+const W = db.width, H = db.height, N = db.phases.length, M = N >> 1;
+const img = q('image'), ctx = img.getContext('2d', {alpha:false,willReadFrequently:true});
+const D = 12 * N, pixels = W*H;
+let pl = navigator.language.toLowerCase().startsWith('pl');
+const L = (en,polish) => pl ? polish : en;
+const copy = {
+  headline:['Paint the shutter','Maluj czas światłem'],
+  load:['Open grade','Wczytaj'], save:['Save grade','Zapisz'],
+  compare:['Hold for original','Przytrzymaj oryginał'],
+  style:['Light & time','Światło i czas'], reset:['Reset','Od zera'],
+  light:['Light groups','Grupy światła'], time:['Inside the exposure','Wewnątrz ekspozycji'],
+  shutter:['Shutter','Migawka'],brush:['Time brush','Pędzel czasu'],
+  off:['View','Widok'],pin:['Freeze','Zamroź'],erase:['Erase','Gumka'],clear:['Clear','Wyczyść'],
+  undo:['Undo','Cofnij'],radius:['Brush size','Rozmiar pędzla'],
+  more:['How it works','Jak to działa'],
+  fineprint:['All edits stay in this file’s tab. The PNG uses a compact preview. Save the grade and apply it to the original .fneg for full precision.',
+             'Edycja odbywa się w tej karcie. PNG korzysta z podglądu. Zapisz ustawienia i nałóż je na oryginalny plik .fneg, by zachować pełną precyzję.']
+};
+const labels = [['Light A','Lampy A'],['Light B','Lampy B'],['Emission','Emisja'],['Environment & rest','Otoczenie i reszta'],['Exposure','Ekspozycja']];
+const names = {open:['Full exposure','Cały ruch'],single:['One moment','Jedna faza'],
+  rear:['Rear curtain','Druga kurtyna'],split:['Double flash','Dwa błyski'],
+  prism:['Colour over time','Barwy czasu'],cross:['Alternating lamps','Naprzemienne lampy']};
+const palette = [
+  [['Daylight','Dzień'], 'open', ['#ffffff','#ffffff','#ffffff','#ffffff'], [1,1,1,1,0], ['#ffcc7f','#65c3e3']],
+  [['Afterglow','Smuga'], 'rear', ['#fff0c1','#83c5ff','#ffbf80','#a4cef0'],[1.4,1.22,1.04,.68,0],['#ffb450','#325590']],
+  [['Two flashes','Podwójny błysk'], 'split', ['#ffd29a','#c5f6ff','#fce3a2','#c0d0ff'], [1.32,1.4,1.12,.6,.05],['#ff8b38','#00e8e4']],
+  [['Prism','Pryzmat'], 'prism',['#ffbdfe','#affff9','#fff1ef','#e2c7ff'],[1.37,1.45,.84,.69,.14],['#ff6fb1','#655cf0']],
+  [['Midnight','Północ'], 'cross',['#9982ff','#98faff','#62e6ff','#83a1ff'],[.76,1.56,.95,.36,-.18],['#5656ff','#79fff4']],
+  [['Still','Stopklatka'], 'single',['#ffffff','#ffffff','#ffffff','#ffffff'],[1,1,1,1,0],['#ffffff','#bec7d8']]
+];
+const original = {shape:'open', colors:palette[0][2], values:palette[0][3], pick:M, look:0};
+let s = {...original}, mode='off', ready=false, holding=false, paint=null;
+let raw, field, pin, saved, baseImage, neutralReady=false, recompose=0, maskSize=0;
+const mask = new Uint8Array(pixels), historyStack = [];
+const thumbs = [], controls = [], looks = [];
+const tr = a => a[pl?1:0];
+const number = (x,k=0) => x.toFixed(k).replace('.',pl?',':'.');
+const fmt = x => Math.abs(x)<.005 ? '0' : (x>0?'+':'−')+number(Math.abs(x),1);
+const cap = (v,lo=0,hi=1) => Math.min(hi,Math.max(lo,v));
+const start = db.phases[M].time;
+const ms = i => (db.phases[i].time-start)*1000;
+const st = () => performance.now();
+const set = (id,val) => { q(id).textContent=val; };
+const pressed = (el,on) => el.setAttribute('aria-pressed',String(on));
+
+function bytes64(b) {
+  let chunks=[];
+  for(let i=0;i<b.length;i+=24576) chunks.push(String.fromCharCode(...b.subarray(i,i+24576)));
+  return btoa(chunks.join(''));
+}
+function decode(s) {
+  const x=atob(s), b=new Uint8Array(x.length);
+  for(let i=0;i<b.length;i++) b[i]=x.charCodeAt(i);
+  return b;
+}
+function adjust(input) {
+  input.style.setProperty('--at',100*(+input.value-input.min)/(input.max-input.min)+'%');
+}
+function weights(state, local) {
+  // Entries are chronological, matching the JSON recipe. Renormalise for unequal samples.
+  const shape=local?'single':state.shape;
+  const rgba=state.colors.map(hex=>[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)/255));
+  const table=Array.from({length:N},(_,i)=>{
+    const x=M ? (i-M)/M : 0;
+    return Array.from({length:4},(_,g)=>[0,1,2].map(c=>{
+      if(!M) return 1;
+      if(shape==='single') return i===state.pick ? 1:0;
+      if(shape==='rear') return .17 + (i===N-1?3:0);
+      if(shape==='prism') return .035+Math.exp(-((x-[.82,0,-.82][c])**2)*6.8);
+      if(shape==='split') return .02+(i===0?[.11,.8,1][c]:i===N-1?[1,.42,.045][c]:0);
+      if(shape==='cross') return g===0?Math.exp(-4.2*(x+1)):g===1?Math.exp(4.2*(x-1)):g===2?.07+(i===M?2:0):1;
+      return 1;
+    }));
+  });
+  for(let g=0;g<4;g++) for(let c=0;c<3;c++){
+    let sum=0;
+    for(let i=0;i<N;i++) sum+=table[i][g][c]*db.phases[i].samples;
+    const gain=state.values[g]*Math.pow(2,state.values[4])*rgba[g][c]*db.samples/sum;
+    for(let i=0;i<N;i++) table[i][g][c]*=gain;
+  }
+  return table;
+}
+function unpackGains(state, local=false) {
+  const cube=weights(state,local), a=new Float32Array(D*256);
+  const inverse=new Float64Array(256);
+  for(let v=0;v<=255;v++) inverse[v]=Math.expm1(v*db.log/255)/1024;
+  for(let i=0;i<N;i++) for(let g=0;g<4;g++) for(let c=0;c<3;c++){
+    const scale=cube[i][g][c]*db.phases[i].samples/db.samples;
+    for(let v=0;v<=255;v++) a[((12*i+3*g+c)<<8)+v]=inverse[v]*scale;
+  }
+  return a;
+}
+function integrate(state,dest,local=false) {
+  const map=unpackGains(state,local), from=local?state.pick*12:0, to=local?from+12:D;
+  for(let i=0,p=0,k=0;i<pixels;i++,p+=D,k+=3) {
+    let r=0,g=0,b=0;
+    for(let j=from;j<to;j+=3) {
+      r+=map[(j<<8)+raw[p+j]];
+      g+=map[((j+1)<<8)+raw[p+j+1]];
+      b+=map[((j+2)<<8)+raw[p+j+2]];
+    }
+    dest[k]=r; dest[k+1]=g; dest[k+2]=b;
+  }
+}
+function curve(a){const v=Math.max(0,a);return Math.min(1,v*(2.51*v+.03)/(v*(2.43*v+.59)+.14));}
+const levels = new Float32Array(8193);
+for(let i=0;i<levels.length;i++) levels[i]=Math.pow(i/8192,1/2.24);
+function gamma(x) { return levels[cap(Math.round(x*8192),0,8192)]; }
+function tone(data,k,r,g,b,dx,dy) {
+  const factor=.76*db.gain*(1.02-.57*(dx*dx+dy*dy));
+  r*=factor;g*=factor;b*=factor;
+  const white=.065*curve(.2126*r+.7152*g+.0722*b);
+  r=.935*curve(r)+white;g=.935*curve(g)+white;b=.935*curve(b)+white;
+  const y=.2126*r+.7152*g+.0722*b, sat=db.saturation;
+  data[k]=255*(.994*gamma(y+(r-y)*sat)+.005);
+  data[k+1]=255*(.99*gamma(y+(g-y)*sat)+.011);
+  data[k+2]=255*(.985*gamma(y+(b-y)*sat)+.018);
+  data[k+3]=255;
+}
+function redraw(x0=0,y0=0,x1=W,y1=H) {
+  if(!ready) return;
+  const dst=saved.data;
+  for(let y=y0;y<y1;y++) for(let x=x0;x<x1;x++) {
+    const p=y*W+x,j=3*p,t=mask[p]/255,u=1-t;
+    tone(dst,p*4,field[j]*u+pin[j]*t,field[j+1]*u+pin[j+1]*t,field[j+2]*u+pin[j+2]*t,
+         (x+.5)/W-.5,(y+.5)/H-.5);
+  }
+  if(!holding) ctx.putImageData(saved,0,0,x0,y0,x1-x0,y1-y0);
+}
+function display(){
+  if(!ready)return;
+  recompose=0;
+  const t=st();
+  integrate(s,field);
+  integrate(s,pin,true);
+  redraw();
+  if(!neutralReady){
+    baseImage=ctx.getImageData(0,0,W,H);
+    neutralReady=true;
+  }
+  set('clock', number(st()-t,1)+' ms  ·  '+L('local mix','lokalny miks'));
+}
+function schedule(){
+  if(ready&&!recompose)recompose=requestAnimationFrame(display);
+}
+function flush(){
+  if(recompose){cancelAnimationFrame(recompose);display();}
+}
+function showReference(on) {
+  if(!ready)return;
+  holding=on;pressed(q('hold'),on);q('over').hidden=!on;
+  ctx.putImageData(on?baseImage:saved,0,0);
+}
+function makeThumb(canvas,i){
+  const c=canvas.getContext('2d',{alpha:false}), w=canvas.width=112,h=canvas.height=Math.round(112*H/W);
+  const out=c.createImageData(w,h),row=12*i;
+  const lut=Array.from({length:256},(_,j)=>Math.expm1(db.log*j/255)/1024);
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    let k=(Math.floor((y+.5)*H/h)*W+Math.floor((x+.5)*W/w))*D+row;
+    let r=0,g=0,b=0;
+    for(let j=0;j<12;j+=3){
+      r+=lut[raw[k+j]];g+=lut[raw[k+j+1]];b+=lut[raw[k+j+2]];
+    }
+    tone(out.data,4*(y*w+x),r,g,b,(x+.5)/w-.5,(y+.5)/h-.5);
+  }
+  c.putImageData(out,0,0);
+}
+
+function refreshControls(){
+  for(let i=0;i<5;i++){
+    const {color,slider,output}=controls[i];
+    if(color)color.value=s.colors[i];
+    slider.value=String(s.values[i]);
+    adjust(slider);
+    output.value=(i===4?number(s.values[i],2)+' EV':number(s.values[i],2)+'×');
+  }
+  looks.forEach((b,i)=>pressed(b,i===s.look));
+  thumbs.forEach((b,i)=>pressed(b,i===s.pick));
+  q('shape').value=s.shape;
+  set('time',fmt(ms(s.pick))+' ms  ·  '+(s.pick+1)+' / '+N);
+  document.querySelectorAll('#modes button').forEach(b=>pressed(b,b.dataset.mode===mode));
+  q('diameter').value=Math.round(+q('radius').value*Math.min(W,H)/50)+' px';
+  adjust(q('radius'));
+  q('stroke').hidden=mode==='off';
+  img.classList.toggle('active',mode!=='off');
+  q('cursor').style.display='none';
+  q('undo').disabled=historyStack.length===0;
+  q('clear').disabled=!maskSize;
+  set('prompt',mode==='off'
+    ? L('Pick Freeze, then paint where you want just one instant of the exposure.','Wybierz „Zamroź” i zamaluj miejsce, w którym chcesz zatrzymać ruch.')
+    : L('Drag on the picture. The selected moment applies to the entire mask.','Maluj po obrazie. Wybór chwili zmienia cały zamalowany obszar.'));
+  set('hint',mode==='off'
+    ? L('Pick a frame to isolate that instant. Hold the original button or Space to compare.','Kliknij miniaturę, aby wybrać jedną chwilę. Przytrzymaj przycisk oryginału lub spację, aby porównać.')
+    : L('Choose the moment for the brush. The background keeps its current shutter.','Wybierz chwilę dla pędzla. Reszta kadru zachowa swoje rozmycie.'));
+}
+function translate(){
+  document.documentElement.lang=pl?'pl':'en';
+  document.querySelectorAll('[data-text]').forEach(el=>{el.textContent=tr(copy[el.dataset.text]);});
+  set('lang',L('PL','EN'));
+  set('over',L('Original exposure','Oryginalna ekspozycja'));
+  set('resolution',W+' × '+H+'  ·  '+db.samples+' spp  ·  '+N+' '+L('phases','faz'));
+  set('source','SHA-256  '+db.source.slice(0,14)+'…');
+  q('source').title=db.source;
+  for(let k of ['load','save']) {
+    q(k).title=tr(copy[k])+' JSON';
+    q(k).setAttribute('aria-label',q(k).title);
+  }
+  img.setAttribute('aria-label',L('Developed exposure. Use Freeze or Erase to edit the mask.',
+                                  'Podgląd ekspozycji. Wybierz Zamroź lub Gumkę, aby edytować maskę.'));
+  q('shape').setAttribute('aria-label',tr(copy.shutter));
+  looks.forEach((b,i)=>{b.lastChild.textContent=tr(palette[i][0]);});
+  [...q('shape').options].forEach(o=>{o.textContent=tr(names[o.value]);});
+  controls.forEach(({color,label,slider},i)=>{
+    label.textContent=tr(labels[i]);
+    slider.setAttribute('aria-label',label.textContent);
+    if(color)color.setAttribute('aria-label',L('Tint ','Barwa · ')+label.textContent);
+  });
+  thumbs.forEach((b,i)=>{
+    const text=fmt(ms(i))+' ms';
+    b.title=text+'  ·  '+db.phases[i].samples+' spp';
+    b.lastChild.textContent=i===M?'0':(ms(i)>0?'+':'−')+Math.round(Math.abs(ms(i)));
+    b.setAttribute('aria-label',L('Moment ','Chwila ')+(i+1)+', '+text);
+  });
+  refreshControls();
+}
+function choose(index){
+  if(!ready)return;
+  const [,shape,colors,values]=palette[index];
+  s={shape,colors:colors.slice(),values:values.slice(),look:index,pick:s.pick};
+  set('message','');refreshControls();schedule();
+}
+function construct(){
+  for(const name of Object.keys(names)) {
+    const o=document.createElement('option');
+    o.value=name;q('shape').append(o);
+  }
+  palette.forEach((look,i)=>{
+    const b=document.createElement('button'), swatch=document.createElement('i');
+    swatch.style.background='linear-gradient(125deg,'+look[4].join(',')+')';
+    b.append(swatch,document.createElement('span'));
+    b.onclick=()=>choose(i);
+    looks.push(b);q('looks').append(b);
+  });
+  for(let i=0;i<5;i++){
+    const line=document.createElement('div'), label=document.createElement('label');
+    const output=document.createElement('output'), slider=document.createElement('input');
+    const color=i===4?null:document.createElement('input');
+    line.className='strip';
+    if(color) {
+      color.type='color';color.id='tint'+i;
+      color.oninput=()=>{s.colors[i]=color.value;s.look=-1;refreshControls();schedule();};
+      line.append(color);
+    }else{
+      const unit=document.createElement('span');
+      unit.className='ev';unit.textContent='EV';line.append(unit);
+    }
+    slider.type='range';slider.id='val'+i;label.htmlFor=slider.id;
+    slider.min=i===4?-3:0;slider.max=i===4?3:4;slider.step=.01;
+    slider.oninput=()=>{s.values[i]=+slider.value;s.look=-1;refreshControls();schedule();};
+    line.append(label,output,slider);
+    controls.push({slider,label,color,output});
+    q('sliders').append(line);
+  }
+  q('phases').style.setProperty('--n',N>1?N:4);
+  for(let i=0;i<N;i++){
+    const b=document.createElement('button'), c=document.createElement('canvas');
+    b.className='thumb';
+    b.append(c,document.createElement('span'));
+    b.onclick=()=>{
+      if(!ready)return;
+      s.pick=i;
+      if(mode==='off'){s.shape='single';s.look=-1;}
+      refreshControls();schedule();
+    };
+    q('phases').append(b);thumbs.push(b);
+  }
+  translate();
+}
+function updateMask(){
+  maskSize=mask.some(x=>x>0)?1:0;
+  q('clear').disabled=!maskSize;
+  q('undo').disabled=!historyStack.length;
+}
+function remember(){
+  if(historyStack.length>=Math.min(14,Math.max(1,Math.floor(16000000/pixels))))historyStack.shift();
+  historyStack.push(mask.slice());
+  q('undo').disabled=false;
+}
+function point(e) {
+  const box=img.getBoundingClientRect();
+  return {x:cap((e.clientX-box.left)/box.width)*W,y:cap((e.clientY-box.top)/box.height)*H};
+}
+function radius(){return +q('radius').value*Math.min(W,H)/100;}
+function position(p){
+  const c=q('cursor').style;
+  c.display=mode==='off'?'none':'block';
+  c.width=radius()*200/W+'%';c.height=radius()*200/H+'%';
+  c.left=100*p.x/W+'%';c.top=100*p.y/H+'%';
+}
+function stroke(from,to){
+  const r=radius(), x0=Math.max(0,Math.floor(Math.min(from.x,to.x)-r)),y0=Math.max(0,Math.floor(Math.min(from.y,to.y)-r));
+  const x1=Math.min(W,Math.ceil(Math.max(from.x,to.x)+r)), y1=Math.min(H,Math.ceil(Math.max(from.y,to.y)+r));
+  const vx=to.x-from.x,vy=to.y-from.y,vv=vx*vx+vy*vy||1;
+  for(let y=y0;y<y1;y++) for(let x=x0;x<x1;x++) {
+    const px=x+.5-from.x,py=y+.5-from.y, t=cap((px*vx+py*vy)/vv);
+    const d2=(px-vx*t)**2+(py-vy*t)**2;
+    if(d2>=r*r)continue;
+    const a=cap((1-d2/(r*r))*1.55),amount=Math.round(255*a*a*(3-2*a));
+    const i=y*W+x;
+    mask[i]=mode==='erase'?Math.min(mask[i],255-amount):Math.max(mask[i],amount);
+  }
+  if(x1>x0&&y1>y0)redraw(x0,y0,x1,y1);
+}
+function download(blob,name){
+  const a=document.createElement('a'),url=URL.createObjectURL(blob);
+  a.href=url;a.download=name;document.body.append(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),4000);
+}
+function currentRecipe(){
+  return {format:'forge-grade/1',source:db.source,gain:weights(s,false),paint:weights(s,true),
+          mask:maskSize?bytes64(mask):null,settings:s};
+}
+async function load(file) {
+  try {
+    if(!file || file.size>2*pixels+1048576)throw Error('size');
+    const x=JSON.parse(await file.text());
+    if(x.format!=='forge-grade/1'||x.source!==db.source)throw Error('origin');
+    const state=x.settings, {colors,values,pick,look,shape}=state;
+    if(!Array.isArray(colors)||colors.length!==4||!colors.every(c=>typeof c==='string'&&/^#[a-f0-9]{6}$/i.test(c))||
+       !Array.isArray(values)||values.length!==5||!values.every((v,i)=>Number.isFinite(v)&&v>=(i===4?-3:0)&&v<=(i===4?3:4))||
+       !Number.isInteger(look)||look< -1||look>=looks.length||!Number.isInteger(pick)||pick<0||pick>=N||
+       typeof shape!=='string'||!Object.hasOwn(names,shape))throw Error('settings');
+    const fresh=x.mask===null?new Uint8Array(pixels):decode(x.mask);
+    if(fresh.length!==pixels)throw Error('mask');
+    for(const [key,local] of [['gain',false],['paint',true]]) {
+      const expected=weights(state,local);
+      if(!Array.isArray(x[key])||x[key].length!==N)throw Error('gains');
+      for(let i=0;i<N;i++) {
+        const row=x[key][i];
+        if(!Array.isArray(row)||row.length!==4||!row.every((v,g)=>Array.isArray(v)&&v.length===3&&
+          v.every((z,c)=>Number.isFinite(z)&&Math.abs(expected[i][g][c]-z)<1e-8)))throw Error('gain mismatch');
+      }
+    }
+    historyStack.length=0;
+    s={colors,values,shape,pick,look};mask.set(fresh);mode='off';
+    updateMask();refreshControls();schedule();
+    set('message',L('Grade restored.','Ustawienia i maska wczytane.'));
+  } catch {
+    set('message',L('Choose a grade saved in this negative’s editor.','Wybierz ustawienia zapisane w edytorze tego negatywu.'));
+  }
+}
+
+function bind(){
+  q('lang').onclick=()=>{pl=!pl;translate();};
+  q('reset').onclick=()=>{
+    if(!ready)return;
+    historyStack.length=0;mask.fill(0);updateMask();mode='off';s.pick=M;choose(0);
+  };
+  q('shape').onchange=()=>{
+    s.shape=q('shape').value;s.look=-1;refreshControls();schedule();
+  };
+  for(let b of q('modes').children)b.onclick=()=>{mode=b.dataset.mode;refreshControls();};
+  q('radius').oninput=refreshControls;
+  q('undo').onclick=()=>{if(historyStack.length){mask.set(historyStack.pop());updateMask();redraw();}};
+  q('clear').onclick=()=>{if(maskSize){remember();mask.fill(0);updateMask();redraw();}};
+  img.onpointerdown=e=>{
+    if(!ready||holding||mode==='off'||e.button!==0||paint)return;
+    e.preventDefault();flush();remember();
+    img.setPointerCapture(e.pointerId);
+    const p=point(e);paint={pointer:e.pointerId,p};position(p);stroke(p,p);
+  };
+  img.onpointermove=e=>{
+    if(!ready||mode==='off'||holding)return;
+    const p=point(e);position(p);
+    if(paint&&paint.pointer===e.pointerId){
+      stroke(paint.p,p);paint.p=p;
+    }
+  };
+  img.onpointerleave=()=>{q('cursor').style.display='none';};
+  img.onlostpointercapture=img.onpointerup=img.onpointercancel=e=>{
+    if(paint&&paint.pointer===e.pointerId){paint=null;updateMask();}
+    if(e.pointerType!=='mouse')q('cursor').style.display='none';
+  };
+  const button=q('hold');
+  button.onpointerdown=e=>{if(ready){button.setPointerCapture(e.pointerId);showReference(true);}};
+  button.onpointerup=button.onlostpointercapture=button.onpointercancel=()=>showReference(false);
+  button.oncontextmenu=e=>e.preventDefault();
+  addEventListener('keydown',e=>{
+    if(!ready||e.altKey||e.ctrlKey||e.metaKey||e.repeat)return;
+    if(e.code==='Space'&&(e.target===document.body||e.target===button||e.target===img)){
+      e.preventDefault();showReference(true);
+    }
+    if(e.code==='Enter'&&e.target===button){e.preventDefault();showReference(true);}
+  });
+  addEventListener('keyup',e=>{if((e.code==='Space'||e.code==='Enter')&&holding)showReference(false);});
+  addEventListener('blur',()=>{if(holding)showReference(false);});
+  q('png').onclick=()=>{
+    if(!ready)return;
+    flush();showReference(false);
+    img.toBlob(blob=>{if(blob)download(blob,'forge-'+db.frame+'.png');},'image/png');
+  };
+  q('save').onclick=()=>{
+    if(!ready)return;
+    updateMask();
+    download(new Blob([JSON.stringify(currentRecipe())],{type:'application/json'}),'forge-'+db.frame+'.json');
+  };
+  q('load').onclick=()=>{if(ready)q('file').click();};
+  q('file').onchange=e=>{const file=e.target.files[0];if(file)load(file);e.target.value='';};
+}
+async function initialize() {
+  s={...s,colors:s.colors.slice(),values:s.values.slice()};
+  construct();img.width=W;img.height=H;
+  set('busy',L('Unpacking the shutter…','Rozpakowuję warstwy światła…'));
+  const packed=decode(db.pixels);
+  db.pixels=null;
+  const stream=new Blob([packed]).stream().pipeThrough(new DecompressionStream('deflate'));
+  raw=new Uint8Array(await new Response(stream).arrayBuffer());
+  if(raw.length!==D*pixels||raw.length!==db.size)throw Error('Incorrect plate size');
+  field=new Float32Array(pixels*3);pin=new Float32Array(pixels*3);
+  saved=ctx.createImageData(W,H);
+  thumbs.forEach((b,i)=>makeThumb(b.firstChild,i));
+  bind();ready=true;display();
+  q('busy').hidden=true;
+  document.documentElement.dataset.ready='true';
+}
+initialize().catch(e=>{
+  console.error(e);
+  set('busy',L('Could not open this exposure. Use a current desktop browser.','Nie udało się odczytać warstw. Otwórz plik w aktualnej przeglądarce.'));
+});

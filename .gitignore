@@ -17,6 +17,7 @@ __pycache__/
 *.aslf
 *.forge
 *.f32
+*.fneg
 *.partial.*
 /package/
 *.mp4

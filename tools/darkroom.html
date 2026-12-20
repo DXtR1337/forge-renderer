@@ -1,0 +1,208 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Forge / Darkroom</title>
+<style>
+*{box-sizing:border-box}
+:root{--ground:#0d1013;--surface:#161a1e;--line:#343c41;--ink:#f6f1e8;--muted:#a6b0b6;--gold:#ffcb83;--cyan:#83e5d6;--mono:'SFMono-Regular',Consolas,'Liberation Mono',monospace}
+body{margin:0;background:var(--ground);color:var(--ink);font:14px/1.45 system-ui,-apple-system,'Segoe UI',sans-serif;font-variant-numeric:tabular-nums}
+main,header,footer{width:min(94%,1500px);margin:auto}header,footer,.row,.logo,.group,.actions{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header{height:74px;border-bottom:1px solid var(--line);margin-bottom:20px}
+.logo{justify-content:flex-start;font-size:18px;font-weight:720;letter-spacing:.16em}
+.logo svg{color:var(--gold);width:39px;height:39px}.logo i{font:italic 22px/1 Georgia,serif;letter-spacing:-.03em;color:var(--gold);padding-left:14px;border-left:1px solid var(--line)}
+.row{flex-wrap:wrap}
+.group{gap:6px;justify-content:flex-start;flex-wrap:wrap}
+.actions{gap:7px}button,a,input,select{font:inherit;color:inherit}
+button,select{background:var(--surface);border:1px solid var(--line);cursor:pointer;padding:9px 13px;border-radius:7px;font-size:13px;font-weight:550;line-height:1.28}
+button:hover,select:hover{border-color:#87959a}button:disabled{opacity:.42;cursor:default}
+.primary{color:#191814;background:var(--gold);border-color:var(--gold);font-weight:730}
+.primary:hover{background:#ffdfb4}
+button[aria-pressed=true]:not(.thumb){background:#2b2925;color:var(--gold);border-color:#967346}
+button svg{width:16px;height:16px;vertical-align:-3px;margin-right:6px}
+button,input,select{touch-action:manipulation;accent-color:var(--gold)}
+input[type=range]{width:100%;height:18px;cursor:pointer;margin:1px 0;min-width:0;background:transparent}
+input[type=range]::-webkit-slider-runnable-track{height:4px;background:linear-gradient(to right,var(--accent,var(--gold)) 0 var(--at,33%),var(--line) var(--at,33%) 100%);border-radius:8px}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:13px;height:13px;border-radius:50%;background:var(--ink);margin-top:-4px;box-shadow:0 0 0 2px var(--ground)}
+input[type=range]{appearance:none}
+input[type=range]::-moz-range-thumb{width:14px;height:14px;background:var(--ink);border:1px solid var(--line)}
+input[type=range]::-moz-range-track{background:var(--line);height:4px}
+input[type=color]{height:25px;width:28px;display:block;padding:0;border:1px solid #ffffff50;border-radius:6px;overflow:hidden;background:transparent;cursor:pointer}
+input[type=color]::-webkit-color-swatch-wrapper{padding:0}input[type=color]::-webkit-color-swatch{border:none}
+:focus-visible{outline:2px solid var(--cyan);outline-offset:3px}
+a{color:var(--gold);text-underline-offset:4px}p,h1,h2,h3{margin:0}
+[hidden]{display:none!important}
+.sheet{display:grid;grid-template-columns:minmax(0,1fr) clamp(315px,26%,375px);gap:22px;align-items:start}
+.sheet>*{min-width:0}
+.k,.readout,.legend,.units{font:12px/1.4 var(--mono);letter-spacing:.012em;color:var(--muted)}
+.k{font-size:11px;letter-spacing:.12em;text-transform:uppercase;font-weight:600}
+.gold{color:var(--gold)}.mint{color:var(--cyan)}
+h1{font:normal clamp(27px,2.4vw,36px)/1.07 Georgia,'Times New Roman',serif;letter-spacing:-.032em}
+h2{font-size:15px;font-weight:620;letter-spacing:-.01em}h3{font-size:13px;font-weight:530}
+.line1{margin-bottom:14px;min-height:44px}
+#hold{user-select:none;touch-action:none}#hold[aria-pressed=true]{color:var(--cyan);border-color:var(--cyan);background:#193431}
+.pic{position:relative;background:#050708;border:1px solid #485058;line-height:0;border-radius:10px;overflow:hidden;isolation:isolate}
+#image{width:100%;height:auto;touch-action:pan-y;display:block}
+#image.active{cursor:crosshair;touch-action:none}
+#cursor{position:absolute;display:none;pointer-events:none;border:1.3px solid white;box-shadow:0 0 0 1px #0008,inset 0 0 0 1px #0008;border-radius:50%;transform:translate(-50%,-50%)}
+#busy{position:absolute;inset:0;display:grid;place-items:center;background:radial-gradient(ellipse at center,#1d2b37,#090d11 70%);text-align:center;line-height:1.65;color:var(--gold);padding:30px}
+#over{position:absolute;top:14px;left:15px;line-height:1.4;background:#091319dd;padding:7px 11px;color:var(--cyan);border:1px solid #50979080;font:12px var(--mono);border-radius:5px;pointer-events:none}
+.info{padding:11px 1px 15px;gap:6px}
+.timeline{border-top:1px solid var(--line);padding-top:15px}
+#phases{display:grid;gap:5px;grid-template-columns:repeat(var(--n),minmax(0,1fr));margin:12px 0}
+.thumb{position:relative;padding:0;border-radius:6px;overflow:hidden;line-height:0;background:#12191f}
+.thumb[aria-pressed=true]{border-color:var(--gold);box-shadow:0 0 0 1px var(--gold)}
+.thumb canvas{display:block;width:100%;height:auto;opacity:.72}
+.thumb:hover canvas,.thumb[aria-pressed=true] canvas{opacity:1}
+.thumb>span{display:block;text-align:center;padding:6px 0;color:var(--muted);font:11px var(--mono)}
+.thumb[aria-pressed=true]>span{color:var(--gold)}
+.note,.help,footer{font-size:12px;color:var(--muted);line-height:1.5}
+.note{max-width:84ch}
+.help{margin:7px 0 2px}
+aside{background:var(--surface);border:1px solid var(--line);border-radius:14px}
+section{padding:17px 18px}
+section+section{border-top:1px solid var(--line)}
+.num{font:12px var(--mono);color:var(--gold);margin-right:8px}
+#looks{display:grid;gap:7px;grid-template-columns:repeat(2,minmax(0,1fr));margin:13px 0 3px}
+#looks button{padding:9px;display:flex;align-items:center;gap:7px;font-weight:550;text-align:left;background:#101519;font-size:12px}
+#looks i{width:17px;height:17px;border-radius:50%;box-shadow:inset 0 0 0 1px #ffffff38;flex:none}
+.controls{margin:14px 0 0;display:grid;gap:8px}
+.strip{display:grid;grid-template-columns:29px 1fr 54px;gap:1px 10px;align-items:center}
+.strip input[type=color],.strip .ev{grid-row:span 2}
+.strip label{font-size:13px;line-height:18px}
+.strip output{font:12px var(--mono);text-align:right;color:var(--muted)}
+.strip input[type=range]{grid-column:2/4}
+.ev{font:600 11px var(--mono);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:4px 0;text-align:center}
+.tool{display:flex;gap:4px;margin:12px 0 13px}
+.tool button{flex:1;padding:8px 3px;font-size:12px}
+.mini{font-size:12px;color:var(--muted);padding:4px 7px;background:transparent}
+#stroke{display:grid;gap:7px;margin:13px 0 7px}
+#stroke label{display:flex;align-items:center;gap:10px;justify-content:space-between;font-size:12px}
+#stroke label output{font:12px var(--mono);color:var(--muted)}
+#shutter{display:flex;gap:7px;align-items:center;margin:15px 0 0;justify-content:space-between}
+#shutter select{background:#0e151a;font-size:12px;padding:7px 9px;width:59%;min-height:33px}
+#message{font-size:13px;line-height:1.5;overflow-wrap:anywhere;border-left:2px solid var(--gold);padding:8px 13px;margin:18px auto 0;background:#211e18;color:var(--gold)}
+#message:empty{display:none}
+footer{margin-top:24px;padding:14px 0 35px;align-items:start;border-top:1px solid var(--line)}
+footer>div{max-width:86ch}
+#source{white-space:nowrap;font:11px var(--mono)}
+@media(max-width:1060px){
+ main,header,footer{width:95%}.sheet{gap:16px;grid-template-columns:minmax(0,1fr) 302px}
+ section{padding:15px 13px}
+ #phases{gap:4px}
+ .thumb>span{font-size:10px}
+ .readout,.legend{font-size:11px}
+}
+@media(max-width:900px){
+ .sheet{grid-template-columns:1fr}
+ main,header,footer{width:min(94%,740px)}
+ aside{display:grid;grid-template-columns:1fr 1fr}
+ section+section{border-top:0}
+ section:nth-child(2){border-left:1px solid var(--line);grid-row:1/3;grid-column:2}
+ section:nth-child(3){border-top:1px solid var(--line)}
+ .line1{margin-bottom:9px}header{height:66px;margin-bottom:12px}
+ .note{font-size:12px}
+}
+@media(max-width:570px){
+ .actions{gap:5px}
+ .logo{font-size:14px;letter-spacing:.09em;gap:5px}
+ .logo svg{width:27px;height:27px}.logo i{font-size:16px;padding-left:7px}
+ button{padding:8px;font-size:12px}
+ .actions .long{display:none}
+ .actions button svg{margin:0}
+ .primary svg{display:none}
+ #hold{padding:7px 9px}
+ .timeline{padding-top:10px}
+ .info{padding:9px 0 10px}
+ #phases{gap:3px;margin:11px 0 9px}
+ .thumb>span{font-size:9px;padding:4px 0}
+ .thumb{border-radius:4px}
+ .k{font-size:10px;letter-spacing:.055em}
+ .note,.help{font-size:12px}
+ h1{font-size:23px}
+ .titleline{max-width:70%}
+ aside{grid-template-columns:1fr}
+ section:nth-child(2){border-left:0;border-top:1px solid var(--line);grid-row:auto;grid-column:auto}
+ .sheet{gap:14px}
+ footer{display:block}
+ #source{display:block;margin-top:12px}
+ #looks{margin-top:9px}
+ #looks button{padding:8px 10px}
+ #over{font-size:10px;top:7px;left:7px;padding:5px 7px}
+}
+@media(max-width:365px){
+ .logo i{display:none}
+ h1{font-size:20px}
+ .line1 .group{gap:4px}
+ #hold{font-size:11px}
+ #phases{gap:2px}
+ button svg{width:14px;height:14px}
+}
+</style>
+</head>
+<body>
+<header>
+ <div class="logo"><svg viewBox="0 0 42 42" fill="none" stroke="currentColor" aria-hidden="true"><circle cx="21" cy="21" r="18"/><ellipse cx="21" cy="21" rx="8" ry="19" transform="rotate(41 21 21)"/><ellipse cx="21" cy="21" rx="9" ry="16" transform="rotate(-52 21 21)"/><path d="M21 11l2.2 7.8L31 21l-7.8 2.2L21 31l-2.2-7.8L11 21l7.8-2.2Z" fill="currentColor" stroke="none"/></svg>FORGE<i>Darkroom</i></div>
+ <div class="actions">
+  <button id="lang">PL</button>
+  <button id="load"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M10 15V3m-5 5 5-5 5 5M3 13v4h14v-4"/></svg><span class="long" data-text="load"></span></button>
+  <input hidden type="file" id="file" accept=".json,application/json">
+  <button id="save"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M10 2v12m-5-5 5 5 5-5M3 13v4h14v-4"/></svg><span class="long" data-text="save"></span></button>
+  <button id="png" class="primary"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M10 2v12m-5-5 5 5 5-5M3 13v4h14v-4"/></svg>PNG</button>
+ </div>
+</header>
+<main>
+ <div class="sheet">
+  <div>
+   <div class="row line1">
+    <div class="titleline"><h1 data-text="headline"></h1></div>
+    <div class="group"><button id="hold" aria-pressed="false" data-text="compare"></button></div>
+   </div>
+   <div class="pic">
+    <canvas id="image" width="960" height="540"></canvas>
+    <div id="over" hidden></div><div id="cursor"></div>
+    <div id="busy" role="status">Loading light layers…</div>
+   </div>
+   <div class="row info"><span class="readout" id="resolution"></span><span class="legend" id="clock"></span></div>
+   <div class="timeline">
+    <div class="row"><h2 data-text="time"></h2><span id="time" class="readout gold"></span></div>
+    <div id="phases"></div>
+    <p id="hint" class="note"></p>
+   </div>
+  </div>
+  <aside>
+   <section>
+    <div class="row"><h2><span class="num">01</span><span data-text="style"></span></h2><button class="mini" id="reset" data-text="reset"></button></div>
+    <div id="looks"></div>
+    <div id="shutter"><span data-text="shutter" class="k"></span><select id="shape"></select></div>
+   </section>
+   <section>
+    <h2><span class="num">02</span><span data-text="light"></span></h2>
+    <div class="controls" id="sliders"></div>
+   </section>
+   <section>
+    <div class="row"><h2><span class="num">03</span><span data-text="brush"></span></h2>
+     <div class="group"><button class="mini" id="undo" data-text="undo" disabled></button><button class="mini" id="clear" data-text="clear"></button></div>
+    </div>
+    <div class="tool" id="modes"><button data-mode="off" data-text="off" aria-pressed="true"></button><button data-mode="paint" data-text="pin" aria-pressed="false"></button><button data-mode="erase" data-text="erase" aria-pressed="false"></button></div>
+    <div id="stroke" hidden>
+      <label for="radius"><span data-text="radius"></span><output id="diameter"></output></label>
+      <input id="radius" type="range" min="1" max="23" value="8" step="1">
+    </div>
+    <p id="prompt" class="help"></p>
+   </section>
+  </aside>
+ </div>
+ <div id="message" aria-live="polite"></div>
+</main>
+<footer><div><span id="fineprint"></span> <a href="https://github.com/DXtR1337/forge-renderer/blob/v0.1.0/docs/negative.md" target="_blank" rel="noopener noreferrer" data-text="more"></a></div><span id="source"></span></footer>
+<script id="data" type="application/json">__FORGE_PLATE__</script>
+<script>
+__FORGE_SCRIPT__
+</script>
+</body>
+</html>

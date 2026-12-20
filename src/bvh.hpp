@@ -51,9 +51,13 @@ struct Hierarchy {
     std::vector<Data> attrib;
     int maxDepth = 0;
     void build(const Mesh&, const std::vector<Material>&, bool packed = true);
+    // A changed face count, incompatible encoding or missing correspondence requires a full build.
+    bool refit(const Mesh&, const std::vector<Material>&, bool packed = true);
     void releaseScratch();
 
   private:
+    bool encoded = false;
+    void pack(const Mesh&, const std::vector<Material>&);
     void split(int node, int begin, int end, int level);
 };
 } // namespace forge

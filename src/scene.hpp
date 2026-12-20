@@ -98,6 +98,7 @@ struct Effect {
     enum Kind { None, Horizon, Embers, Jet };
 };
 World meridian();
+World meridianStaticHub();
 World eclipse();
 World studio(Mesh model);
 Mesh readObj(std::istream& in, bool yUp = true);

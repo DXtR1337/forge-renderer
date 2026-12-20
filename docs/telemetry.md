@@ -8,6 +8,8 @@ Use an isolated output directory. The ordinary driver-managed path and one-sampl
 ```
 
 - `--upload ring` keeps three sets of coherent, persistently mapped storage for the moving BVH, triangles, material attributes and camera block. Before reusing a slot, the CPU polls its OpenGL fence and waits only if needed. Growing a buffer retires the old allocation after its fence. A single-phase shot already has a blocking readback per frame, so it has little opportunity to overlap transfers. Three slots can use more memory.
+- `--refit` builds the moving tree from the central pose of every frame. Later phases reuse its face order and update all triangles, attributes and bounds bottom-up. A face count change triggers a rebuild. The method is most useful when consecutive faces still refer to the same part of an object. Rearrangement can enlarge boxes and slow traversal. One-phase renders do no refits.
+- `--static-hub` moves eight stationary parts of the built-in Meridian mechanism into the fixed tree. Both partitioning and refitting can affect the winner of a coplanar hit. The ordinary scene export retains the old face order.
 - `--batch auto` caps a dispatch at eight samples. The budget of 2,097,152 pixel samples per strip selects a batch, rounded down, with at least one sample. The final group of each shutter phase can be shorter. `--batch N` still selects an explicit count.
 - `--flush phase` issues one explicit flush at the end of each shutter phase. The default retains per-strip flushes and, when there is more than one phase, an extra flush at each boundary. Test this separately from batching. A device with a desktop workload may benefit from the smaller submissions.
 - `--stats-json run.json` writes a machine-readable record alongside the optional CSV. Both files have the same overwrite protection as rendered frames. Check `complete` and `written` before consuming a run. A caught render exception leaves a partial report with `complete` set to false. An abrupt process exit can leave incomplete JSON.
@@ -19,6 +21,7 @@ The top-level fields cover dimensions, samples, shutter, first frame, requested 
 | Field | Scope |
 | --- | --- |
 | `cpu_pose_ms` | Read or generate the poses, validate and build all moving hierarchies. |
+| `refits` | Number of moving poses updated without a fresh split. |
 | `cpu_build_ms` | Part of `cpu_pose_ms` spent on mesh validation, BVH work and packing records. |
 | `upload_ms` | CPU time in the moving mesh and stage transfers, including explicit slot reuse waits. |
 | `waits`, `fence_wait_ms` | Number of unsignaled first polls and time waiting for those ring slots. The driver path can still block internally. |

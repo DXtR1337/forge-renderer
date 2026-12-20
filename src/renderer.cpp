@@ -207,7 +207,7 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
         r.index = o.start + frame;
         r.cpuMs = r.buildMs = r.uploadMs = r.fenceMs = r.readMs = 0;
         r.uploaded = r.reserved = r.triangles = r.nodes = 0;
-        r.launches = r.flushes = r.waits = 0;
+        r.launches = r.flushes = r.waits = r.refits = 0;
         glClearTexImage(faults.id, 0, GL_RED_INTEGER, GL_UNSIGNED_INT, nullptr);
         accum.image(0, GL_READ_WRITE);
         info.image(1, external ? GL_READ_WRITE : GL_WRITE_ONLY);
@@ -224,7 +224,11 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
             if (sub == 0)
                 center = pose.stage;
             auto build = Clock::now();
-            live.build(pose.moving, world.materials, packed);
+            // The central phase is always rebuilt so a resumed frame has the same topology.
+            if (o.refit && sub > 0 && live.refit(pose.moving, world.materials, packed))
+                ++r.refits;
+            else
+                live.build(pose.moving, world.materials, packed);
             r.buildMs += elapsed(build);
             r.cpuMs += elapsed(prep);
             r.triangles += live.triangles.size();

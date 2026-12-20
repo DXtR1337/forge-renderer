@@ -104,6 +104,108 @@ void tree() {
     for (int n : visited)
         expect(n == 1, "lost or duplicated primitive");
 }
+void motionBounds() {
+    // Include a very large coincident leaf beside ordinary short leaves.
+    for (bool packed : {false, true}) {
+        auto w = triangle();
+        auto& m = w.fixed;
+        m.faces.assign(70, Face{0, 1, 2, 0});
+        for (u32 j = 1; j <= 17; ++j) {
+            for (int i = 0; i < 3; ++i) {
+                auto v = m.vertices[i];
+                v.p.x += 4.f * j;
+                m.vertices.push_back(v);
+            }
+            m.faces.push_back({3 * j, 3 * j + 1, 3 * j + 2, 0});
+        }
+        Hierarchy h;
+        expect(!h.refit(m, w.materials, packed), "refit without tree");
+        h.build(m, w.materials, packed);
+        auto topology = h.nodes;
+        w.materials[0].kind = 7;
+        for (auto& v : m.vertices) {
+            v.p.x *= -3;
+            v.p.z = 1.f + v.p.x;
+            v.u = .8f;
+        }
+        std::swap(m.faces.front(), m.faces.back());
+        expect(!h.refit(m, w.materials, !packed), "refit changed encoding");
+        expect(h.refit(m, w.materials, packed), "valid refit rejected");
+        expect(topology.size() == h.nodes.size(), "refit changed tree size");
+        int escapes = 0;
+        for (size_t i = 0; i < h.nodes.size(); ++i) {
+            auto& n = h.nodes[i];
+            expect(n.offset == topology[i].offset && n.count == topology[i].count, "topology drift");
+            auto inside = [&](V x) {
+                for (int a = 0; a < 3; ++a)
+                    expect(n.lo[a] <= x[a] && x[a] <= n.hi[a], "stale refit bound");
+            };
+            if (n.count < 0) {
+                for (int k : {n.offset, n.offset + 1}) {
+                    inside(h.nodes.at(k).lo);
+                    inside(h.nodes.at(k).hi);
+                }
+            } else {
+                u32 offset = u32(n.offset);
+                if (offset >> 30 == 3) {
+                    ++escapes;
+                    offset = u32(h.nodes.at(offset & 0x3fffffffu).offset);
+                }
+                for (int j = 0; j < n.count; ++j) {
+                    auto k = (offset & 0xffffffu) + j;
+                    auto f = m.faces.at(h.refs.at(k).idx);
+                    auto tri = h.triangles.at(k);
+                    inside(m.vertices.at(f.a).p);
+                    inside(m.vertices.at(f.b).p);
+                    inside(m.vertices.at(f.c).p);
+                    expect(square(tri.a - m.vertices.at(f.a).p) == 0.f && tri.na >> 30 == 1 &&
+                               h.attrib.at(k).bu == .8f,
+                           "stale triangle data");
+                }
+            }
+        }
+        expect((escapes > 0) == packed, "missing escaped leaf");
+        m.faces[0].a = 100000;
+        reject([&] { h.refit(m, w.materials, packed); }, "unvalidated refit");
+        m.faces[0].a = 0;
+        m.faces.pop_back();
+        expect(!h.refit(m, w.materials, packed), "missing face");
+        m.faces.push_back({0, 1, 2, 0});
+        h.releaseScratch();
+        expect(!h.refit(m, w.materials, packed), "refit after scratch release");
+    }
+}
+void staticPartition() {
+    auto base = meridian();
+    auto hub = meridianStaticHub();
+    size_t from = base.fixed.faces.size();
+    expect(hub.fixed.faces.size() > from, "missing hub");
+    // Compare the actual triangle multiset, including normals, UVs and material IDs.
+    auto records = [](const Mesh& fixed, const Mesh& moving, size_t start) {
+        std::vector<std::array<unsigned char, 3 * sizeof(Vertex) + sizeof(u32)>> result;
+        for (auto m : {&fixed, &moving}) {
+            for (size_t i = m == &fixed ? start : 0; i < m->faces.size(); ++i) {
+                auto f = m->faces[i];
+                auto dst = result.emplace_back().data();
+                for (auto k : {f.a, f.b, f.c}) {
+                    std::memcpy(dst, &m->vertices.at(k), sizeof(Vertex));
+                    dst += sizeof(Vertex);
+                }
+                std::memcpy(dst, &f.m, sizeof(f.m));
+            }
+        }
+        std::sort(result.begin(), result.end());
+        return result;
+    };
+    for (double t : {0., .72, 4.77}) {
+        Pose a, b;
+        base.animate(a, t);
+        hub.animate(b, t);
+        expect(!std::memcmp(&a.stage, &b.stage, sizeof(Stage)), "hub changed camera or lights");
+        expect(records(base.fixed, a.moving, from) == records(hub.fixed, b.moving, from),
+               "hub geometry drift");
+    }
+}
 void validation() {
     auto w = triangle();
     auto bad = w.fixed;
@@ -252,6 +354,8 @@ int main() {
     try {
         layout();
         tree();
+        motionBounds();
+        staticPartition();
         validation();
         importer();
         motion();

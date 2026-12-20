@@ -42,6 +42,8 @@ Rendering
   --batch N|auto           Samples per compute dispatch, 1..16 or bounded auto (default 1)
   --upload driver|ring     Dynamic buffers or three persistent slots (default driver)
   --flush phase            Flush once per phase instead of after every strip
+  --refit                  Refit the moving BVH within each frame (render only)
+  --static-hub             Build Meridian's stationary hub once (render only)
   --local-stack            Profile the older per-call BVH stack in packed modes
   --rows N                 Dispatch height, multiple of 8 or 0 for automatic
   --filter guided|off|oidn|cuda    Denoising pass (default guided)
@@ -76,7 +78,7 @@ struct Command {
     Options o;
     string action, scene = "meridian", filter = "guided", mode = "packed", up = "y", effect;
     fs::path out, input, obj, pfm, stats, sums, json;
-    bool discard = false, force = false, sceneFlag = false;
+    bool discard = false, force = false, sceneFlag = false, staticHub = false;
 };
 Command parse(const std::vector<string>& args) {
     Command c;
@@ -170,6 +172,10 @@ Command parse(const std::vector<string>& args) {
             c.stats = fs::u8path(value());
         else if (key == "--stats-json")
             c.json = fs::u8path(value());
+        else if (key == "--refit")
+            o.refit = true;
+        else if (key == "--static-hub")
+            c.staticHub = true;
         else if (key == "--discard")
             c.discard = true;
         else if (key == "--sequence")
@@ -185,6 +191,10 @@ Command parse(const std::vector<string>& args) {
         else
             throw runtime_error("Unknown option " + key);
     }
+    if (c.staticHub && (c.action != "render" || c.scene != "meridian" || !c.input.empty() || !c.obj.empty()))
+        throw runtime_error("--static-hub requires rendering the built-in Meridian scene");
+    if (o.refit && c.action != "render")
+        throw runtime_error("--refit requires render");
     if (c.action == "check" || c.action == "info")
         return c;
     if (int(!c.input.empty()) + int(!c.obj.empty()) + int(c.sceneFlag) > 1)
@@ -330,14 +340,15 @@ class Report {
             << ",\"start\":" << o.start << ",\"requested\":" << o.frames << ",\"path\":" << jsonText(c.mode)
             << ",\"tile\":" << (o.path == Path::Tiles ? o.tile : 0) << ",\"filter\":" << jsonText(c.filter)
             << ",\"upload\":\"" << (o.ring ? "ring" : "driver") << "\",\"flush\":\""
-            << (o.phaseFlush ? "phase" : "default") << "\",\"frames\":[";
+            << (o.phaseFlush ? "phase" : "default") << "\",\"refit\":" << (o.refit ? "true" : "false")
+            << ",\"static_hub\":" << (c.staticHub ? "true" : "false") << ",\"frames\":[";
     }
     void frame(const Result& r, double writeMs) {
         if (!out.is_open())
             return;
         out << (count ? ",\n" : "\n") << "{\"frame\":" << r.index << ",\"renderer\":" << jsonText(r.renderer)
             << ",\"driver\":" << jsonText(r.driver) << ",\"batch\":" << r.batch << ",\"rows\":" << r.rows
-            << ",\"dispatches\":" << r.launches << ",\"flushes\":" << r.flushes
+            << ",\"dispatches\":" << r.launches << ",\"flushes\":" << r.flushes << ",\"refits\":" << r.refits
             << ",\"pose_triangles\":" << r.triangles << ",\"pose_nodes\":" << r.nodes
             << ",\"pose_bytes\":" << r.uploaded << ",\"buffer_bytes\":" << r.reserved
             << ",\"cpu_pose_ms\":" << r.cpuMs << ",\"cpu_build_ms\":" << r.buildMs
@@ -408,7 +419,7 @@ int run(const std::vector<string>& args) {
             throw runtime_error("Cannot open OBJ");
         world = studio(readObj(input, c.up == "y"));
     } else
-        world = c.scene == "meridian" ? meridian() : eclipse();
+        world = c.scene == "eclipse" ? eclipse() : c.staticHub ? meridianStaticHub() : meridian();
     if (c.action == "export") {
         save(c.out, [&](std::ostream& out) {
             writeWorld(out, world);

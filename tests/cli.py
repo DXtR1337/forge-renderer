@@ -74,6 +74,8 @@ with tempfile.TemporaryDirectory(prefix="tmp-forge-cli-") as work:
         else:
             raise AssertionError("truncated scene passed the camera editor")
 
+    invoke("export", "--static-hub", "--out", "-", expected=1)
+    invoke("export", "--refit", "--out", "-", expected=1)
     record = cwd / "prior.json"
     record.write_text("protected")
     invoke("render", "--stats-json", record, "--discard", expected=1)
@@ -83,7 +85,8 @@ with tempfile.TemporaryDirectory(prefix="tmp-forge-cli-") as work:
     require(obj.read_bytes() == original, "overwrote the input model")
     invoke("export", "--obj", obj, "--out", "orbit.forge")
     invoke("export", "--obj", obj, "--out", "orbit.forge", expected=1)
-    for args in (("--batch", "X"), ("--upload", "reuse"), ("--flush", "frame"),
+    for args in (("--static-hub", "--scene", "eclipse"), ("--obj", obj, "--static-hub"),
+                 ("--batch", "X"), ("--upload", "reuse"), ("--flush", "frame"),
                  ("--stats-json", "x.csv"), ("--rows", "7"), ("--tile", "4"), ("--shutter", "2"), ("--width", "19.5"),
                  ("--shutter", "9", "--spp", "4"), ("--discard", "--out", "-"),
                  ("--scene", "meridian", "--obj", obj), ("--frames", "1", "--frames", "1"),

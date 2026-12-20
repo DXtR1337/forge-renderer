@@ -45,7 +45,7 @@ u32 World::material(V color, float metal, float rough, int type, V emission) {
     return u32(materials.size() - 1);
 }
 
-World meridian() {
+static World dialScene(bool staticHub) {
     World world;
     Mesh& g = world.fixed;
     const u32 brass = world.material({.75f, .358f, .112f}, .91f, .275f, 2);
@@ -158,6 +158,25 @@ World meridian() {
             sphere(g, p + axis * .118f, .016f, pearl, 6);
         }
     }
+    // Keep the historical stream and its face order unless the static partition is requested.
+    auto pivot = [=](Mesh& mesh, int s) {
+        rod(mesh, c + Z * (.867f * s), c + Z * (1.042f * s), .051f, brass, 20);
+        sphere(mesh, c + Z * (.932f * s), .062f, gold, 10);
+    };
+    auto lamp = [=](Mesh& mesh) {
+        sphere(mesh, c, .207f, fire, 28);
+        ring(mesh, c, axis, .297f, .017f, .038f, ivory, 96, 0);
+    };
+    auto studs = [=](Mesh& mesh) {
+        for (int s : {-1, 1})
+            sphere(mesh, c + Z * (.305f * s), .058f, brass, 10);
+    };
+    if (staticHub) {
+        for (int s : {-1, 1})
+            pivot(g, s);
+        lamp(g);
+        studs(g);
+    }
     world.animate = [=](Pose& pose, double seconds) {
         Stage& camera = pose.stage;
         Mesh& a = pose.moving;
@@ -184,8 +203,8 @@ World meridian() {
         ring(a, c, n1, .956f, .012f, .036f, enamel, 112, 0);
         for (int s : {-1, 1}) {
             ring(a, c + n1 * (.053f * s), n1, .926f, .028f, .006f, bronze, 96, 0);
-            rod(a, c + Z * (.867f * s), c + Z * (1.042f * s), .051f, brass, 20);
-            sphere(a, c + Z * (.932f * s), .062f, gold, 10);
+            if (!staticHub)
+                pivot(a, s);
         }
         ring(a, c, n2, .761f, .088f, .091f, gunmetal, 128, .14f, dialZero);
         ticks(a, c + n2 * .049f, n2, .762f, .016f, .036f, .009f, 100, gold, ice, phase, dialZero);
@@ -194,14 +213,14 @@ World meridian() {
         ring(a, c, n3, .603f, .036f, .061f, gold, 96);
         ring(a, c, n3, .566f, .013f, .016f, ice, 96, 0);
         // A captive incandescent pearl and its openwork cage.
-        sphere(a, c, .207f, fire, 28);
-        ring(a, c, axis, .297f, .017f, .038f, ivory, 96, 0);
+        if (!staticHub)
+            lamp(a);
         for (int i = 0; i < 4; i++) {
             V n = rotate(rotate(axis, X, .19f), Z, i * pi / 4 - phase);
             ring(a, c, n, .318f, .029f, .018f, brass, 72);
         }
-        for (int s : {-1, 1})
-            sphere(a, c + Z * (.305f * s), .058f, brass, 10);
+        if (!staticHub)
+            studs(a);
         for (int i = 0; i < 3; i++) {
             V norm = i == 0 ? n1 : i == 1 ? n2 : n3;
             float angle = i == 0 ? phase * 2 + .71f : i == 1 ? phase - 2.34f : -phase * 3 - 1.37f;
@@ -213,5 +232,11 @@ World meridian() {
         }
     };
     return world;
+}
+World meridian() {
+    return dialScene(false);
+}
+World meridianStaticHub() {
+    return dialScene(true);
 }
 } // namespace forge

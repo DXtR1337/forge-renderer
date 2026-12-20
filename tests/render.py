@@ -127,6 +127,19 @@ def check_uploads():
     require(len(rows) == 2 and int(rows[1]["batch"]) == 5, "simultaneous CSV and JSON")
 
 
+def check_refit():
+    # A different leaf order may resolve tied surfaces differently. Require restart stability instead.
+    args = ("render", "--width", 81, "--height", 47, "--spp", 7, "--shutter", 3, "--audit",
+            "--refit", "--static-hub", "--out", "-")
+    pair = run(*args, "--start", 95, "--frames", 2, "--sums", "both.f32", "--stats-json", "both.json")
+    second = run(*args, "--start", 96, "--sums", "second.f32")
+    require(len(second) == 81 * 47 * 4 and len(pair) == 2 * len(second) and pair.endswith(second), "restart")
+    require((work / "both-000096.f32").read_bytes() == (work / "second.f32").read_bytes(), "HDR restart")
+    info = json.loads((work / "both.json").read_text())
+    require(info["refit"] and info["static_hub"] and info["complete"], "refit flags")
+    require([r["refits"] for r in info["frames"]] == [2, 2], "expected two refits per frame")
+
+
 def check_interchange():
     args = ("render", "--width", 81, "--height", 47, "--spp", 4, "--out", "-", "--audit")
     blob = run("export", "--out", "-", "--scene", "eclipse", "--start", 13)
@@ -170,6 +183,7 @@ with tempfile.TemporaryDirectory(prefix="tmp-forge-test-") as directory:
     work = Path(directory)
     check_parity()
     check_uploads()
+    check_refit()
     check_interchange()
     check_center()
 print("Render checks passed")

@@ -9,7 +9,7 @@ struct Options {
     double exposureTime = .5;
     bool audit = false, detail = true, sequence = false, quickEdges = false;
     bool localStack = false;
-    bool ring = false, autoBatch = false, phaseFlush = false;
+    bool ring = false, autoBatch = false, phaseFlush = false, refit = false;
     // Only the owning CLI releases CPU copies after upload. Library callers may reuse their World.
     bool consumeAssets = false;
     Path path = Path::Packed;
@@ -22,7 +22,7 @@ struct Result {
     int index = 0;
     double cpuMs = 0, rayMs = 0, postMs = 0, elapsedMs = 0;
     double buildMs = 0, uploadMs = 0, fenceMs = 0, readMs = 0;
-    int rows = 0, batch = 0, launches = 0, flushes = 0, waits = 0;
+    int rows = 0, batch = 0, launches = 0, flushes = 0, waits = 0, refits = 0;
     std::uint64_t uploaded = 0, reserved = 0, triangles = 0, nodes = 0;
     std::string renderer, driver;
     std::vector<u8> rgba;

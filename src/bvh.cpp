@@ -88,15 +88,7 @@ void Hierarchy::build(const Mesh& mesh, const std::vector<Material>& materials, 
     const auto& vertices = mesh.vertices;
     const auto& faces = mesh.faces;
     const int nf = int(faces.size());
-    // Keep masked and tinted shadow flags in the spare two bits of the first normal.
-    std::array<u32, 8192> visibility{};
-    for (size_t i = 0; i < materials.size(); ++i) {
-        auto& m = materials[i];
-        if (m.maps[0] >= 0 && m.cutoff > .001f)
-            visibility[i] |= 0x80000000u;
-        if (m.kind == 3 || m.kind == 7)
-            visibility[i] |= 0x40000000u;
-    }
+    encoded = packed;
     refs.resize(nf);
     nodes.clear();
     nodes.reserve(nf);
@@ -115,19 +107,7 @@ void Hierarchy::build(const Mesh& mesh, const std::vector<Material>& materials, 
         split(0, 0, nf, 0);
     else
         nodes[0] = {{1e8f, 1e8f, 1e8f}, 0, {1e8f, 1e8f, 1e8f}, 0};
-    triangles.resize(nf);
-    attrib.resize(nf);
-    for (int i = 0; i < nf; i++) {
-        auto& f = faces[refs[i].idx];
-        auto& a = vertices[f.a];
-        auto& b = vertices[f.b];
-        auto& c = vertices[f.c];
-        V e = b.p - a.p, d = c.p - a.p;
-        triangles[i] = {a.p, packn(a.n) | visibility[f.m & 8191u], b.p, packn(b.n), c.p, packn(c.n)};
-        float du = b.u - a.u, dv = b.v - a.v, su = c.u - a.u, sv = c.v - a.v;
-        float ratio = sqrtf((du * du + dv * dv + su * su + sv * sv) / max(1e-12f, square(e) + square(d)));
-        attrib[i] = {a.u, a.v, b.u, b.v, c.u, c.v, f.m, ratio};
-    }
+    pack(mesh, materials);
     if (packed) {
         // Pre-encode the original child descriptors. Never rearrange faces.
         // Preserve the rare escape for a leaf that needs >6 length bits.
@@ -149,5 +129,70 @@ void Hierarchy::build(const Mesh& mesh, const std::vector<Material>& materials, 
             }
         }
     }
+}
+void Hierarchy::pack(const Mesh& mesh, const std::vector<Material>& materials) {
+    const auto& vertices = mesh.vertices;
+    const auto& faces = mesh.faces;
+    const int nf = int(faces.size());
+    // Keep masked and tinted shadow flags in the spare two bits of the first normal.
+    std::array<u32, 8192> visibility{};
+    for (size_t i = 0; i < materials.size(); ++i) {
+        auto& m = materials[i];
+        if (m.maps[0] >= 0 && m.cutoff > .001f)
+            visibility[i] |= 0x80000000u;
+        if (m.kind == 3 || m.kind == 7)
+            visibility[i] |= 0x40000000u;
+    }
+
+    triangles.resize(nf);
+    attrib.resize(nf);
+    for (int i = 0; i < nf; i++) {
+        auto& f = faces[refs[i].idx];
+        auto& a = vertices[f.a];
+        auto& b = vertices[f.b];
+        auto& c = vertices[f.c];
+        V e = b.p - a.p, d = c.p - a.p;
+        triangles[i] = {a.p, packn(a.n) | visibility[f.m & 8191u], b.p, packn(b.n), c.p, packn(c.n)};
+        float du = b.u - a.u, dv = b.v - a.v, su = c.u - a.u, sv = c.v - a.v;
+        float ratio = sqrtf((du * du + dv * dv + su * su + sv * sv) / max(1e-12f, square(e) + square(d)));
+        attrib[i] = {a.u, a.v, b.u, b.v, c.u, c.v, f.m, ratio};
+    }
+}
+
+bool Hierarchy::refit(const Mesh& mesh, const std::vector<Material>& materials, bool packed) {
+    if (mesh.faces.empty() || mesh.faces.size() != refs.size() || encoded != packed || nodes.empty())
+        return false;
+    validateMesh(mesh, materials.size());
+    // Each original face index occurs once. Even changed connectivity remains conservative.
+    pack(mesh, materials);
+    // Children and escaped leaves are allocated after their parent. Visit each exactly once.
+    for (auto iter = nodes.rbegin(); iter != nodes.rend(); ++iter) {
+        auto& node = *iter;
+        Bounds box;
+        u32 address = u32(node.offset);
+        if (node.count < 0) {
+            for (auto k : {address, address + 1}) {
+                box.add(nodes[k].lo);
+                box.add(nodes[k].hi);
+            }
+        } else if (encoded && (address >> 30) == 3) {
+            auto& leaf = nodes[address & 0x3fffffffu];
+            box.add(leaf.lo);
+            box.add(leaf.hi);
+        } else {
+            // Escapes store the original positive offset, as do the reference leaves.
+            u32 begin = node.offset < 0 ? address & 0xffffffu : address;
+            for (u32 j = begin; j < begin + u32(node.count); ++j) {
+                const auto& t = triangles[j];
+                auto& r = refs[j];
+                r.bb = {smaller(smaller(t.a, t.b), t.c), larger(larger(t.a, t.b), t.c)};
+                r.ctr = (r.bb.lo + r.bb.hi) * .5f;
+                box.add(r.bb);
+            }
+        }
+        node.lo = box.lo;
+        node.hi = box.hi;
+    }
+    return true;
 }
 } // namespace forge

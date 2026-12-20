@@ -18,7 +18,7 @@ python -B benchmarks/colab.py --run --stage-egl --fetch-fixture --work tmp-colab
 
 `--fetch-fixture` downloads the six-pose [Meridian input](https://github.com/DXtR1337/forge-renderer/releases/download/v0.1.0/meridian.forge) and checks its SHA-256. To use an existing local copy, pass `--fixture meridian.forge`. Omit both options to generate the same scene on this host using NumPy. Its exact bytes can vary across toolchains. Use one file for all runs. The motion case always uses the built-in procedural scene.
 
-The runner compiles in Release mode with `FORGE_GPU_TESTS=ON`, runs CTest, launches each sweep and rechecks the resulting JSON. The new directory contains `results/*.json`, `forge-results.zip` and a build tree. Download the ZIP before releasing a temporary runtime. The package holds timing records, counters and hashes. Raw frames live only during the comparison. No personal files or upload tokens are needed.
+The runner compiles in Release mode with `FORGE_GPU_TESTS=ON`, runs CTest, launches each sweep and rechecks the resulting JSON. The new directory contains `results/*.json`, `forge-results.zip` and a build tree. Download the ZIP before releasing a temporary runtime. The package holds timing records, counters, hashes and a standalone `Forge-Lab.html` for your own GPU. Open it offline or regenerate it with `python -B benchmarks/lab.py --input tmp-colab/results --output my-lab.html`. See the [measured trials](../docs/tuning.md) for the published T4 results. Raw frames live only during the comparison. No personal files or upload tokens are needed.
 
 ## Choose a sweep
 

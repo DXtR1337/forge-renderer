@@ -39,6 +39,8 @@ first write + (frames − 1) × median interval + one-time bake
 
 Against the WebGL path tracer this model crosses at **22 saved frames**. Only six frames were measured per process. A change to the static lighting or architecture requires a new bake. Against native Forge and the one-pass raster there is **no payback in saved-frame time** on this setup. The useful difference is interactive control over a scene with indirect lighting and a live reflection. The hybrid result is an approximation. Its shadows, reflected geometry, specular highlights and indirect response differ from a fresh path trace.
 
+A later [paired atlas test](tuning.md#light-field) produced the identical cache in a median of **1.679 s**. Substituting that cost into the same model moves the estimated crossover against the WebGL path tracer to the second saved frame. That projection combines two measurements from separate runs. The interactive frame cost is unchanged.
+
 ## Reproduce or verify
 
 The [measured implementation](https://github.com/DXtR1337/forge-renderer/tree/c490cb6522d41f08df9d0bb99e42c5a5fec3fedb) includes the native renderer and both WebGL paths. The current [orchestrator](../benchmarks/hybrid.py) packages the same rotation. The following command checks the archived data with Python 3.9 or later and no GPU.

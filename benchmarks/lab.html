@@ -1,0 +1,226 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT -->
+<html lang="en" data-theme="ink">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="color-scheme" content="dark light">
+<title>Forge / Lab</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--bg:#10151a;--panel:#161e25;--sun:#ffca7b;--cyan:#84e3da;--ink:#f4efe5;--muted:#a9b5c1;--rule:#36414b;--warning:#fcaa8e;--well:#111820;--dim:#23313b;--soft:#253a40;--cloud:#19262c;--shade:#0b0f1333;--mono:"SFMono-Regular",Consolas,"Liberation Mono",monospace}
+:root[data-theme=paper]{color-scheme:light;--bg:#f4f1e9;--panel:#fffdf6;--ink:#1d2931;--muted:#4b6067;--sun:#915108;--cyan:#026d69;--rule:#c9cfc9;--well:#f6f5ee;--warning:#a13b21;--dim:#e3e7df;--soft:#e1f1ea;--cloud:#eeede5;--shade:#253c3c0c}
+body{margin:0;color:var(--ink);background:var(--bg);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+a{color:inherit;text-underline-offset:4px}a:hover{color:var(--cyan)}
+h1,h2,h3,p{margin:0}button,select{font:inherit;color:inherit;cursor:pointer}
+button{border:0;background:transparent}button,select,a{-webkit-tap-highlight-color:transparent}
+:focus-visible{outline:2px solid var(--sun);outline-offset:3px}
+main,header,footer{width:min(1336px,93%);margin:auto}
+header,footer,.line,.group,.brand{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header{height:74px;border-bottom:1px solid var(--rule)}
+.brand{font-weight:770;letter-spacing:.15em;font-size:17px}
+.brand svg{height:36px;width:36px;color:var(--sun)}
+.brand span{color:var(--muted);font:14px var(--mono);letter-spacing:.1em}
+.btn{display:grid;place-items:center;min-height:36px;min-width:40px;border:1px solid var(--rule);border-radius:8px;font:700 12px var(--mono);background:var(--panel)}
+.btn:hover{background:var(--dim)}.btn svg{width:18px;height:18px}
+.group{gap:7px}.device{font:12px var(--mono);color:var(--muted);margin-right:12px;max-width:45vw;overflow-wrap:anywhere}
+.intro{display:flex;align-items:end;justify-content:space-between;gap:16px;margin:30px 0 23px}
+.kicker,.sub,.small{font:600 11px/1.5 var(--mono);text-transform:uppercase;letter-spacing:.11em;color:var(--muted)}
+.kicker{color:var(--sun)}
+h1{font:normal clamp(31px,3.8vw,52px)/1.07 Georgia,"Times New Roman",serif;letter-spacing:-.043em;margin-top:8px}
+.switch{border:1px solid var(--rule);border-radius:10px;padding:4px;background:var(--well);display:flex;gap:2px;max-width:100%}
+.switch button{font-size:14px;line-height:1.2;font-weight:600;color:var(--muted);border-radius:6px;padding:10px 18px;white-space:nowrap;flex:1}
+.switch button[aria-pressed=true]{color:var(--bg);background:var(--ink)}
+.switch button[aria-pressed=false]:hover{color:var(--ink)}
+[hidden]{display:none!important}.card,.settings{min-width:0;border-radius:14px;border:1px solid var(--rule);background:var(--panel);box-shadow:0 10px 22px var(--shade)}
+.settings{display:grid;grid-template-columns:1.1fr 1.05fr auto;align-items:center;gap:20px;padding:17px 22px;margin-bottom:16px}
+.settings label{display:grid;gap:5px;min-width:0}
+select{background:var(--well);border-radius:7px;border:1px solid var(--rule);padding:9px 10px;width:100%;font-size:15px;font-weight:550;min-height:43px}
+select:hover{border-color:var(--muted)}
+.detail{display:grid;gap:4px;font:13px/1.55 var(--mono);color:var(--muted);padding-left:22px;border-left:1px solid var(--rule);min-width:230px}
+.detail b{color:var(--ink);font-weight:600}
+.layout{display:grid;grid-template-columns:minmax(0,1.08fr) minmax(0,1fr);gap:16px;align-items:start}
+.card{padding:21px 23px}
+h2{font-size:20px;font-weight:640;letter-spacing:-.025em;line-height:1.24}
+.quiet,.note,footer{font-size:13px;color:var(--muted)}.quiet{margin:5px 0 0}.note{line-height:1.58;margin:14px 0 0}
+#list{display:grid;margin:18px -8px 0;gap:4px}
+.mode{padding:11px 9px;border-radius:8px;display:grid;align-items:center;grid-template-columns:112px minmax(0,1fr) 83px;gap:9px;text-align:left;border:1px solid transparent;width:100%;font:13px/1.4 var(--mono);font-variant-numeric:tabular-nums}
+.mode:hover{background:var(--dim)}.mode[aria-pressed=true]{border-color:var(--cyan);background:var(--soft)}
+.mode[aria-pressed=true] .nm{color:var(--ink)}
+.nm{display:flex;justify-content:space-between;align-items:center;gap:3px}
+.mode strong{text-align:right;font-size:14px;font-weight:600}
+.track{height:9px;background:var(--dim);border-radius:3px;display:block;position:relative}
+.track i{position:absolute;height:100%;background:var(--cyan);border-radius:3px}
+.mode.base .track i,.disc.base{background:var(--sun)}
+.mode.bad .track i{background:repeating-linear-gradient(120deg,var(--warning) 0 3px,transparent 3px 6px);border:1px solid var(--warning)}
+.mode.bad .nm{color:var(--warning)}.mode.base .nm{color:var(--sun)}.mode.bad[aria-pressed=true]{border-color:var(--warning)}
+.key{margin:16px 0 0;padding-top:15px;border-top:1px solid var(--rule);display:flex;gap:12px 18px;flex-wrap:wrap;font-size:12px;color:var(--muted)}
+.key span{display:flex;align-items:center;gap:6px}
+.disc{display:inline-block;width:9px;height:9px;border-radius:5px;background:var(--cyan);flex:none}
+.disc.warn{border-radius:1px;background:none;border:1px solid var(--warning);transform:rotate(45deg)}
+#mode{font:600 19px var(--mono);color:var(--ink);overflow-wrap:anywhere}
+.status{color:var(--cyan);font-size:12px;line-height:1.3;font-weight:650;border:1px solid currentColor;border-radius:30px;padding:5px 10px;text-align:center}
+.status.bad,#notice{color:var(--warning)}
+#notice{font-size:13px;line-height:1.5;margin:12px 0}
+.readout{display:grid;grid-template-columns:1fr 1fr;gap:15px;margin-top:18px}
+.readout strong,.big{font:normal clamp(32px,3.3vw,49px)/1.1 Georgia,serif;letter-spacing:-.04em;display:block;margin:4px 0;color:var(--cyan);overflow-wrap:anywhere}
+.right{padding-left:20px;border-left:1px solid var(--rule)}
+.right strong,.gold{color:var(--sun)}
+.readout small{color:var(--muted);font-size:12px}
+.charthead{margin:18px 0 5px}
+#plot svg{display:block;width:100%;height:auto;overflow:visible}
+#plot svg text{font:11px var(--mono);fill:var(--muted)}
+#plot .div{stroke:var(--rule);stroke-dasharray:3 3}
+#plot .grid{stroke:var(--rule)}
+#plot .stick{stroke:var(--muted);opacity:.84;stroke-width:1.35}
+#plot .dot{fill:var(--cyan);stroke:var(--panel);stroke-width:1.25}
+#plot .mark{stroke:var(--sun);stroke-width:2.1}
+#plot .warn{fill:var(--warning)}
+.counts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:13px 15px;border-top:1px solid var(--rule);padding:14px 0 0;margin-top:8px}
+.counts span{font:12px/1.35 system-ui;color:var(--muted);display:block}.counts b{display:block;font:600 14px/1.35 var(--mono);margin-top:5px;overflow-wrap:anywhere}
+code{font:12px/1.5 var(--mono);overflow-wrap:anywhere}
+#cmd{display:block;background:var(--well);border:1px solid var(--rule);border-radius:8px;padding:10px 11px;margin-top:16px}
+details{margin-top:16px}
+summary{cursor:pointer;font-weight:610}
+details summary:hover{color:var(--cyan)}
+.tablewrap{overflow:auto;max-height:440px;margin-top:14px}
+table{width:100%;border-collapse:collapse;font:13px/1.5 var(--mono)}
+th,td{text-align:right;padding:8px 10px;border-bottom:1px solid var(--rule)}
+th:first-child,td:first-child{text-align:left}th{position:sticky;top:0;background:var(--well);color:var(--muted);font-weight:500}
+.source{display:flex;gap:16px;flex-wrap:wrap;align-items:baseline;color:var(--muted);font-size:13px;margin:17px 2px}
+.source a{color:var(--cyan)}
+.source code{min-width:0}
+.lightHero{display:grid;grid-template-columns:1fr 1fr;grid-column:1/-1;align-items:center;gap:22px;padding:30px}
+.lightHero .big{font-size:clamp(44px,6.6vw,90px);line-height:1.03;margin:7px 0}
+.diagram{min-width:0;background:var(--well);border-radius:10px;border:1px solid var(--rule);padding:16px}
+.diagram svg{display:block;width:100%;height:auto}
+.stack{display:grid;gap:14px;align-self:stretch}
+.panelrow{margin-top:20px}
+.panelrow .line{font-size:13px}
+.panelrow b{font:700 15px var(--mono)}
+.panelrow .track{height:12px;margin:7px auto 10px}
+.panelrow small{font-size:12px;color:var(--muted)}
+footer{margin-top:28px;padding:17px 0 31px;border-top:1px solid var(--rule);flex-wrap:wrap;gap:10px}
+@media(max-width:980px){
+ .settings{grid-template-columns:1fr 1fr;gap:14px}
+ .detail{grid-column:1/-1;border:0;padding:0;display:flex;justify-content:space-between;flex-wrap:wrap}
+ .mode{grid-template-columns:104px minmax(0,1fr) 74px;gap:7px;font-size:12px}
+ .mode strong{font-size:13px}
+ .card{padding:16px}
+ .switch button{padding:10px 12px}
+}
+@media(max-width:810px){
+ main,header,footer{width:min(93%,710px)}
+ .layout{grid-template-columns:1fr}
+ .intro{align-items:start;flex-direction:column;margin:23px 0 16px}
+ .lightHero{grid-template-columns:1fr}
+ .readout strong{font-size:39px}
+ .switch{width:100%}
+ .device{display:none}
+}
+@media(max-width:535px){
+ header{height:62px}.brand{font-size:15px;gap:9px}.brand svg{width:31px;height:31px}
+ .settings{grid-template-columns:1fr;padding:14px;gap:10px}
+ .detail{display:grid;gap:2px;font-size:12px}
+ .readout strong{font-size:clamp(26px,8.2vw,40px)}
+ .readout{gap:10px}.right{padding-left:11px}
+ .card{padding:16px 14px}h2{font-size:18px}
+ .kicker,.small,.sub{font-size:10px}
+ .counts{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .counts b{font-size:13px}
+ .key{gap:9px 12px}
+ .mode{padding:10px 6px;grid-template-columns:95px minmax(0,1fr) 69px;gap:6px;font-size:12px}
+ .status{font-size:11px;max-width:49%}
+ #mode{font-size:16px}
+ #list{margin:13px -6px 0}
+ .switch button{font-size:13px;padding:9px 6px}
+ .source{display:grid;gap:8px}
+ .diagram{padding:10px}
+}
+</style>
+</head>
+<body>
+<header>
+ <div class="brand"><svg viewBox="0 0 42 42" fill="none" stroke="currentColor" aria-hidden="true"><circle cx="21" cy="21" r="18"/><ellipse cx="21" cy="21" rx="8" ry="19" transform="rotate(41 21 21)"/><ellipse cx="21" cy="21" rx="9" ry="16" transform="rotate(-52 21 21)"/><path d="M21 11l2.2 7.8L31 21l-7.8 2.2L21 31l-2.2-7.8L11 21l7.8-2.2Z" fill="currentColor" stroke="none"/></svg>FORGE<span>/ LAB</span></div>
+ <div class="group"><div class="device" id="device"></div>
+  <button class="btn" id="theme" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18Z" fill="currentColor"/></svg></button>
+  <button class="btn" id="lang">PL</button>
+ </div>
+</header>
+<main>
+ <div class="intro">
+  <div><p class="kicker" id="crumb"></p><h1 id="headline"></h1></div>
+  <div class="switch" id="tabs" hidden><button id="sweep" aria-pressed="true"></button><button id="light" aria-pressed="false"></button></div>
+ </div>
+ <div id="experiment">
+  <div class="settings">
+   <label><span class="sub" id="caseLabel"></span><select id="case"></select></label>
+   <label><span class="sub" id="metricLabel"></span><select id="metric"></select></label>
+   <div class="detail"><b id="dimensions"></b><span id="shutter"></span></div>
+  </div>
+  <div class="layout">
+   <div class="card">
+    <div class="line"><h2 id="rankTitle"></h2><span class="small">ms</span></div>
+    <p class="quiet" id="rankIntro"></p>
+    <div id="list"></div>
+    <div class="key">
+     <span><i class="disc base"></i><span id="baselineKey"></span></span>
+     <span><i class="disc"></i><span id="candidateKey"></span></span>
+     <span><i class="disc warn"></i><span id="warnKey"></span></span>
+    </div>
+    <p id="method" class="note"></p>
+   </div>
+   <div class="card" id="inspect">
+    <div class="line"><h2 id="mode"></h2><div class="status" id="check"></div></div>
+    <p id="notice"></p>
+    <div class="readout">
+     <div><div class="small" id="nameA"></div><strong id="valueA"></strong><small id="rangeA"></small></div>
+     <div class="right"><div class="small" id="nameB"></div><strong id="valueB"></strong><small id="rangeB"></small></div>
+    </div>
+    <div class="line charthead"><div class="small" id="legend"></div><div class="small" id="count"></div></div>
+    <div id="plot"></div>
+    <div id="counts" class="counts"></div>
+    <code id="cmd"></code>
+    <p id="audit" class="note"></p>
+   </div>
+  </div>
+  <details class="card"><summary id="tableTitle"></summary><div class="tablewrap"><table><thead id="columns"></thead><tbody id="rows"></tbody></table></div></details>
+ </div>
+ <div class="layout" id="lighting" hidden>
+  <div class="card lightHero">
+   <div>
+    <div class="sub" id="payoff"></div>
+    <div class="big" id="ratio"></div>
+    <h2 id="elapsed"></h2>
+    <p class="note" id="why"></p>
+   </div>
+   <div class="diagram">
+    <svg viewBox="0 0 434 187" aria-hidden="true">
+     <defs>
+      <pattern id="grid" width="12" height="12" patternUnits="userSpaceOnUse"><rect x="1.5" y="1.5" width="9" height="9" rx="1" fill="currentColor" opacity=".22"/></pattern>
+      <pattern id="six" width="36" height="24" patternUnits="userSpaceOnUse"><rect x=".5" y=".5" width="35" height="23" rx="3" stroke="currentColor" stroke-width="1" fill="none"/></pattern>
+      <radialGradient id="lumen"><stop stop-color="var(--cyan)" stop-opacity=".92"/><stop offset="1" stop-color="var(--cyan)" stop-opacity="0"/></radialGradient>
+     </defs>
+     <g transform="translate(145,6) scale(.8)" color="var(--cyan)">
+      <rect x="0" y="0" width="324" height="216" fill="url(#grid)"/><rect width="324" height="216" fill="url(#six)"/>
+      <ellipse cx="168" cy="105" rx="152" ry="102" fill="url(#lumen)" opacity=".37"/>
+      <rect x="145" y="73" width="34" height="22" rx="3" fill="currentColor"/>
+     </g>
+     <g fill="var(--sun)"><rect x="10" y="74" width="25" height="25" rx="3"/><rect x="39" y="74" width="25" height="25" rx="3"/><rect x="68" y="74" width="25" height="25" rx="3"/><rect x="10" y="103" width="25" height="25" rx="3"/><rect x="39" y="103" width="25" height="25" rx="3"/><rect x="68" y="103" width="25" height="25" rx="3"/></g>
+     <path d="M93 74L245 74Q252 74 260 76M93 128L250 99L260 94" fill="none" stroke="var(--cyan)" stroke-dasharray="3,3"/>
+    </svg>
+    <p class="quiet" id="diagramText"></p>
+   </div>
+  </div>
+  <div class="card stack" id="planes"></div><div class="card stack" id="atlas"></div>
+ </div>
+ <div class="source"><a id="raw" target="_blank" rel="noopener noreferrer"></a><code id="hash"></code></div>
+</main>
+<footer><span id="gpu"></span><a id="methodUrl" href="https://github.com/DXtR1337/forge-renderer/blob/v0.1.0/docs/tuning.md" target="_blank" rel="noopener noreferrer"></a></footer>
+<script id="data" type="application/json">__FORGE_LAB__</script>
+<script>
+__LAB_SCRIPT__
+</script>
+</body>
+</html>

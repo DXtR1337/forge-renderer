@@ -11,7 +11,7 @@ Use a release build of Forge, Python 3.9 or later with NumPy, Node.js 22 or late
 python benchmarks/native/scene_io.py source.forge meridian.forge
 python examples/hybrid/test_bake.py
 node --test examples/hybrid/test-camera.mjs
-python examples/hybrid/bake.py ./forge meridian.forge tmp-lights
+python examples/hybrid/bake.py ./forge meridian.forge tmp-lights --atlas
 cd benchmarks/three
 npm ci --ignore-scripts
 npm run viewer
@@ -20,7 +20,7 @@ cd ../..
 python examples/hybrid/pack.py ./forge meridian.forge tmp-lights Forge-Studio.html
 ```
 
-For the optional atlas experiment, add `--atlas` to the bake command. The probe cameras share five 648 × 432 images, each containing 81 probes × six faces. In a separate copy of the shaders the baker enables `FORGE_PROBE_ATLAS`. Unused stage rows carry six camera bases and up to 81 origins after the four active lamps. Pixel indexing and the random sequence restart inside every 24 × 24 view. PFM is bottom-up, so unpacking reverses the order of tile rows and preserves the pixels within a tile. The full-size reflection pass stays separate.
+The [measured atlas path](../../docs/tuning.md) is recommended for this fixture. Remove `--atlas` to run the original separate-face method. The probe cameras share five 648 × 432 images, each containing 81 probes × six faces. In a separate copy of the shaders the baker enables `FORGE_PROBE_ATLAS`. Unused stage rows carry six camera bases and up to 81 origins after the four active lamps. Pixel indexing and the random sequence restart inside every 24 × 24 view. PFM is bottom-up, so unpacking reverses the order of tile rows and preserves the pixels within a tile. The full-size reflection pass stays separate.
 
 To time the two paths and compare all the RGB32F pixels before harmonic projection and cache packing, run `python benchmarks/probes.py --run --forge ./forge --scene meridian.forge --output probes.json`. Remove `--run` to verify the report offline.
 

@@ -121,7 +121,10 @@ def main():
     invoke(*task, "--run", "--forge", exe, "--rays", rays, "--fixture", fixture, "--output", reports, env=env)
     files = sorted(reports.glob("*.json"))
     invoke(*python, ROOT / "benchmarks/tune.py", "--verify", *files, env=env)
+    html = base / "Forge-Lab.html"
+    invoke(*python, ROOT / "benchmarks/lab.py", "--input", reports, "--output", html, env=env)
     with ZipFile(base / "forge-results.zip", "x", ZIP_DEFLATED) as archive:
+        archive.write(html, html.name)
         for path in files:
             meta = json.loads(path.read_text(encoding="utf-8"))
             if path.stem != meta["sweep"] or path.stem not in args.sweeps:

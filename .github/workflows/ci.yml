@@ -40,6 +40,8 @@ jobs:
         run: python -B benchmarks/verify.py --slabs benchmarks/results/slabs.json
       - name: Verify the light field comparison
         run: python -B benchmarks/hybrid.py
+      - name: Validate every tuning trial and the bake atlas
+        run: python -B benchmarks/lab.py
       - name: Exercise the camera bridge
         run: node --test examples/hybrid/test-camera.mjs
       - name: Configure

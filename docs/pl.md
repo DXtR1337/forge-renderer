@@ -2,7 +2,7 @@
 
 **Silnik do renderowania krótkich filmów i ujęć produktowych.** W Forge każda faza ruchu ma własne światła, geometrię i kamerę. Obraz liczą shadery OpenGL 4.5 na GPU. Kod pochodzi z narzędzi, które powstały przy filmie *Borrowed Time*.
 
-[Wydania](https://github.com/DXtR1337/forge-renderer/releases/latest) · [Blender i Three.js](comparison.md) · [Pomiary](performance.md) · [Format sceny](scene-stream.md) · [English](../README.md)
+[Demo 1080p60](https://github.com/DXtR1337/forge-renderer/releases/latest/download/Forge-Showreel-1080p60.mp4) · [Wydania](https://github.com/DXtR1337/forge-renderer/releases/latest) · [Blender i Three.js](comparison.md) · [Pomiary](performance.md) · [Format sceny](scene-stream.md) · [English](../README.md)
 
 ![Meridian, mosiężny instrument z ruchomymi pierścieniami](images/meridian.jpg)
 
@@ -63,6 +63,8 @@ python tools\inspect_scene.py karta.forge --frames 12 --shutter 3 --json
 ## Ile trwa zapis klatki
 
 Na GTX 1080 przy 512 × 288 i 12 próbkach mediana czasu pomiędzy zapisami klatek wyniosła **168 ms w Forge**, 416 ms w Cycles i 877 ms w Three.js ze śledzeniem ścieżek. EEVEE potrzebował 122 ms, a pojedynczy przebieg rastra Three.js razem z przesłaniem obrazu i zapisem pliku 46 ms. Sposób liczenia światła zmienia wygląd obrazu.
+
+[Notatnik dla Colaba](https://colab.research.google.com/github/DXtR1337/forge-renderer/blob/v0.1.0/benchmarks/Forge.ipynb) sprawdza urządzenie, kompiluje silnik i porównuje gotowe klatki oraz surowe sumy HDR. Zapisuje wyniki w pliku ZIP. Uruchomienie drugiej komórki z kodem zużywa czas GPU. [Opis testów i trybów](../benchmarks/tuning.md).
 
 [Pobierz porównanie](https://github.com/DXtR1337/forge-renderer/releases/latest/download/Forge-Meridian.html) i otwórz plik w przeglądarce. Przesuń suwak na tarczy, zmień liczbę próbek i sprawdź czas startu oraz zapis sześciu klatek. Przy 256 próbkach domyślnie liczymy dwie pełne serie. W trzeciej zabrakło wyniku Cycles. Możesz włączyć również tę serię.
 

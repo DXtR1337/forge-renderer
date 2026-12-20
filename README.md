@@ -9,7 +9,9 @@
 
 *Meridian* &nbsp; / &nbsp; brass, enamel and a caged incandescent pearl. The [instrument and its animation](src/scene.cpp) are built entirely from code.
 
-[Download a release](https://github.com/DXtR1337/forge-renderer/releases/latest) · [Blender and Three.js](docs/comparison.md) · [Kernel timings](docs/performance.md) · [Scene format](docs/scene-stream.md) · [Polski](docs/pl.md)
+[Watch the 10-second camera study](https://github.com/DXtR1337/forge-renderer/releases/latest/download/Forge-Showreel-1080p60.mp4) · [Download a release](https://github.com/DXtR1337/forge-renderer/releases/latest) · [Blender and Three.js](docs/comparison.md) · [Kernel timings](docs/performance.md) · [Scene format](docs/scene-stream.md) · [Polski](docs/pl.md)
+
+[Open the GPU notebook](https://colab.research.google.com/github/DXtR1337/forge-renderer/blob/v0.1.0/benchmarks/Forge.ipynb) · [How to reproduce a measurement](benchmarks/tuning.md) · [Frame timings and counters](docs/telemetry.md)
 
 ## Your first frame
 

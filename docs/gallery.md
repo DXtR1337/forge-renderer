@@ -33,3 +33,23 @@ python tools/inspect_scene.py pose.forge --frames 1 --shutter 3 --json
 ```
 
 The stream stores the camera, stage and mesh for every phase. The shader effect, display frame number and sample count come from the render command. To reproduce the same picture, also match the resolution, filter, samples and driver. The JPEGs in this gallery are compressed copies of the original PNGs.
+
+## Camera study
+
+[Download the 10-second MP4](https://github.com/DXtR1337/forge-renderer/releases/latest/download/Forge-Showreel-1080p60.mp4) · [600 frame records](../benchmarks/results/t4/reel.csv) · [Measured source](https://github.com/DXtR1337/forge-renderer/tree/c490cb6522d41f08df9d0bb99e42c5a5fec3fedb)
+
+The camera follows the dial, arcs around its moving rings and pushes into a white-hot sphere. The disk of Eclipse takes its place on the cut. The final camera pulls back along the causeway. The film is silent. All 600 frames were traced at 1920 × 1080 with 60 samples per pixel and five shutter phases on one Tesla T4. Every phase receives 12 paths. Intel Open Image Denoise 2.5.1 ran on CUDA. The file plays at 60 fps.
+
+| Shot | Frame numbers, inclusive | Total frame time |
+| --- | ---: | ---: |
+| Dial | 0–119 | 419.79 s |
+| Orbit | 120–359 | 1,051.09 s |
+| Horizon | 360–599 | 365.20 s |
+
+The sum of `frame_ms` is 1,836.07 seconds. It includes the host, tracing, denoising and blocking image readback. The encoder, final branding and transfer are separate. The published MP4 is an H.264 BT.709 delivery encode made from a 4:4:4 intermediate, with a DXtR corner mark. It has no frame interpolation.
+
+To render the same cameras with a trusted OIDN 2 installation and FFmpeg, use the [streaming script](../examples/reel.py). It exports camera and mesh samples directly into the renderer. The command produces an unbranded encode with different compression settings.
+
+```sh
+python examples/reel.py ./forge study.mp4 --fps 60 --width 1920 --height 1080 --spp 60 --shutter 5 --filter cuda --oidn-lib "$OIDN_LIB" --stats tmp-study
+```

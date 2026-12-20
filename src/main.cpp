@@ -1,4 +1,5 @@
 #include "renderer.hpp"
+#include "negative.hpp"
 #include "gl.hpp"
 #include "image.hpp"
 #include <charconv>
@@ -58,6 +59,9 @@ Output
   --out FILE               PNG or raw .rgba, '-' for packed RGBA8 stdout
   --pfm FILE               Scene-linear RGB before denoising and the film curve
   --sums FILE              Raw RGBA32F sums for regression tests
+  --negative FILE          Four RGB32F layers per phase in a .fneg file
+  --light-a HEX            Lamp group A bitmask, low bit = first lamp (default 31)
+  --light-b HEX            Lamp group B bitmask (default complement of A)
   --stats FILE             Per-frame CSV timings
   --stats-json FILE        JSON timings, pose bytes and dispatch counters
   --discard                Render and read back pixels without saving an image
@@ -74,10 +78,17 @@ int integer(const string& s, int lo, int hi, const string& name) {
                             "]");
     return n;
 }
+u32 maskBits(const string& s) {
+    u32 value = 0;
+    auto parsed = std::from_chars(s.data(), s.data() + s.size(), value, 16);
+    if (s.empty() || s.size() > 8 || parsed.ec != std::errc{} || parsed.ptr != s.data() + s.size())
+        throw runtime_error("Use one to eight hexadecimal digits for a lamp mask");
+    return value;
+}
 struct Command {
     Options o;
     string action, scene = "meridian", filter = "guided", mode = "packed", up = "y", effect;
-    fs::path out, input, obj, pfm, stats, sums, json;
+    fs::path out, input, obj, pfm, stats, sums, json, negative;
     bool discard = false, force = false, sceneFlag = false, staticHub = false;
 };
 Command parse(const std::vector<string>& args) {
@@ -168,6 +179,12 @@ Command parse(const std::vector<string>& args) {
             c.pfm = fs::u8path(value());
         else if (key == "--sums")
             c.sums = fs::u8path(value());
+        else if (key == "--negative")
+            c.negative = fs::u8path(value());
+        else if (key == "--light-a")
+            o.groupA = maskBits(value());
+        else if (key == "--light-b")
+            o.groupB = maskBits(value());
         else if (key == "--stats")
             c.stats = fs::u8path(value());
         else if (key == "--stats-json")
@@ -191,6 +208,12 @@ Command parse(const std::vector<string>& args) {
         else
             throw runtime_error("Unknown option " + key);
     }
+    if (!seen.count("--light-b"))
+        o.groupB = ~o.groupA;
+    if (c.negative.empty() && (seen.count("--light-a") || seen.count("--light-b")))
+        throw runtime_error("Lamp masks require --negative");
+    if (o.groupA & o.groupB)
+        throw runtime_error("Lamp masks overlap");
     if (c.staticHub && (c.action != "render" || c.scene != "meridian" || !c.input.empty() || !c.obj.empty()))
         throw runtime_error("--static-hub requires rendering the built-in Meridian scene");
     if (o.refit && c.action != "render")
@@ -262,6 +285,10 @@ Command parse(const std::vector<string>& args) {
             throw runtime_error("Expected .f32 extension");
         if (!c.stats.empty() && c.stats.extension() != ".csv")
             throw runtime_error("Expected .csv extension");
+        if (!c.negative.empty() && c.negative.extension() != ".fneg")
+            throw runtime_error("Expected .fneg extension");
+        if (!c.negative.empty() && (o.effect == Effect::Embers || o.effect == Effect::Jet))
+            throw runtime_error("--negative does not support jet or embers");
         if (!c.json.empty() && c.json.extension() != ".json")
             throw runtime_error("Expected .json extension");
     }
@@ -341,6 +368,7 @@ class Report {
             << ",\"tile\":" << (o.path == Path::Tiles ? o.tile : 0) << ",\"filter\":" << jsonText(c.filter)
             << ",\"upload\":\"" << (o.ring ? "ring" : "driver") << "\",\"flush\":\""
             << (o.phaseFlush ? "phase" : "default") << "\",\"refit\":" << (o.refit ? "true" : "false")
+            << ",\"negative\":" << (o.capture ? "true" : "false")
             << ",\"static_hub\":" << (c.staticHub ? "true" : "false") << ",\"frames\":[";
     }
     void frame(const Result& r, double writeMs) {
@@ -377,7 +405,7 @@ int run(const std::vector<string>& args) {
         std::cout << "Forge 0.1.0\n";
         return 0;
     }
-    const Command c = parse(args);
+    Command c = parse(args);
     const auto& o = c.o;
     if (c.action == "info") {
         gl::Context ctx;
@@ -400,7 +428,7 @@ int run(const std::vector<string>& args) {
         checkDestination(c.stats, c);
         checkDestination(c.json, c);
         for (int j = 0; j < o.frames; j++) {
-            for (auto& path : {c.out, c.pfm, c.sums})
+            for (auto& path : {c.out, c.pfm, c.sums, c.negative})
                 checkDestination(framePath(path, o.start + j, o.frames), c);
         }
     }
@@ -433,6 +461,17 @@ int run(const std::vector<string>& args) {
         });
         return 0;
     }
+    NegativeStream negative;
+    if (!c.negative.empty()) {
+        auto space = fs::space(fs::absolute(c.negative).parent_path());
+        auto bytes = NegativeStream::size(o) * std::uint64_t(o.frames);
+        if (space.available < bytes)
+            throw runtime_error("Insufficient space for negative output");
+        std::cerr << "Negative output " << bytes << " bytes\n";
+        c.o.capture = [&](int frame, int sub, int layer, const Stage& stage, const std::vector<float>& rgb) {
+            negative.push(framePath(c.negative, frame, o.frames), o, frame, sub, layer, stage, rgb);
+        };
+    }
     Report report(c);
     std::ofstream stats;
     if (!c.stats.empty()) {
@@ -456,6 +495,8 @@ int run(const std::vector<string>& args) {
         save(framePath(c.pfm, r.index, o.frames),
              [&](std::ostream& out) { writePfm(out, o.width, o.height, r.accum, o.spp); });
         save(framePath(c.sums, r.index, o.frames), [&](std::ostream& out) { writeFloat(out, r.accum); });
+        if (o.capture)
+            negative.finish(o);
         double writeMs =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
         report.frame(r, writeMs);

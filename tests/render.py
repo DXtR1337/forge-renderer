@@ -163,6 +163,38 @@ def check_interchange():
     require(len(test) == 81*47*4 and len(set(test[::4])) > 32, "OBJ studio failed")
 
 
+def check_negative():
+    w, h = 79, 45
+    options = ["render", "--scene", "meridian", "--spp", 11, "--shutter", 3, "--frames", 2, "--start", 95,
+               "--width", w, "--height", h, "--rows", 16, "--discard", "--batch", 2, "--audit"]
+    run(*options, "--negative", "negative.fneg", "--stats-json", "negative.json", "--sums", "negative.f32")
+    report = json.loads((work / "negative.json").read_text())
+    require(report["complete"] and report["negative"], "missing negative metadata")
+    for frame in [95, 96]:
+        src = (work / f"negative-{frame:06}.fneg").read_bytes()
+        header = struct.unpack_from("<8s8I4f2I", src)
+        require(header[:9] == (b"FGENEG1\n", w, h, 11, 3, frame, 24, 49, 0xffffffce), "negative header")
+        require(header[-2:] == (3, 4) and src[-8:] == b"FGENEND\n", "negative footer")
+        size = 12 * w * h
+        offset, samples, times = 64, [], []
+        for phase in range(3):
+            n, time = struct.unpack_from("<If", src, offset)
+            samples.append(n)
+            times.append(time)
+            offset += 8
+            plane = src[offset:offset+size]
+            for group in range(1, 4):
+                layer = src[offset+group*size:offset+(group+1)*size]
+                require(any(layer), "empty lamp or emission group")
+            offset += 4 * size
+        require(offset + 8 == len(src) and samples == [3, 4, 4], "phase boundaries")
+        require(times[1] < times[0] < times[2], "phase time")
+        original = (work / f"negative-{frame:06}.f32").read_bytes()
+        reference = b"".join(original[i:i+12] for i in range(0, len(original), 16))
+        require(plane == reference, "neutral RGB differs from the original accumulator")
+    run(*options, "--negative", "negative.fneg", success=False)
+
+
 def check_center():
     # Only the last pose's display exposure changes. Using it for post would shift
     # every pixel even though the shutter-centre camera and raw radiance match.
@@ -186,4 +218,5 @@ with tempfile.TemporaryDirectory(prefix="tmp-forge-test-") as directory:
     check_refit()
     check_interchange()
     check_center()
+    check_negative()
 print("Render checks passed")

@@ -37,6 +37,7 @@ using GLsync = struct SyncHandle*;
 #define GL_REPEAT 0x2901
 #define GL_LINEAR 0x2601
 #define GL_LINEAR_MIPMAP_LINEAR 0x2703
+#define GL_RGB 0x1907
 #define GL_RGBA 0x1908
 #define GL_UNSIGNED_BYTE 0x1401
 #define GL_FLOAT 0x1406

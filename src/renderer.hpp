@@ -10,6 +10,9 @@ struct Options {
     bool audit = false, detail = true, sequence = false, quickEdges = false;
     bool localStack = false;
     bool ring = false, autoBatch = false, phaseFlush = false, refit = false;
+    // A bit identifies a lamp slot in the stage. Unassigned slots belong to the remainder.
+    u32 groupA = 0x31u, groupB = ~0x31u;
+    std::function<void(int, int, int, const Stage&, const std::vector<float>&)> capture;
     // Only the owning CLI releases CPU copies after upload. Library callers may reuse their World.
     bool consumeAssets = false;
     Path path = Path::Packed;

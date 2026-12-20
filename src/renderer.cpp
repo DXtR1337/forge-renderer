@@ -52,6 +52,11 @@ struct Programs {
     Program trace, beam, reconstruct, finite, develop;
     void init(const Options& o, bool masked, bool glass, bool guided) {
         std::string defs = "#define GGX_VISIBLE 1\n";
+        if (o.capture) {
+            defs += "#define FORGE_NEGATIVE 1\n";
+            defs += "#define GROUP_A " + std::to_string(o.groupA) + "u\n";
+            defs += "#define GROUP_B " + std::to_string(o.groupB) + "u\n";
+        }
         if (o.path != Path::Reference)
             defs += "#define PACKED_LEAVES 1\n";
         if (o.localStack)
@@ -141,6 +146,10 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
         o.fps < 1 || o.batch < 1 || o.rows < 0 || (o.rows % 8) ||
         !(o.tile == 2 || o.tile == 4 || o.tile == 8))
         throw std::runtime_error("Invalid render dimensions or sampling parameters");
+    if (o.capture && (o.groupA & o.groupB))
+        throw std::runtime_error("Light groups must be disjoint");
+    if (o.capture && (o.effect == Effect::Embers || o.effect == Effect::Jet))
+        throw std::runtime_error("Screen-space particles cannot be decomposed into lamp groups");
     validateAssets(world);
     Context context;
     context.initialize();
@@ -185,6 +194,19 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
         hints.make(13, (w + o.tile - 1) / o.tile, (h + o.tile - 1) / o.tile, GL_R32I);
     faults.make(14, 1, 1, GL_R32UI);
     faults.image(4, GL_READ_WRITE);
+    Texture lightLayers[3];
+    std::vector<float> capturePlane;
+    if (o.capture) {
+        GLint images = 0;
+        glGetIntegerv(GL_MAX_COMPUTE_IMAGE_UNIFORMS, &images);
+        if (images < 8)
+            throw std::runtime_error("A negative requires eight compute image bindings");
+        for (int i = 0; i < 3; ++i) {
+            lightLayers[i].make(15, w, h, GL_RGBA32F);
+            lightLayers[i].image(i + 5, GL_READ_WRITE);
+        }
+        capturePlane.resize(size_t(w) * h * 3);
+    }
     const int rows = o.rows ? o.rows : (w > 1152 ? 272 : h);
     // Restrict work per dispatch on large frames. Auto never combines different shutter poses.
     const int batch = o.autoBatch ? std::clamp(2097152 / (w * std::min(h, rows)), 1, 8) : o.batch;
@@ -262,6 +284,8 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
             const int begin = nextSample;
             const int end = begin + shutterSamples(sub, o.shutter, o.spp);
             nextSample = end;
+            if (o.capture)
+                glUniform1i(6, begin);
             for (int j = begin; j < end; j += batch) {
                 glUniform1i(0, j);
                 glUniform1i(5, std::min(j + batch, end));
@@ -277,6 +301,17 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
                 glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
             }
             timer.stamp(2 * sub + 1);
+            if (o.capture) {
+                glMemoryBarrier(GL_TEXTURE_UPDATE_BARRIER_BIT);
+                // The cumulative beauty preserves every bit of the final RGB sum.
+                // Lamp and emission layers are independent sums within this phase.
+                for (int layer = 0; layer < 4; ++layer) {
+                    const Texture& tex = layer == 0 ? accum : lightLayers[layer - 1];
+                    tex.read(capturePlane.data(), GL_RGB, GL_FLOAT);
+                    check("negative readback");
+                    o.capture(r.index, sub, layer, pose.stage, capturePlane);
+                }
+            }
             if (o.ring) {
                 current.ready.signal();
                 cursor = (cursor + 1) % slots.size();

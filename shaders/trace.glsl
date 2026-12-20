@@ -67,6 +67,9 @@ vec3 trace(vec3 o, vec3 d, float px, vec2 lensSample, vec2 sunSample, out vec4 g
         if (depth > 0)
             glow = min(glow, vec3(spec == 0 ? 1.8 : 6.));
         col += weight * glow;
+#ifdef FORGE_NEGATIVE
+        contributionGlow += weight * glow;
+#endif
         if (m.type == 1. || m.type == 8.)
             break;
         if (m.trans > 0.) {
@@ -74,7 +77,11 @@ vec3 trace(vec3 o, vec3 d, float px, vec2 lensSample, vec2 sunSample, out vec4 g
                 vec3 r = reflect(d, m.n);
                 bool visor = m.metal > .61;
                 float fres = (visor ? .105 : .072) + .837 * pow5(1. - nv);
-                col += weight * (atmosphere(r) * fres * .122 + direct(p, -d, m, sunSample) * .59);
+                vec3 lightOnGlass = direct(p, -d, m, sunSample);
+                col += weight * (atmosphere(r) * fres * .122 + lightOnGlass * .59);
+#ifdef FORGE_NEGATIVE
+                recordLamp(weight * (lightOnGlass * .59));
+#endif
                 float choice = clamp(.53 * fres + .102, .105, .758);
 #ifdef LATIN_SAMPLING
                 float bsdfSelector = (k == 0 ? seqMat.x : rn());
@@ -96,7 +103,11 @@ vec3 trace(vec3 o, vec3 d, float px, vec2 lensSample, vec2 sunSample, out vec4 g
                           (k < 4 ? 1. - choice : 1.);
                 d = normalize(mix(d, -m.n, .012));
             } else if (m.type == 7.) {
-                col += weight * (.144 * atmosphere(reflect(d, m.n)) + direct(p, -d, m, sunSample) * .45);
+                vec3 lightOnGlass = direct(p, -d, m, sunSample);
+                col += weight * (.144 * atmosphere(reflect(d, m.n)) + lightOnGlass * .45);
+#ifdef FORGE_NEGATIVE
+                recordLamp(weight * (lightOnGlass * .45));
+#endif
                 vec3 rd = refract(d, m.n, dot(d, m.n) < 0. ? .81 : 1.23);
                 d = dot(rd, rd) > .1 ? rd : reflect(d, m.n);
                 weight *= vec3(.53, .96, .78);
@@ -110,6 +121,12 @@ vec3 trace(vec3 o, vec3 d, float px, vec2 lensSample, vec2 sunSample, out vec4 g
         vec3 fill = (m.albedo * (.99 - .63 * m.metal)) * mix(lens[10].rgb, lens[9].rgb, m.n.z * .45 + .55);
         vec3 add = key + fill;
         col += depth == 0 ? weight * add : min(weight * add, vec3(spec == 0 ? 1.65 : 5.2));
+#ifdef FORGE_NEGATIVE
+        // Apportion the indirect highlight cap between the selected lamp and diffuse fill.
+        vec3 gain = depth == 0 ? vec3(1.) : min(vec3(1.), vec3(spec == 0 ? 1.65 : 5.2) /
+                                                        max(weight * add, vec3(1e-20)));
+        recordLamp(weight * key * gain);
+#endif
         if (depth >= 2 || (depth == 1 && spec == 0))
             break;
         vec3 f = fresnel(mix(vec3(.04), m.albedo, m.metal), nv);
@@ -161,6 +178,12 @@ vec3 trace(vec3 o, vec3 d, float px, vec2 lensSample, vec2 sunSample, out vec4 g
     return max(col, vec3(0));
 }
 layout(r32ui, binding = 4) uniform uimage2D faults;
+#ifdef FORGE_NEGATIVE
+layout(location = 6) uniform int phaseBegin;
+layout(rgba32f, binding = 5) uniform image2D lampA;
+layout(rgba32f, binding = 6) uniform image2D lampB;
+layout(rgba32f, binding = 7) uniform image2D emitted;
+#endif
 void main() {
     ivec2 ip = ivec2(gl_GlobalInvocationID.xy) + ivec2(0, originRow);
     ivec2 sz = imageSize(accum);
@@ -183,6 +206,11 @@ void main() {
 #ifdef GUIDE_FILTER
     vec4 gn = firstSample == 0 ? vec4(0) : imageLoad(ndBuffer, ip);
     vec4 ga = firstSample == 0 ? vec4(0) : imageLoad(albedoBuffer, ip);
+#endif
+#ifdef FORGE_NEGATIVE
+    vec3 partA = firstSample == phaseBegin ? vec3(0) : imageLoad(lampA, ip).rgb;
+    vec3 partB = firstSample == phaseBegin ? vec3(0) : imageLoad(lampB, ip).rgb;
+    vec3 partGlow = firstSample == phaseBegin ? vec3(0) : imageLoad(emitted, ip).rgb;
 #endif
     for (int sampleIndex = firstSample; sampleIndex < endSample; sampleIndex++) {
         seed = hash(id * 25567u + 123u);
@@ -209,6 +237,10 @@ void main() {
         vec3 rd = Z + (X * q.x + Y * q.y) * (36. / lens[0].w);
         vec3 dp = lens[2].w * (X * ap.x + Y * ap.y * .8);
         vec4 nd, alb;
+#ifdef FORGE_NEGATIVE
+        contributionA = contributionB = contributionGlow = vec3(0);
+        selectedLamp = -1;
+#endif
         vec3 c = trace(ori + dp, normalize(rd - dp / max(.01, lens[1].w)), px, xi, lt, nd, alb);
 #ifdef EMBERS
         c = embers(ori + dp, normalize(rd - dp / max(.01, lens[1].w)), nd.w, c);
@@ -225,6 +257,12 @@ void main() {
             alb = vec4(1, 1, 1, 0);
         }
         nd.w = min(nd.w, 65504.);
+#ifdef FORGE_NEGATIVE
+        float firefly = min(1., 27. / max(.0001, peak(c)));
+        partA += contributionA * firefly;
+        partB += contributionB * firefly;
+        partGlow += contributionGlow * firefly;
+#endif
         c *= min(1., 27. / max(.0001, peak(c)));
 #ifdef GUIDE_FILTER
         // Normals and linear albedo use the same shutter, lens and spatial filter as radiance.
@@ -252,6 +290,11 @@ void main() {
     }
     imageStore(ndBuffer, ip, gn);
     imageStore(albedoBuffer, ip, ga);
+#endif
+#ifdef FORGE_NEGATIVE
+    imageStore(lampA, ip, vec4(partA, 0));
+    imageStore(lampB, ip, vec4(partB, 0));
+    imageStore(emitted, ip, vec4(partGlow, 0));
 #endif
     imageStore(accum, ip, sum);
 }

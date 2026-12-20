@@ -166,6 +166,20 @@ float smithTransfer(float nv, float nl, float alpha) {
     return (1. + v) / (v + l);
 }
 #endif
+#ifdef FORGE_NEGATIVE
+// Tag the actual weighted-reservoir winner. Recording consumes no random numbers.
+int selectedLamp;
+vec3 contributionA, contributionB, contributionGlow;
+void recordLamp(vec3 energy) {
+    if (selectedLamp < 0)
+        return;
+    uint bit = 1u << uint(selectedLamp);
+    if ((GROUP_A & bit) != 0u)
+        contributionA += energy;
+    if ((GROUP_B & bit) != 0u)
+        contributionB += energy;
+}
+#endif
 vec3 direct(vec3 p, vec3 v, Surf s, vec2 xi) {
     vec3 n = s.n;
     vec3 refl = reflect(-v, n);
@@ -234,6 +248,9 @@ vec3 direct(vec3 p, vec3 v, Surf s, vec2 xi) {
             range = radius;
         }
     }
+#ifdef FORGE_NEGATIVE
+    selectedLamp = slot;
+#endif
     if (slot < 0)
         return vec3(0);
     Light ls = light[slot];

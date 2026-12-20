@@ -95,16 +95,62 @@ function unpackGains(state, local=false) {
   }
   return a;
 }
+let basis=null, shapeKey='', pinKey='';
+function gains(state) {
+  const values=new Float64Array(12);
+  for(let k=0;k<12;k++){
+    const g=(k/3)|0,t=1+(k%3)*2;
+    const tint=parseInt(state.colors[g].slice(t,t+2),16)/255;
+    values[k]=Math.pow(2,state.values[4])*state.values[g]*tint;
+  }
+  return values;
+}
+// Cache an RGB triplet per light group. A gain or tint edit never revisits the nine shutter phases.
 function integrate(state,dest,local=false) {
-  const map=unpackGains(state,local), from=local?state.pick*12:0, to=local?from+12:D;
-  for(let i=0,p=0,k=0;i<pixels;i++,p+=D,k+=3) {
-    let r=0,g=0,b=0;
-    for(let j=from;j<to;j+=3) {
-      r+=map[(j<<8)+raw[p+j]];
-      g+=map[((j+1)<<8)+raw[p+j+1]];
-      b+=map[((j+2)<<8)+raw[p+j+2]];
+  const key=state.shape==='single'?'single'+state.pick:state.shape;
+  const amount=gains(state);
+  if(local || state.shape==='single') {
+    const signature=[state.pick,...amount].join('|');
+    if(local && pinKey===signature) return;
+    if(local) pinKey=signature;
+    const map=unpackGains(state,true).subarray(state.pick*12*256);
+    reduceMoment(raw,map,dest,state.pick*12,D);
+    return;
+  }
+  if(key!==shapeKey){
+    const white={...state,colors:['#ffffff','#ffffff','#ffffff','#ffffff'],values:[1,1,1,1,0]};
+    const lookup=unpackGains(white);
+    if(!basis)basis=new Float32Array(pixels*12);
+    filterTime(raw,lookup,basis,D);
+    shapeKey=key;
+  }
+  adjustGains(basis,amount,dest);
+}
+function reduceMoment(data,map,out,first,stride){
+  for(let p=first,k=0;k<out.length;k+=3,p+=stride){
+    out[k]=map[data[p]]+map[768+data[p+3]]+map[1536+data[p+6]]+map[2304+data[p+9]];
+    out[k+1]=map[256+data[p+1]]+map[1024+data[p+4]]+map[1792+data[p+7]]+map[2560+data[p+10]];
+    out[k+2]=map[512+data[p+2]]+map[1280+data[p+5]]+map[2048+data[p+8]]+map[2816+data[p+11]];
+  }
+}
+function filterTime(data,map,out,stride){
+  for(let p=0,k=0;p<data.length;p+=stride,k+=12){
+    for(let g=0;g<12;g+=3){
+      let r=0,b=0,a=0;
+      for(let j=g;j<stride;j+=12){
+        r+=map[(j<<8)+data[p+j]];
+        a+=map[(j<<8)+256+data[p+j+1]];
+        b+=map[(j<<8)+512+data[p+j+2]];
+      }
+      out[k+g]=r;out[k+g+1]=a;out[k+g+2]=b;
     }
-    dest[k]=r; dest[k+1]=g; dest[k+2]=b;
+  }
+}
+function adjustGains(data,a,dst){
+  for(let p=0,k=0;p<data.length;p+=12,k+=3){
+    dst[k]=data[p]*a[0]+data[p+3]*a[3]+data[p+6]*a[6]+data[p+9]*a[9];
+    dst[k+1]=data[p+1]*a[1]+data[p+4]*a[4]+data[p+7]*a[7]+data[p+10]*a[10];
+    dst[k+2]=data[p+2]*a[2]+data[p+5]*a[5]+data[p+8]*a[8]+data[p+11]*a[11];
   }
 }
 function curve(a){const v=Math.max(0,a);return Math.min(1,v*(2.51*v+.03)/(v*(2.43*v+.59)+.14));}
@@ -157,7 +203,8 @@ function showReference(on) {
   ctx.putImageData(on?baseImage:saved,0,0);
 }
 function makeThumb(canvas,i){
-  const c=canvas.getContext('2d',{alpha:false}), w=canvas.width=112,h=canvas.height=Math.round(112*H/W);
+  const c=canvas.getContext('2d',{alpha:false}), w=canvas.width=Math.max(1,Math.min(144,Math.round(104*W/H))),
+        h=canvas.height=Math.max(1,Math.min(104,Math.round(w*H/W)));
   const out=c.createImageData(w,h),row=12*i;
   const lut=Array.from({length:256},(_,j)=>Math.expm1(db.log*j/255)/1024);
   for(let y=0;y<h;y++)for(let x=0;x<w;x++){
@@ -184,7 +231,7 @@ function refreshControls(){
   q('shape').value=s.shape;
   set('time',fmt(ms(s.pick))+' ms  ·  '+(s.pick+1)+' / '+N);
   document.querySelectorAll('#modes button').forEach(b=>pressed(b,b.dataset.mode===mode));
-  q('diameter').value=Math.round(+q('radius').value*Math.min(W,H)/50)+' px';
+  q('diameter').value=Math.max(1,Math.round(+q('radius').value*Math.min(W,H)/50))+' px';
   adjust(q('radius'));
   q('stroke').hidden=mode==='off';
   img.classList.toggle('active',mode!=='off');
@@ -295,7 +342,7 @@ function point(e) {
   const box=img.getBoundingClientRect();
   return {x:cap((e.clientX-box.left)/box.width)*W,y:cap((e.clientY-box.top)/box.height)*H};
 }
-function radius(){return +q('radius').value*Math.min(W,H)/100;}
+function radius(){return Math.max(1,+q('radius').value*Math.min(W,H)/100);}
 function position(p){
   const c=q('cursor').style;
   c.display=mode==='off'?'none':'block';

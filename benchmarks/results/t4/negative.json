@@ -1,0 +1,59 @@
+{
+  "format": 1,
+  "width": 960,
+  "height": 540,
+  "spp": 1728,
+  "shutter": 9,
+  "start": 25,
+  "requested": 1,
+  "path": "packed",
+  "tile": 0,
+  "filter": "off",
+  "upload": "driver",
+  "flush": "default",
+  "refit": false,
+  "negative": true,
+  "static_hub": false,
+  "frames": [
+    {
+      "frame": 25,
+      "renderer": "Tesla T4/PCIe/SSE2",
+      "driver": "4.5.0 NVIDIA 580.82.07",
+      "batch": 2,
+      "rows": 540,
+      "dispatches": 864,
+      "flushes": 9,
+      "refits": 0,
+      "pose_triangles": 252216,
+      "pose_nodes": 214807,
+      "pose_bytes": 27071840,
+      "buffer_bytes": 3008608,
+      "cpu_pose_ms": 203.517301,
+      "cpu_build_ms": 198.87398,
+      "upload_ms": 12.21899,
+      "waits": 0,
+      "fence_wait_ms": 0.0,
+      "gpu_trace_ms": 30414.282112,
+      "gpu_post_ms": 0.410432,
+      "readback_ms": 1.374441,
+      "frame_ms": 30952.788835,
+      "write_ms": 11.605509
+    }
+  ],
+  "written": 1,
+  "complete": true,
+  "proof": {
+    "revision": "8ff6c0598dcfcbd1656df1f060ffb971227b1404",
+    "plate_bytes": 223948944,
+    "scene_sha256": "e6d9a9d0f47802bcef857152b9a5f4879a3bc5fb291c8309083ba316032ad0c7",
+    "plate_sha256": "74af4259c2fa10cef05948ac4d434be281805daa6637a9ff45ec07e70b464b28",
+    "pfm_sha256": "c6ff6be289e23508cfa53ad75a9f9ac0f7f238a999b440c838c562384baa8311",
+    "neutral_sha256": "c6ff6be289e23508cfa53ad75a9f9ac0f7f238a999b440c838c562384baa8311",
+    "linear_lamp_check_max_rgb": 8.127906105735085e-09,
+    "lamp_check_revision": "aab8ff0e0757b1a30356d5bcf85886a8d4433a48",
+    "first_control_256x144_49spp_7phases": {
+      "baseline_rgba32f_sha256": "824276d92acffc2185eea805a6e4b8c96f848cc96d3d5d21c50386840cf22a10",
+      "capture_rgba32f_sha256": "824276d92acffc2185eea805a6e4b8c96f848cc96d3d5d21c50386840cf22a10"
+    }
+  }
+}

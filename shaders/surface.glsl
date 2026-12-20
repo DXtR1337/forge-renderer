@@ -168,7 +168,7 @@ float smithTransfer(float nv, float nl, float alpha) {
 #endif
 #ifdef FORGE_NEGATIVE
 // Tag the actual weighted-reservoir winner. Recording consumes no random numbers.
-int selectedLamp;
+int selectedLamp = -1;
 vec3 contributionA, contributionB, contributionGlow;
 void recordLamp(vec3 energy) {
     if (selectedLamp < 0)

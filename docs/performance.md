@@ -4,7 +4,7 @@ The [benchmark](../tools/benchmark.py) renders the same moving shot through seve
 
 ## GeForce GTX 1080 results
 
-Measured on Windows x64, NVIDIA driver 582.66, AMD Ryzen 7 9800X3D, MSVC 19.44 Release. The [measured source](https://github.com/DXtR1337/forge-renderer/tree/22772219c51bd76373aac05e4ac2d542c8c277e8) uses the same OpenGL 4.5 shaders as the release. Each run uses **800 × 450, 12 paths per pixel, 3 shutter phases and the guided filter**. The gallery stills have a separate, higher-quality preset.
+Measured on Windows x64, NVIDIA driver 582.66, AMD Ryzen 7 9800X3D, MSVC 19.44 Release. The [measured source](https://github.com/DXtR1337/forge-renderer/tree/22772219c51bd76373aac05e4ac2d542c8c277e8) predates the [parallel ray optimization](techniques.md#traversal-choices). Use that revision to reproduce these historical measurements. Each run uses **800 × 450, 12 paths per pixel, 3 shutter phases and the guided filter**. The gallery stills have a separate, higher-quality preset.
 
 | Scene | Mode | Median trace | Median frame | Frame p95 | Sum of frames | Process total | Frame speedup |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |

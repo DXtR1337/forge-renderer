@@ -19,6 +19,8 @@ The packed kernels allocate a single stack of 44 integers per invocation. Althou
 
 `tiles` adds [a primary-ray pass](../shaders/beam.glsl) to the packed path. It bounds an entire pixel tile and the lens footprint. A hint stores a miss or one triangle index. Ambiguous tiles, candidate overflow, long walks, leaf escapes, near ties and boundary cases use the full hierarchy. The moving mesh is tested independently. The cache holds no radiance, normals or shading, and is never carried across poses. A wide aperture or a scene full of small triangles can make this pass slower.
 
+An axis with a direction magnitude below `1e-30` can move by at most `1e-24` over the maximum ray length of one million. [The box test](../shaders/common.glsl) scales that axis by `1e29` and expands the resulting interval by two million on both sides. A point on a true hit is at most 100,000 units from the scaled origin on that axis, so the interval still covers its ray parameter, even for negative directions and signed zero. This also lets the traversal reject boxes far from the ray. Ignoring the entire axis made some paths perpendicular to the floor visit much of the scene.
+
 The main intersection uses a triangle test with an additional dominant-axis projection near shared edges. Setting `--quick-edges` disables the additional test. That changes the precision used by the compiled shader and can produce missed intersections. Treat this option as a different quality setting. The 48-byte record carries all three original vertices, so adjacent faces share identical endpoints even when reconstructing one with addition would round it away. Coincident surfaces can still tie. The renderer makes no guarantee of exact intersections for all floating-point inputs.
 
 ## Numerical tests

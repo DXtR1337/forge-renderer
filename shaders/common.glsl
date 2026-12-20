@@ -172,18 +172,19 @@ int subtree(Node n, int addr) {
     return int(token);
 #endif
 }
-// Tiny components cannot travel a meaningful slab distance before INF. Mark
-// them with a zero reciprocal, then conservatively ignore only those axes.
-// This also handles either sign of zero with the origin exactly on a face.
-vec3 reciprocalDirection(vec3 d) {
+// A nearly parallel ray travels at most 1e-30 * INF on this axis.
+// Scale the slab by 1e29 and widen it by 2 * INF in both directions.
+// A true hit at t in [0, INF] is then inside the widened interval even if
+// d is negative or signed zero. Distant parallel slabs still get culled.
+vec3 reciprocalDirection(vec3 d, out vec3 padding) {
     bvec3 flatAxis = lessThan(abs(d), vec3(1e-30));
-    return mix(1. / mix(d, vec3(1.), flatAxis), vec3(0.), flatAxis);
+    padding = mix(vec3(0.), vec3(2. * INF), flatAxis);
+    return mix(1. / mix(d, vec3(1.), flatAxis), vec3(1e29), flatAxis);
 }
-float bound(Node b, vec3 p, vec3 iv, float end) {
+float bound(Node b, vec3 p, vec3 iv, vec3 padding, float end) {
     vec3 l = (b.lo - p) * iv, r = (b.hi - p) * iv;
-    bvec3 flatAxis = equal(iv, vec3(0.));
-    vec3 t0 = mix(min(l, r), vec3(-INF), flatAxis);
-    vec3 t1 = mix(max(l, r), vec3(INF), flatAxis);
+    vec3 t0 = min(l, r) - padding;
+    vec3 t1 = max(l, r) + padding;
     float tn = max(t0.x, max(t0.y, t0.z)), tf = min(t1.x, min(t1.y, t1.z));
     // Expand the far bound for roundoff on nearly coincident faces.
     return tf + abs(tf) * 4.768372e-7 >= max(tn, .00005) && tn < end ? tn : INF;

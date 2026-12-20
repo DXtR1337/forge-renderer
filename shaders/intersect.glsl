@@ -25,13 +25,14 @@ bool seamSides(vec3 o, vec3 d, Tri f) {
 int stack[44];
 #endif
 bool walk(vec3 o, vec3 d, bool dynamic, bool shadow, inout Hit h) {
-    vec3 inv = reciprocalDirection(d);
+    vec3 padding;
+    vec3 inv = reciprocalDirection(d, padding);
 #if !defined(PACKED_LEAVES) || defined(LOCAL_STACK)
     int stack[44];
 #endif
     int top = 0, ix = 0;
     Node root = dynamic ? node1[0] : node0[0];
-    if (bound(root, o, inv, h.t) == INF)
+    if (bound(root, o, inv, padding, h.t) == INF)
         return false;
     ix = subtree(root, 0);
     // Each child is visited at most once. The host bounds the tree depth at 43.
@@ -39,7 +40,7 @@ bool walk(vec3 o, vec3 d, bool dynamic, bool shadow, inout Hit h) {
         if (ix >= 0) {
             Node l = dynamic ? node1[ix] : node0[ix];
             Node r = dynamic ? node1[ix + 1] : node0[ix + 1];
-            float a = bound(l, o, inv, h.t), b = bound(r, o, inv, h.t);
+            float a = bound(l, o, inv, padding, h.t), b = bound(r, o, inv, padding, h.t);
             if (min(a, b) < INF) {
                 int u = subtree(l, ix), v = subtree(r, ix + 1);
                 bool flip = b < a;

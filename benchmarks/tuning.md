@@ -1,5 +1,7 @@
 # Run the paired GPU experiments
 
+[Open the release notebook in Colab](https://colab.research.google.com/github/DXtR1337/forge-renderer/blob/v0.1.0/benchmarks/Forge.ipynb) · [Notebook source](Forge.ipynb)
+
 Use a fresh Linux x86-64 GPU notebook with Python 3.9+, CMake 3.20+, a C++17 compiler and EGL. The runner checks the actual driver, graphics adapter and OpenGL context. It does not book an accelerator, mount storage or open a network service. The default action lists the plan.
 
 ```sh

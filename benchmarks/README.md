@@ -11,6 +11,8 @@ python benchmarks/verify.py --slabs benchmarks/results/slabs.json
 python benchmarks/publish.py compare.html
 ```
 
+To test the archived comparison in Chromium with Playwright, run `python benchmarks/check_compare.py compare.html --chrome "$CHROME_EXE"` on the file generated above. This checks both rotations at 256 samples and all 26 embedded images.
+
 The final job in the archived campaign was stopped before the first image was saved. For this one case `analyse.py` accepts `--stopped-last "reason"` with `--extra`. Every remaining time and frame stays in the archive. The viewer defaults to the two common 256-sample rotations, with a switch to include the rest.
 
 The [browser lighting experiment](../docs/hybrid.md) adds an optional preview path on a separate machine. It uses a different rotation, with no Blender processes.

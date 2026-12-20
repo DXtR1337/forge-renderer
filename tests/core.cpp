@@ -410,6 +410,19 @@ void orreryMotion() {
     }
 }
 void images() {
+    std::array<u8, 1040> data{};
+    for (size_t i = 0; i < data.size(); ++i)
+        data[i] = u8(i*169 ^ (i*i >> 5));
+    for (u32 start = 0; start < 8; ++start) {
+        const auto* bytes = data.data() + start;
+        u32 seed = ~0u - start * 0x9e3779b9u, c = seed;
+        for (size_t n = 0; n <= 1024; ++n) {
+            expect(c == pngCrc(bytes, n, seed), "CRC byte order or tail");
+            c ^= bytes[n];
+            for (int j = 0; j < 8; ++j)
+                c = (c >> 1) ^ ((0u - (c & 1u)) & 0xedb88320u);
+        }
+    }
     std::ostringstream png;
     writePng(png, 1, 1, {2, 3, 5, 255});
     expect(png.str().substr(1, 3) == "PNG", "PNG signature");

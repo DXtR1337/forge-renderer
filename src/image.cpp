@@ -11,17 +11,31 @@ void append(Bytes& v, u32 n) {
 } // namespace
 u32 pngCrc(const u8* b, std::size_t n, u32 c) {
     static const auto table = []() {
-        std::array<u32, 256> entries{};
+        // Each additional table advances one CRC byte past a zero input.
+        std::array<std::array<u32, 256>, 8> entries{};
         for (u32 j = 0; j < 256; j++) {
             u32 q = j;
             for (int k = 0; k < 8; ++k)
                 q = q & 1 ? (q >> 1) ^ 0xedb88320u : q >> 1;
-            entries[j] = q;
+            entries[0][j] = q;
         }
+        for (size_t t = 1; t < entries.size(); ++t)
+            for (u32 j = 0; j < 256; ++j) {
+                u32 q = entries[t-1][j];
+                entries[t][j] = entries[0][q & 255] ^ (q >> 8);
+            }
         return entries;
     }();
+    // Explicit byte order also covers unaligned chunks and arbitrary initial states.
+    while (n >= 8) {
+        c = table[7][(c ^ b[0]) & 255] ^ table[6][((c >> 8) ^ b[1]) & 255] ^
+            table[5][((c >> 16) ^ b[2]) & 255] ^ table[4][(c >> 24) ^ b[3]] ^
+            table[3][b[4]] ^ table[2][b[5]] ^ table[1][b[6]] ^ table[0][b[7]];
+        b += 8;
+        n -= 8;
+    }
     for (std::size_t k = 0; k < n; ++k)
-        c = table[(c ^ b[k]) & 255u] ^ (c >> 8);
+        c = table[0][(c ^ b[k]) & 255u] ^ (c >> 8);
     return c;
 }
 namespace {

@@ -107,6 +107,16 @@ Curve curve(const Json& item, const string& key, double base, double lo, double 
     return c;
 }
 
+string stageId(const Exposure& shot) {
+    string id = "stage-";
+    for (auto v : shot.sceneDigest) {
+        constexpr char digits[] = "0123456789abcdef";
+        id += digits[v >> 4];
+        id += digits[v & 15];
+    }
+    return id;
+}
+
 std::shared_ptr<Source> probe(const string& value, const fs::path& root) {
     auto s = std::make_shared<Source>();
     if (value == "meridian" || value == "eclipse") {
@@ -151,13 +161,16 @@ std::shared_ptr<Source> probe(const string& value, const fs::path& root) {
     } else {
         if (fs::file_size(s->file) > (ext == ".png" ? (512ull << 20) : (256ull << 20)))
             throw runtime_error("Scene exceeds the film input budget");
-        s->id = ext + "-" + hex(fileId(s->file));
         if (ext == ".png") {
             auto shot = readExposure(s->file);
+            // Film uses the central pose. Changing the cover or a Darkroom recipe
+            // leaves the verified source geometry, camera and materials unchanged.
+            s->id = stageId(shot);
             Pose p;
             shot.world.animate(p, 0);
             s->lights = int(p.stage.rows[8].xyz.z);
         } else {
+            s->id = ext + "-" + hex(fileId(s->file));
             std::ifstream in(s->file);
             readObj(in);
             s->lights = 3;
@@ -379,7 +392,10 @@ World Timeline::open(const Shot& shot, std::shared_ptr<std::istream>& keep) cons
         std::ifstream in(src.file);
         w = studio(readObj(in));
     } else if (src.kind == ".png") {
-        w = readExposure(src.file).world;
+        auto stage = readExposure(src.file);
+        if (stageId(stage) != src.id)
+            throw runtime_error("Scene changed after planning");
+        w = std::move(stage.world);
         auto frozen = std::make_shared<Pose>();
         w.animate(*frozen, 0);
         w.animate = [frozen](Pose& p, double) { p = *frozen; };

@@ -348,8 +348,9 @@ Json execute(const Json& request, Job job) {
     }
     if (job.cache.empty())
         job.cache = job.root / ".forge-cache";
+    const bool haveCache = fs::exists(job.cache);
     if (fs::is_symlink(fs::symlink_status(job.cache)) ||
-        (fs::exists(job.cache) &&
+        (haveCache &&
          (!fs::is_directory(job.cache) || fs::canonical(job.cache).parent_path() != fs::canonical(job.root))))
         throw runtime_error("Expected a local .forge-cache directory");
     if (preview && (job.chunks || job.draft || !job.audio.empty()))
@@ -381,7 +382,7 @@ Json execute(const Json& request, Job job) {
             Frame f{j, std::move(key), job.cache / (stem + ".ffa")};
             // Plan checks the record header and length. Production verifies every payload
             // before reserving work so even a damaged frame counts against the ceiling.
-            if (seen.insert(stem).second && !read(f, plan ? nullptr : &tmp)) {
+            if (seen.insert(stem).second && (!haveCache || !read(f, plan ? nullptr : &tmp))) {
                 row.pending.push_back(row.frames.size());
                 ++pending;
             }

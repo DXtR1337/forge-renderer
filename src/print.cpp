@@ -72,7 +72,7 @@ struct Reader {
 
 // Decode lane differences in uint32, preserving every float bit. Read dictionary
 // tokens directly, without buffering a second uncompressed copy of a mesh.
-std::string decode(const Bytes& data) {
+std::string decode(const Bytes& data, std::array<u8,32>& digest) {
     Reader in{data};
     require(in.next() == 0x31534746, "Expected FGS1 scene");
     u32 bytes = in.next(), check = in.next(), spans = in.next();
@@ -99,21 +99,38 @@ std::string decode(const Bytes& data) {
                 const auto* ids = in.take(blocks * 2);
                 for (u32 j = 0; j < blocks; ++j)
                     require(word<std::uint16_t>(ids + 2 * j) < entries, "Unknown stage token");
-                auto plane = [&](u32 i) -> u32 {
-                    return table[32u * word<std::uint16_t>(ids + 2u * (i >> 5)) + (i & 31u)];
+                auto at = [&](u32 i) {
+                    return table + 32u * word<std::uint16_t>(ids + 2u * (i >> 5)) + (i & 31u);
                 };
                 for (u32 i = n * 4; i < blocks * 32; ++i)
-                    require(plane(i) == 0, "Nonzero stage padding");
+                    require(!*at(i), "Nonzero stage padding");
                 const u32 rows = n / lanes;
-                for (u32 lane = 0; lane < lanes; ++lane) {
-                    u32 sum = 0;
-                    for (u32 j = 0; j < rows; ++j) {
-                        u32 i = j + lane * rows;
-                        u32 folded = plane(i) | plane(i + n) << 8 | plane(i + 2 * n) << 16 | plane(i + 3 * n) << 24;
-                        sum += (folded >> 1) ^ (0u - (folded & 1u));
-                        u32 dest = p + j * lanes + lane;
-                        u32 value = sum + (back ? word(out + 4 * (dest - back)) : 0u);
-                        std::memcpy(out + 4 * dest, &value, 4);
+                u32 sum[8]{};
+                // Resolve one dictionary id per plane segment. Finish a short row
+                // tile across all lanes while its destination is still in cache.
+                for (u32 first = 0; first < rows; first += 128) {
+                    const u32 end = std::min(first+128, rows);
+                    for (u32 lane = 0; lane < lanes; ++lane) {
+                        u32 j = first, acc = sum[lane];
+                        while (j < end) {
+                            u32 i = j + lane * rows;
+                            const u8* columns[4];
+                            u32 count = end - j;
+                            for (u32 k = 0; k < 4; ++k) {
+                                columns[k] = at(i + k*n);
+                                count = std::min(count, 32u - ((i + k*n) & 31u));
+                            }
+                            for (u32 k = 0; k < count; ++k) {
+                                u32 folded = columns[0][k] | u32(columns[1][k]) << 8 |
+                                             u32(columns[2][k]) << 16 | u32(columns[3][k]) << 24;
+                                acc += (folded >> 1) ^ (0u - (folded & 1u));
+                                u32 dest = p + (j+k) * lanes + lane;
+                                u32 value = acc + (back ? word(out + 4 * (dest - back)) : 0u);
+                                std::memcpy(out + 4 * dest, &value, 4);
+                            }
+                            j += count;
+                        }
+                        sum[lane] = acc;
                     }
                 }
             }
@@ -123,6 +140,7 @@ std::string decode(const Bytes& data) {
     require(p == bytes / 4 && in.cursor == data.size(), "Incomplete or trailing stage spans");
     require(~pngCrc(out, bytes, ~0u) == check, "Scene CRC mismatch");
     verifyScene(out, bytes, expected);
+    std::copy_n(expected, digest.size(), digest.begin());
     return raw;
 }
 void describe(const Bytes& desc, Exposure& photo, std::array<float, 9>& times, bool& master) {
@@ -211,7 +229,7 @@ Exposure readExposure(const std::filesystem::path& path) {
             ++group;
         } else if (raw.empty()) {
             require(tag == "fgSC", "Missing scene");
-            raw = decode(data);
+            raw = decode(data, photo.sceneDigest);
         } else if (tag == "fgED" && !grade && !strips) {
             grade = true;
         } else {

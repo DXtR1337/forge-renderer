@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "print.hpp"
 #include "image.hpp"
+#include <algorithm>
 #include <cstring>
 #include <fstream>
 #include <memory>
@@ -31,20 +32,49 @@ template <typename T = u32> T word(const u8* b) {
 }
 // Integrity of the stored bytes. The digest is part of the untrusted file,
 // so it does not authenticate the publisher.
-void verifyScene(u8* data, u32 count, const u8* expected) {
-    u8 digest[32]{};
+struct Digest {
 #ifdef _WIN32
     BCRYPT_ALG_HANDLE algorithm{};
-    require(BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0) >= 0,
-            "SHA-256 unavailable");
-    auto status = BCryptHash(algorithm, nullptr, 0, data, count, digest, sizeof(digest));
-    BCryptCloseAlgorithmProvider(algorithm, 0);
-    require(status >= 0, "Stage SHA-256 calculation failed");
+    BCRYPT_HASH_HANDLE state{};
+    Digest() {
+        require(BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0) >= 0,
+                "SHA-256 unavailable");
+        if (BCryptCreateHash(algorithm, &state, nullptr, 0, nullptr, 0, 0) < 0) {
+            BCryptCloseAlgorithmProvider(algorithm, 0);
+            throw std::runtime_error("SHA-256 initialization failed");
+        }
+    }
+    ~Digest() {
+        BCryptDestroyHash(state);
+        BCryptCloseAlgorithmProvider(algorithm, 0);
+    }
+    void add(u8* data, u32 count) {
+        require(BCryptHashData(state, data, count, 0) >= 0, "SHA-256 update failed");
+    }
+    void finish(u8* out) {
+        require(BCryptFinishHash(state, out, 32, 0) >= 0, "SHA-256 calculation failed");
+    }
 #else
-    unsigned size = 0;
-    require(EVP_Digest(data, count, digest, &size, EVP_sha256(), nullptr) == 1 && size == sizeof(digest),
-            "Stage SHA-256 calculation failed");
+    std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> state{EVP_MD_CTX_new(), EVP_MD_CTX_free};
+    Digest() {
+        require(state && EVP_DigestInit_ex(state.get(), EVP_sha256(), nullptr) == 1, "SHA-256 unavailable");
+    }
+    void add(u8* data, u32 count) {
+        require(EVP_DigestUpdate(state.get(), data, count) == 1, "SHA-256 update failed");
+    }
+    void finish(u8* out) {
+        unsigned size = 0;
+        require(EVP_DigestFinal_ex(state.get(), out, &size) == 1 && size == 32, "SHA-256 calculation failed");
+    }
 #endif
+    Digest(const Digest&) = delete;
+    Digest& operator=(const Digest&) = delete;
+};
+void verifyScene(u8* data, u32 count, const u8* expected) {
+    u8 digest[32]{};
+    Digest hash;
+    hash.add(data, count);
+    hash.finish(digest);
     require(std::memcmp(digest, expected, sizeof(digest)) == 0, "Stage SHA-256 mismatch");
 }
 struct InputView final : std::streambuf {
@@ -175,6 +205,28 @@ void describe(const Bytes& desc, Exposure& photo, std::array<float, 9>& times, b
     require(!spp, "Invalid exposure sample total");
 }
 } // namespace
+
+std::string sourceId(std::istream& in, std::uint64_t bytes) {
+    Digest hash;
+    Bytes block(1u << 20);
+    in.seekg(0);
+    while (bytes) {
+        auto n = u32(std::min<std::uint64_t>(bytes, block.size()));
+        require(bool(in.read(reinterpret_cast<char*>(block.data()), n)), "Cannot identify negative");
+        hash.add(block.data(), n);
+        bytes -= n;
+    }
+    require(in.peek() == std::char_traits<char>::eof() && !in.bad(), "Negative length changed");
+    u8 digest[32]{};
+    hash.finish(digest);
+    std::string hex;
+    constexpr char digits[] = "0123456789abcdef";
+    for (auto v : digest) {
+        hex += digits[v >> 4];
+        hex += digits[v & 15];
+    }
+    return hex;
+}
 
 Exposure readExposure(const std::filesystem::path& path) {
     require(std::filesystem::file_size(path) <= (512u << 20), "Oversized light print");

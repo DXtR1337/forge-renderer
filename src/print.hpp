@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "scene.hpp"
+#include <istream>
 
 namespace forge {
 struct Exposure {
@@ -11,6 +12,8 @@ struct Exposure {
     std::array<u8,32> sceneDigest{};
     World world;
 };
+// Stream a source identifier for a portable grade, without keeping the plate in memory.
+std::string sourceId(std::istream&, std::uint64_t bytes);
 // Read geometry only. Light layers are developed separately in Darkroom.
 Exposure readExposure(const std::filesystem::path&);
 void reframe(World&, float degrees, float distance);

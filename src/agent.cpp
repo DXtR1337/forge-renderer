@@ -26,7 +26,7 @@ constexpr char tool[] = R"tool({
 "pick":{"type":"integer"},"frame":{"type":"integer"},
 "only":{"type":"string"},"draft":{"type":"boolean"},
 "range":{"type":"array","items":{"type":"integer"},"description":"[start,end)"},
-"meter":{"type":"object","description":"CPU {file:'frame.fneg',box:[x,y,w,h],ev:0.4} finds light gains. Or set a,b. Optional step."}
+"meter":{"type":"object","description":"CPU {file:'frame.fneg',box:[x,y,w,h],ev:0.4} finds light gains. Or set a,b. Optional step, save:true writes grade JSON."}
 }}})tool";
 
 string imageData(const fs::path& path) {
@@ -400,7 +400,7 @@ struct Session {
             return error(-32002, "Initialize first");
         else if (method == "tools/list") {
             result["tools"] = Json::array();
-            result["tools"].list.push_back(Json::parse(tool));
+            result["tools"].list.push_back(agentSchema());
         } else if (method == "tools/call") {
             if (!params.has("name") || params.at("name").type != Json::Text ||
                 params.at("name").str != "forge_film")
@@ -430,6 +430,8 @@ struct Session {
     }
 };
 } // namespace
+
+Json agentSchema() { return Json::parse(tool); }
 
 int stdioServer(const Job& config) {
     const bool rpc = config.mode == "mcp";

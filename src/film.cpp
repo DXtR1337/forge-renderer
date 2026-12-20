@@ -278,8 +278,8 @@ void sheet(const std::vector<Work>& all, const Timeline& t, const fs::path& out,
 }
 } // namespace
 
-string saveProject(const Json& project, const fs::path& root) {
-    auto output = chooseName(root / "movie.json");
+string saveProject(const Json& project, const fs::path& root, const char* name) {
+    auto output = chooseName(root / name);
     Staging files(root);
     auto tmp = files.dir / "frame.part";
     save(tmp, [&](std::ostream& out) { out << project.dump() << '\n'; });
@@ -555,6 +555,10 @@ U64 natural(const string& s, U64 maximum) {
 int command(const std::vector<string>& args) {
     try {
         if (args[1] == "mcp" || args[1] == "agent") {
+            if (args.size() == 3 && args[2] == "--schema") {
+                std::cout << agentSchema().dump() << '\n';
+                return 0;
+            }
             Job config;
             config.mode = args[1];
             config.root = fs::current_path();
@@ -564,7 +568,8 @@ int command(const std::vector<string>& args) {
                     std::cout
                         << "forge agent|mcp [--root PROJECT] [--max-samples N] [--audio FILE] [--cuda "
                            "ABSOLUTE_OIDN_LIBRARY]\n"
-                           "agent: JSON lines. mcp: stdio tool forge_film. Default session limit: 2000000.\n"
+                           "Use --schema for the JSON contract. Default budget 2000000 primary samples.\n"
+                           "agent reads JSON lines, mcp serves one tool forge_film over stdio.\n"
                            R"({"project":{"scene":"meridian","seconds":2}})"
                         << '\n'
                         << R"({"action":"preview","edit":{"light":{"to":0.2,"last":12}}})" << '\n';

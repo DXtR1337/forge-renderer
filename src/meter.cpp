@@ -2,6 +2,7 @@
 // Measure linear light in the requested rows of a recorded exposure. No GL,
 // external processes, temporary images or full negative reads for a small box.
 #include "film.hpp"
+#include "print.hpp"
 #include <algorithm>
 #include <cstring>
 #include <fstream>
@@ -45,8 +46,8 @@ struct Plate {
                 U64(h.width) * h.height <= 33554432, "Invalid plate size");
         require(h.count <= 9 && (h.count & 1) && h.spp >= h.count && h.spp <= 4096 &&
                 h.fps && h.fps <= 1000 && !(h.maskA & h.maskB) && h.exposure >= 0 &&
-                h.exposure <= 1 && std::isfinite(h.saturation) && std::isfinite(h.gain) &&
-                std::isfinite(h.bloom), "Invalid exposure");
+                h.exposure <= 1 && std::abs(h.saturation) <= 1e6f && std::abs(h.gain) <= 1e6f &&
+                std::abs(h.bloom) <= 1e6f, "Invalid exposure");
         plane = U64(h.width) * h.height * 12;
         require(fs::file_size(path) == record(h.count) + 8, "Unexpected negative length");
         char trailer[8];
@@ -115,10 +116,63 @@ Json number(double n) {
     result.str = s.str();
     return result;
 }
+
+// A grade can be loaded in Darkroom or developed against the full negative.
+// Tables are chronological, while the capture alternates around the centre.
+// White controls with a common EV offset represent gains above the UI's 4x limit.
+Json recipe(Plate& p, double a, double b, bool single, int step) {
+    double peak = std::max({1.,a,b});
+    require(peak <= 32., "Darkroom can save gains up to 32");
+    int pick = int(p.h.count/2) + step;
+    u32 index = u32(2 * std::abs(step) - (step < 0));
+    double shutter = double(p.h.spp) / p.phases[index].samples;
+    require(shutter * peak <= 1024., "Phase too short for this Darkroom gain");
+    int ev = 0;
+    while (peak > 4 * (1 << ev))
+        ++ev;
+    auto values = Json::array(), colors = Json::array();
+    auto open = Json::array(), selected = Json::array(), zero = Json::array();
+    for (double gain : {a,b,1.,1.}) {
+        values.list.emplace_back(gain / (1 << ev));
+        colors.list.emplace_back("#ffffff");
+        auto rgb = [](double v) {
+            Json channels = Json::array();
+            channels.list.assign(3, Json(v));
+            return channels;
+        };
+        open.list.push_back(rgb(gain));
+        selected.list.push_back(rgb(gain * shutter));
+        zero.list.push_back(rgb(0.));
+    }
+    values.list.emplace_back(ev);
+    Json settings = Json::object();
+    settings["shape"] = single ? "single" : "open";
+    settings["colors"] = std::move(colors);
+    settings["values"] = std::move(values);
+    settings["look"] = -1;
+    settings["pick"] = pick;
+    Json result = Json::object();
+    result["format"] = "forge-grade/1";
+    result["settings"] = std::move(settings);
+    result["mask"] = Json();
+    result["gain"] = Json::array();
+    result["paint"] = Json::array();
+    for (int i = 0; i < int(p.h.count); ++i) {
+        const auto& row = i == pick ? selected : zero;
+        result["gain"].list.push_back(single ? row : open);
+        result["paint"].list.push_back(row);
+    }
+    const U64 length = p.record(p.h.count) + 8;
+    result["source"] = sourceId(p.in, length);
+    p.bytes += length;
+    return result;
+}
 } // namespace
 
 Json meter(const Json& request, const fs::path& root) {
-    request.only("meter", {"file","box","step","a","b","ev"});
+    request.only("meter", {"file","box","step","a","b","ev","save"});
+    require(!request.has("save") || request.at("save").type == Json::Bool, "save must be boolean");
+    const bool save = request.has("save") && request.at("save").str == "true";
     Plate p(localAsset(root, request.at("file").text("file")));
     int x = 0, y = 0, w = int(p.h.width), h = int(p.h.height);
     if (request.has("box")) {
@@ -147,7 +201,6 @@ Json meter(const Json& request, const fs::path& root) {
     }
     Json result = Json::object();
     result["ok"] = true;
-    result["bytes"] = p.bytes;
     result["base"] = number(base);
     double ga = 1., gb = 1.;
     if (request.has("ev")) {
@@ -168,6 +221,9 @@ Json meter(const Json& request, const fs::path& root) {
     result["y"] = number(edited);
     if (base > 0 && edited > 0)
         result["ev"] = number(std::log2(edited / base));
+    if (save && (!result.has("reachable") || result.at("reachable").str == "true"))
+        result["file"] = saveProject(recipe(p,ga,gb,single,step),root,"grade.json");
+    result["bytes"] = p.bytes;
     return result;
 }
 } // namespace forge::film

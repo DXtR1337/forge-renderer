@@ -3,6 +3,7 @@
 """Drive the actual stdio process, with isolated state and a zero-sample budget."""
 
 import base64
+import hashlib
 import json
 import struct
 from pathlib import Path
@@ -195,8 +196,50 @@ class Protocol(unittest.TestCase):
                     req(file="../key.fneg"),req(file="key.png"),dict(req(),action="film")):
             self.assertFalse(self.send(bad)[0]["ok"])
         path.write_bytes(buf[:-1])
-        self.assertFalse(self.send(req())[0]["ok"])
+        self.assertFalse(self.send(req(save=True))[0]["ok"])
         self.assertEqual(list(self.root.iterdir()),[path])
+        path.write_bytes(buf)
+        (self.root / "grade.json").write_text("keep")
+        bad,miss,skip,large = self.send(req(save="yes"), req(step=0,ev=-4,save=True),
+                                           req(save=False), req(save=True,a=33))
+        self.assertFalse(bad["ok"] or large["ok"] or miss["reachable"])
+        self.assertNotIn("file",miss)
+        self.assertNotIn("file",skip)
+        jobs = [req(save=True,step=0,ev=1), req(save=True,step=-1,a=20),
+                req(save=True,step=1,b=1.5), req(save=True,ev=.4)]
+        grades = self.send(*jobs)
+        self.assertEqual((self.root / "grade.json").read_text(),"keep")
+        for i,record in enumerate(grades):
+            self.assertEqual(record["file"],f"grade-{i+2}.json")
+            self.assertEqual(record["bytes"], len(buf) + 96 + 12*[3,4,4,7][i])
+            grade = json.loads((self.root / record["file"]).read_text())
+            self.assertEqual(grade["format"],"forge-grade/1")
+            self.assertEqual(grade["source"],hashlib.sha256(buf).hexdigest())
+            self.assertIsNone(grade["mask"])
+            settings = grade["settings"]
+            pick = [1,0,2,1][i]
+            self.assertEqual(settings["pick"],pick)
+            self.assertEqual(settings["shape"],"open" if i == 3 else "single")
+            values = settings["values"]
+            for layer, gain in enumerate([record["a"],record["b"],1.,1.]):
+                actual = values[layer] * 2**values[4]
+                self.assertAlmostEqual(actual,gain,places=5)
+                for j, samples in enumerate([3,1,2]):
+                    weight = actual * 6 / samples if j == pick else 0
+                    for channel in range(3):
+                        self.assertAlmostEqual(grade["paint"][j][layer][channel],weight)
+                        self.assertAlmostEqual(grade["gain"][j][layer][channel],actual if i==3 else weight)
+        try:
+            import numpy  # noqa: F401
+        except ImportError:
+            return
+        sys.path.insert(0,str(Path(__file__).resolve().parents[1] / "tools"))
+        from negative import Negative
+        plate = Negative(path)
+        for record in grades:
+            pixels = plate.develop(json.loads((self.root / record["file"]).read_text()))
+            self.assertAlmostEqual(float(pixels[0,0,1]),record["y"],places=5)
+            self.assertAlmostEqual(float(pixels[0,1,2]),1.)
 
     def test_batch(self):
         ops = [{"edit":{"id":"ring","light":.5}},
@@ -236,6 +279,7 @@ class Protocol(unittest.TestCase):
         tools = r[2]["result"]["tools"]
         self.assertEqual([t["name"] for t in tools], ["forge_film"])
         self.assertLess(len(json.dumps(tools)), 1800)
+        self.assertEqual(json.loads(sp.check_output([EXE, "agent", "--schema"])), tools[0])
         self.assertFalse(r[3]["result"]["isError"])
         self.assertTrue(r[4]["result"]["isError"])
         self.assertEqual(json.loads(r[5]["result"]["content"][0]["text"])["project"], SCENE)

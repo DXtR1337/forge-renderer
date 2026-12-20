@@ -2,7 +2,7 @@
 
 **Silnik do renderowania krótkich filmów i ujęć produktowych.** W Forge każda faza ruchu ma własne światła, geometrię i kamerę. Obraz liczą shadery OpenGL 4.5 na GPU. Kod pochodzi z narzędzi, które powstały przy filmie *Borrowed Time*.
 
-[Wydania](https://github.com/DXtR1337/forge-renderer/releases/latest) · [Pomiary](performance.md) · [Format sceny](scene-stream.md) · [English](../README.md)
+[Wydania](https://github.com/DXtR1337/forge-renderer/releases/latest) · [Blender i Three.js](comparison.md) · [Pomiary](performance.md) · [Format sceny](scene-stream.md) · [English](../README.md)
 
 ![Meridian, mosiężny instrument z ruchomymi pierścieniami](images/meridian.jpg)
 
@@ -53,6 +53,12 @@ python tools\inspect_scene.py karta.forge --frames 12 --shutter 3 --json
 ```
 
 [Przykład](../examples/scene.py) generuje teksturę z wycięciami i ruchomy element. Inspektor sprawdza cały plik bez użycia GPU. Przy błędnym rekordzie podaje pozycję w bajtach. Dla danych ruchu wskazuje też numer pozy, klatki i fazy migawki.
+
+## Ile trwa zapis klatki
+
+Na GTX 1080 przy 512 × 288 i 12 próbkach mediana czasu pomiędzy zapisami klatek wyniosła **168 ms w Forge**, 416 ms w Cycles i 877 ms w Three.js ze śledzeniem ścieżek. EEVEE potrzebował 122 ms, a pojedynczy przebieg rastra Three.js razem z przesłaniem obrazu i zapisem pliku 46 ms. Sposób liczenia światła zmienia wygląd obrazu.
+
+[Pobierz porównanie](https://github.com/DXtR1337/forge-renderer/releases/latest/download/Forge-Meridian.html) i otwórz plik w przeglądarce. Przesuń suwak na tarczy, zmień liczbę próbek i sprawdź czas startu oraz zapis sześciu klatek. Przy 256 próbkach domyślnie liczymy dwie pełne serie. W trzeciej zabrakło wyniku Cycles. Możesz włączyć również tę serię.
 
 ## Licencja
 

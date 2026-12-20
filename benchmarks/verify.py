@@ -32,7 +32,7 @@ def aggregate(jobs, extra=False):
         for engine in ENGINES:
             if spp != 12 and engine == RASTER:
                 continue
-            group = [jobs[f"{tag}-{engine}"] for tag in tags]
+            group = [jobs[f"{tag}-{engine}"] for tag in tags if f"{tag}-{engine}" in jobs]
             values = [dt for run in group for dt in run["next_ms"]]
             length = str(1 if engine == RASTER else spp)
             row = {
@@ -62,6 +62,13 @@ def check(report, base=None):
         expected += list(repeats())
     sha = spec["files"]["meridian.forge"]
     jobs = report["runs"]
+    # A stopped campaign must be explicitly identified and can omit only the final job.
+    interrupted = report.get("interrupted")
+    if interrupted is not None:
+        final = expected[-1]
+        require(interrupted.get("job") == f"{final[0]}-{final[3][-1]}" and
+                interrupted.get("saved_frames") == 0 and interrupted.get("reason"), "stop record")
+        expected[-1] = (*final[:3], final[3][:-1])
     require(len(jobs) == sum(len(v[3]) for v in expected), "run count")
     for tag, spp, count, engines in expected:
         for engine in engines:
@@ -108,6 +115,8 @@ def main():
     args = parser.parse_args()
     data = json.loads(args.report.read_text(encoding="utf-8"))
     results = check(data, args.report.parent)
+    if "interrupted" in data:
+        print("Stopped before the first image of", data["interrupted"]["job"])
     print("Engine       spp    first ms     next ms   total ms   intervals")
     for engine, samples in results.items():
         for n, row in samples.items():

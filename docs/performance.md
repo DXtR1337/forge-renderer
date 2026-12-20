@@ -1,5 +1,7 @@
 # Measuring Forge
 
+For the [comparison with Blender and Three.js](comparison.md), use the separate 512 × 288 export test. The tests below compare kernels within Forge.
+
 The [benchmark](../tools/benchmark.py) renders the same moving shot through several kernels. It compares raw pixel buffers before timing a separate render. A mode with different pixels gets a failing exit status and no speedup in the JSON report.
 
 ## GeForce GTX 1080 results

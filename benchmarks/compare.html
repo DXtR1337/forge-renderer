@@ -68,6 +68,8 @@ button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visi
 .bar{margin-top:7px;background:#26313a;height:6px;border-radius:8px;overflow:hidden}
 .bar i{display:block;height:100%;background:var(--ink);border-radius:8px}
 .note{padding-top:12px;margin-top:8px;border-top:1px solid var(--line);font-size:13px;color:var(--muted)}
+#rotation{font-size:13px;color:var(--muted)}
+#rotation input{vertical-align:middle;accent-color:var(--gold)}
 .note strong{color:var(--text);font-weight:500}
 table{width:100%;border-collapse:collapse;font:13px var(--mono);font-variant-numeric:tabular-nums}
 th,td{text-align:right;border-bottom:1px solid var(--line);padding:11px 8px;white-space:nowrap}
@@ -116,6 +118,7 @@ FORGE</a>
 <div class="metrics"><h2 id="duration"></h2><span class="meta">ms</span></div>
 <div class="controls" id="metric"></div>
 <div id="bars"></div>
+<label id="rotation" hidden><input type="checkbox" id="unpaired"> <span id="rotationText"></span></label>
 <p class="note" id="lead" aria-live="polite"></p>
 </section>
 </div>
@@ -136,7 +139,9 @@ const t = (en,pol) => pl ? pol : en;
 const num = (x,k=1) => x.toLocaleString(pl?'pl-PL':'en-US',{minimumFractionDigits:k,maximumFractionDigits:k});
 const choose = id => q(id).value;
 const n = id => id==='webgl-1'?1:spp;
-const row = id => db.results[id][n(id)];
+const paired = () => spp===256 && db.paired && !q('unpaired').checked;
+const row = id => (paired()?db.paired:db.results)[id][n(id)];
+q('unpaired').onchange=()=>refresh();
 const value = id => row(id)[metric];
 const stat = id => num(value(id))+' ms';
 const keys = Object.keys(names);
@@ -173,10 +178,13 @@ q('viewer').onpointermove=e=>{
 };
 function refresh(){
   const a=choose('left'),b=choose('right');
+  const counts=[...new Set(keys.map(id=>row(id).intervals))].sort((a,b)=>a-b).join('–');
   document.documentElement.lang=pl?'pl':'en'; q('language').textContent=pl?'EN':'PL';
   q('spec').textContent=t('Frame 95  /  512 × 288  /  109,240 triangles','Klatka 95  /  512 × 288  /  109 240 trójkątów');
   q('sampleLabel').textContent=t('Requested samples','Liczba próbek');
   q('duration').textContent=t('Median elapsed time','Mediana czasu');
+  q('rotation').hidden=!(spp===256 && db.paired);
+  q('rotationText').textContent=t('Include incomplete third run','Wlicz niepełną trzecią serię');
   q('caption').textContent=t('Drag across the dial to inspect reflections. The exposure stays fixed.','Przesuń linię po tarczy i porównaj odbicia przy tej samej ekspozycji.');
   q('wipe').setAttribute('aria-label',t('Reveal image A','Odsłoń obraz A'));
   q('switch').setAttribute('aria-label',t('Swap images','Zamień strony'));
@@ -193,7 +201,7 @@ function refresh(){
   const sorted=[...keys].sort((x,y)=>value(x)-value(y));
   const max=value(sorted[sorted.length-1]);
   q('bars').replaceChildren(); q('tbody').replaceChildren();
-  q('thead').innerHTML='<tr>'+[t('Renderer','Silnik'),...titles.map(t=>t[1]),t('Draw + read¹','Rysowanie + odczyt¹'),t('Error²','Błąd²')].map(s=>'<th scope="col">'+s+'</th>').join('')+'</tr>';
+  q('thead').innerHTML='<tr>'+[t('Renderer','Silnik'),...titles.map(t=>t[1]),t('Intervals','Odstępy'),t('Next · min–max','Kolejna · min–maks.'),t('Draw + read¹','Rysowanie + odczyt¹'),t('Error²','Błąd²')].map(s=>'<th scope="col">'+s+'</th>').join('')+'</tr>';
   for (const id of sorted) {
     const side=id===a?'A':id===b?'B':'', c=id===a?'var(--gold)':id===b?'var(--blue)':'#8c9aaa';
     const sel=document.createElement('button');sel.className='row';sel.style.setProperty('--ink',c);
@@ -202,7 +210,7 @@ function refresh(){
     sel.onclick=()=>{if(id===a){q('switch').click()}else{q('right').value=id;refresh()}};
     q('bars').append(sel);
     const r=row(id), quality=db.errors[id+'-'+n(id)];
-    const cells=[names[id],...titles.map(([k])=>num(r[k])),r.draw_read_ms?num(r.draw_read_ms):'—',quality==null?'—':num(quality,4)];
+    const cells=[names[id],...titles.map(([k])=>num(r[k])),r.intervals,num(r.min_ms)+'–'+num(r.max_ms),r.draw_read_ms?num(r.draw_read_ms):'—',quality==null?'—':num(quality,4)];
     const tr=document.createElement('tr');
     for (const item of cells){const td=document.createElement('td');td.textContent=item;tr.append(td)}
     q('tbody').append(tr);
@@ -214,8 +222,18 @@ function refresh(){
   q('cost').textContent=t('¹ WebGL update, draw and readback before file transfer. ² Mean frame RMSE after the display curve, relative to each renderer’s own 256-sample output. This measures convergence within a method.','¹ Aktualizacja, rysowanie i odczyt WebGL przed przesłaniem do zapisu. ² Średni błąd RMSE sześciu klatek po krzywej tonalnej względem własnego obrazu przy 256 próbkach. Mierzy zbieżność w obrębie jednej metody.');
   q('method').textContent=t('How to read the test','Jak czytać pomiary');
   q('exp1').textContent=t('Frames 95–100 share the same camera, geometry, material parameters and four point lights. Shadows and light transport differ. Forge, Cycles and Three.js PT trace paths. EEVEE uses screen tracing. Three.js AA averages jittered raster passes. The 1× reference uses one pass at every setting.','Klatki 95–100 mają wspólną kamerę, geometrię, parametry materiałów i cztery światła punktowe. Silniki inaczej liczą światło i cienie. Forge, Cycles i Three.js PT śledzą ścieżki. EEVEE wykorzystuje dane z obrazu. Three.js AA uśrednia przesunięte próbki rastra. Wariant 1× zawsze rysuje scenę raz.');
-  q('exp2').textContent=t('First frame includes process launch. Next frame uses '+row('forge').intervals+' intervals between saved frames. Six frames includes shutdown. Each process starts fresh after a separate warm-up. Browser timings include Chrome, local transfer and writing floating-point RGB.','Pierwsza klatka obejmuje uruchomienie procesu. Kolejna to mediana z '+row('forge').intervals+' odstępów między zapisami. Czas sześciu klatek obejmuje też zamknięcie. Każdy pomiar ruszał w osobnym procesie po rozgrzewce. W przeglądarce zegar uwzględnia Chrome, lokalny transfer i zapis zmiennoprzecinkowego RGB.');
+  q('exp2').textContent=t('First frame includes process launch. Next frame uses '+counts+' intervals between saved frames. Six frames includes shutdown. Each process starts fresh after a separate warm-up. Browser timings include Chrome, local transfer and writing floating-point RGB.','Pierwsza klatka obejmuje uruchomienie procesu. Kolejna to mediana z '+counts+' odstępów między zapisami. Czas sześciu klatek obejmuje też zamknięcie. Każdy pomiar ruszał w osobnym procesie po rozgrzewce. W przeglądarce zegar uwzględnia Chrome, lokalny transfer i zapis zmiennoprzecinkowego RGB.');
   q('exp3').textContent=t('One workstation and a short animation at low resolution. Matching sample counts do not guarantee matching images. All recorded intervals contribute to the median, including slow frames.','Jedna stacja robocza i krótka animacja w małej rozdzielczości. Równa liczba próbek nie gwarantuje równej jakości. Mediana obejmuje wszystkie zarejestrowane odstępy, łącznie z długimi klatkami.');
+  if (spp===256 && db.paired) {
+    q('lead').append(document.createElement('br'),paired()
+      ?t('Two complete runs at 256 samples.','Dwie pełne serie przy 256 próbkach.')
+      :t('All files. Cycles has two runs, the other paths have three.','Wszystkie pliki. Cycles ma dwie serie, pozostałe metody trzy.'));
+    q('exp3').textContent=t('One workstation and a short animation at low resolution. Matching sample counts do not guarantee matching images. The 1× raster is a separate three-run reference.', 'Jedna stacja robocza i krótka animacja w małej rozdzielczości. Równa liczba próbek nie gwarantuje równej jakości. Raster 1× pochodzi z trzech osobnych serii.');
+    q('exp2').textContent+=t(' The last Cycles job was stopped before saving its first image. Its 256-sample result uses two completed processes.',' Ostatni proces Cycles zatrzymano przed pierwszym zapisem. Wynik przy 256 próbkach obejmuje dwa ukończone przebiegi.');
+  }
+  if (spp===64 && row('forge').max_ms>9000) {
+    q('exp3').textContent+=t(' Three long intervals in the first Forge pass reached 9.53, 6.44 and 2.90 seconds.',' Trzy długie odstępy w pierwszym przebiegu Forge wyniosły 9,53, 6,44 i 2,90 s.');
+  }
   q('source').textContent=t('Raw data and reproduction steps ↗','Surowe dane i instrukcja ↗');
 }
 refresh();

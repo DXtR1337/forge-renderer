@@ -9,7 +9,7 @@
 
 *Meridian* &nbsp; / &nbsp; brass, enamel and a caged incandescent pearl. The [instrument and its animation](src/scene.cpp) are built entirely from code.
 
-[Download a release](https://github.com/DXtR1337/forge-renderer/releases/latest) · [Benchmark](docs/performance.md) · [Scene format](docs/scene-stream.md) · [Polski](docs/pl.md)
+[Download a release](https://github.com/DXtR1337/forge-renderer/releases/latest) · [Blender and Three.js](docs/comparison.md) · [Kernel timings](docs/performance.md) · [Scene format](docs/scene-stream.md) · [Polski](docs/pl.md)
 
 ## Your first frame
 
@@ -45,7 +45,7 @@ The studio scales a Wavefront OBJ to the turntable, lights it and animates a cam
 python tools/film.py ./forge take.mp4 --frames 192 --fps 24 --spp 24 --shutter 3
 ```
 
-The first command writes numbered PNGs. The second sends RGBA frames directly to FFmpeg and renders one eight-second cycle of Meridian. Use `--obj examples/beacon.obj` for a studio orbit or `--input shot.forge` for a [custom animation](docs/scene-stream.md). Use `--nvenc` with a compatible NVIDIA encoder. The Python helpers require Python 3.9 or newer and use only the standard library. The movie helper also requires FFmpeg on PATH.
+The first command writes numbered PNGs. The second sends RGBA frames directly to FFmpeg and renders one eight-second cycle of Meridian. Use `--obj examples/beacon.obj` for a studio orbit or `--input shot.forge` for a [custom animation](docs/scene-stream.md). Use `--nvenc` with a compatible NVIDIA encoder. The core Python tools require Python 3.9 or newer and use only the standard library. The movie helper also requires FFmpeg on PATH.
 
 Each shutter phase gets its own camera, geometry, lights and acceleration structure. Use an odd phase count from 1 to 9 and choose an spp count divisible by it. `--start 95` resumes a procedural animation at frame 95 with the same absolute time and film grain. No previous frames are needed.
 
@@ -63,6 +63,8 @@ cmake --install build --config Release --prefix package
 Run `./package/forge check` to compile the shader variants on the current driver. To include GPU and end-to-end tests in CTest, add `-DFORGE_GPU_TESTS=ON` at configure time. For a small Linux CI test, use `LIBGL_ALWAYS_SOFTWARE=1` with Mesa.
 
 ## Performance
+
+On a GeForce GTX 1080 at 512 × 288, the median time between **saved** Meridian frames at 12 samples was **168 ms for Forge**, **416 ms for Blender Cycles** and **877 ms for the Three.js path tracer**. EEVEE took 122 ms. A single WebGL raster pass took 46 ms including transfer and saving. The same geometry produces visibly different light transport. [Compare the images, outliers and all sample counts](docs/comparison.md) or [reproduce the run](benchmarks/README.md).
 
 On a **GeForce GTX 1080**, the [first revision](https://github.com/DXtR1337/forge-renderer/tree/22772219c51bd76373aac05e4ac2d542c8c277e8) of the packed kernel rendered the measured frames **4.56× faster on Meridian** and **5.24× faster on Eclipse** than Forge’s reference path. Both raw floating-point sums and display pixels matched. These are short 800 × 450 runs at 12 samples per pixel on one driver. Across whole processes with warm-up, the ratio was 4.02× for each scene.
 

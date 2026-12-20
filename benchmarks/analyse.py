@@ -28,7 +28,7 @@ def frame(directory, name, digest):
     return pixels
 
 
-def collect(root, dest, extra=None):
+def collect(root, dest, extra=None, stop=None):
     spec = read_json(root / "settings.json")
     jobs = {}
     inputs = {tag: root for tag, *_ in schedule()}
@@ -36,6 +36,13 @@ def collect(root, dest, extra=None):
     if extra:
         inputs.update({tag: extra for tag, *_ in repeats()})
         plan += list(repeats())
+    if stop:
+        require(extra and stop.strip(), "a stop reason and a second block are required")
+        tag, spp, count, engines = plan[-1]
+        last = tag + "-" + engines[-1]
+        require(not (extra / last / "times.json").exists() and
+                not list((extra / last).glob("rgb*")), "final job must have saved zero frames")
+        plan[-1] = (tag, spp, count, engines[:-1])
     for tag, _, _, engines in plan:
         for engine in engines:
             key = tag + "-" + engine
@@ -56,6 +63,8 @@ def collect(root, dest, extra=None):
             yield frame(root / key, name, digest)
 
     report = {"format": 1, "settings": spec, "runs": jobs, "results": aggregate(jobs, bool(extra)), "views": {}}
+    if stop:
+        report["interrupted"] = {"job": last, "reason": stop, "saved_frames": 0}
     if extra:
         report["repeat_settings"] = read_json(extra / "settings.json")
     dest.mkdir(parents=True, exist_ok=False)
@@ -91,8 +100,9 @@ def main():
     parser.add_argument("raw", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--extra", type=Path, help="Second measurement block from suite.py --extra")
+    parser.add_argument("--stopped-last", metavar="REASON", help="Document a final job stopped before its first image")
     args = parser.parse_args()
-    collect(args.raw, args.output, args.extra)
+    collect(args.raw, args.output, args.extra, args.stopped_last)
 
 
 if __name__ == "__main__":

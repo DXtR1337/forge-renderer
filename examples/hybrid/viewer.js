@@ -87,6 +87,9 @@ async function start() {
     document.querySelector('#bounce span').textContent = 'Światło odbite';
     document.querySelector('#mirror span').textContent = 'Odbicie w podłodze';
     q('home').textContent = 'Reset kamery';
+    q('seek').setAttribute('aria-label','Czas animacji');
+    q('quality').setAttribute('aria-label','Liczba pikseli');
+    q('quality').lastElementChild.textContent = 'Natywna';
     q('about').textContent = 'Sterowanie';
     q('close').textContent = 'Zamknij';
     q('guide').textContent = 'Obróć scenę przeciągnięciem. Użyj kółka myszy lub dwóch palców, żeby przybliżyć obraz. Spacja zatrzymuje mechanizm. Przesuń suwak, żeby wybrać chwilę z ośmiu sekund animacji.';
@@ -113,7 +116,10 @@ async function start() {
   const light = installLighting(renderer, world, mats, unpackCache(cache), world.background);
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enablePan = false;
-  controls.minPolarAngle = .14;
+  // Keep the lens on the audience side of the workshop columns.
+  controls.minAzimuthAngle = -1.10;
+  controls.maxAzimuthAngle = 1.10;
+  controls.minPolarAngle = .32;
   controls.maxPolarAngle = Math.PI / 2 + .08;
   controls.minDistance = 2.45;
   controls.maxDistance = 9;
@@ -124,10 +130,17 @@ async function start() {
     samples:Math.min(4, gl.getParameter(gl.MAX_SAMPLES))
   });
   const post = develop(frame.texture);
-  let dirty = true, playing = !matchMedia('(prefers-reduced-motion: reduce)').matches;
-  let previous = 0, time = 95/24, lastPose = -1;
+  // No continuous GPU work until the visitor starts the clock.
+  let dirty = true, playing = false;
+  let pending = false, previous = 0, time = 95/24, lastPose = -1;
   let width = 0, height = 0, stamp = 0, shots = 0, fps = 0;
-  const mark = () => { dirty = true; };
+  function request() {
+    if (!pending && !document.hidden) {
+      pending = true;
+      requestAnimationFrame(step);
+    }
+  }
+  const mark = () => { dirty = true; request(); };
   controls.addEventListener('change', mark);
   function resize() {
     const w = Math.max(1,innerWidth), h = Math.max(1,innerHeight);
@@ -140,21 +153,23 @@ async function start() {
     camera.aspect = width/height;
     // Keep the entire mechanism in view on both portrait and landscape screens.
     const film = 36 / pose.stage[3];
-    camera.fov = 2*Math.atan(Math.max(film / (2*camera.aspect), .255)) * 180/Math.PI;
+    camera.fov = 2*Math.atan(Math.max(.39*film / camera.aspect, .356)) * 180/Math.PI;
     camera.updateProjectionMatrix();
     mark();
   }
   function home() {
     aim(camera, pose.stage, width, height);
-    controls.target.set(0,0,1.474);
+    controls.target.set(0,0,1.410);
     controls.update();
     resize();
   }
   function status() {
+    q('motion').setAttribute('aria-pressed',String(playing));
     q('motion').textContent = playing ? text('Pause','Pauza') : text('Play','Start');
     q('facts').textContent = width+' × '+height+(playing && fps?'  ·  '+fps+' fps':'');
   }
   function step(now) {
+    pending = false;
     if (playing && previous) time = (time + Math.min(.09, (now-previous)/1000)) % 8;
     previous = now;
     controls.update();
@@ -182,9 +197,10 @@ async function start() {
       }
       status();
     }
-    requestAnimationFrame(step);
+    if (playing) request();
   }
   function save() {
+    if (lastPose < 0) return;
     playing = false;
     status();
     const track = capture(camera, {width, height, focus:camera.position.distanceTo(controls.target)});
@@ -220,6 +236,6 @@ async function start() {
   resize();
   home();
   q('status').hidden = true;
-  step(performance.now());
+  request();
 }
 start().catch(e=>{q('status').hidden=false;q('status').textContent=e.message;console.error(e)});

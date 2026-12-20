@@ -535,7 +535,7 @@ constexpr char help[] =
   Use - for stdin. Example of a two-second shot
   {"scene":"meridian","orbit":[0,80],"zoom":[1,1.3],"light":{"to":0.2,"last":12}}
   Or {"fps":60,"size":[1920,1080],"shots":[{"id":"dial","seconds":2},{"scene":"eclipse"}]}
-  Shot fields: id scene seconds|frames start speed ease orbit zoom roll focus lamp light ev track trim reverse
+  Shot fields: id scene seconds|frames start speed ease orbit zoom roll focus lamp light ev track at trim reverse
   Tracks: number, [from,to] or {"from":1,"to":2,"last":12,"ease":"in"}
   Quality: --draft, --cuda ABSOLUTE_OIDN_LIBRARY. Film: --cache-only, --audio FILE.
   Optional controls: fps size spp shutter exposure. Use plan with identical render settings.

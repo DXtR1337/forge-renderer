@@ -46,6 +46,13 @@ jobs:
         run: python -B benchmarks/cpu/check.py
       - name: Check frame reuse, counters and candidate traces
         run: python -B benchmarks/film.py
+      - name: Check editing, preview, plate and session evidence
+        run: |
+          python -B benchmarks/agent.py --verify benchmarks/results/agent/session.json
+          python -B benchmarks/takes.py --verify benchmarks/results/agent/takes.json
+          python -B benchmarks/startup.py --verify benchmarks/results/agent/startup.json
+          python -B benchmarks/lighting.py --verify benchmarks/results/agent/lighting.json
+          python -B benchmarks/compact.py --verify benchmarks/results/agent/compact.json
       - name: Exercise the camera bridge
         run: node --test examples/hybrid/test-camera.mjs
       - name: Configure

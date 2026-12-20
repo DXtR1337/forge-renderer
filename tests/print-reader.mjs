@@ -11,9 +11,27 @@ const reader = runInNewContext(src + '\nLightPrint', {
   Blob, TextDecoder, TextEncoder, crypto, DecompressionStream, CompressionStream, Response
 });
 const sha = data => createHash('sha256').update(data).digest('hex');
-for (const path of process.argv.slice(2)) {
+const ui = await readFile(new URL('../tools/darkroom.js',import.meta.url), 'utf8');
+const use = (start,end) => {
+  const pos = ui.indexOf(start), stop = ui.indexOf(end,pos);
+  assert(pos >= 0 && stop > pos);
+  return ui.slice(pos,stop);
+};
+const validate = runInNewContext([
+  use('const names =','const original ='),
+  use('function weights(', 'function unpackGains('),
+  use('function validateGrade(', 'function loadGrade('),
+  'validateGrade'].join('\n'), {});
+const files = process.argv.slice(2);
+const grade = files[0]?.endsWith('.json') ? JSON.parse(await readFile(files.shift(),'utf8')) : null;
+assert(files.length,'Supply at least one print');
+for (const path of files) {
   const blob = await openAsBlob(path);
   const x = await reader.open(blob, () => {});
+  if (grade) {
+    assert.equal(validate(grade,x.db).state.pick,grade.settings.pick);
+    assert.throws(()=>validate({...grade,source:''},x.db));
+  }
   assert.equal(sha(x.raw),x.db.hash);
   assert.equal(x.scene instanceof Blob, x.db.stage);
   if (x.scene) {

@@ -1,0 +1,269 @@
+[
+  {
+    "input": {
+      "size": [
+        3840,
+        2160
+      ],
+      "shots": [
+        {
+          "id": "arc",
+          "frames": 8,
+          "track": "core",
+          "at": [
+            [
+              0.1,
+              0.05
+            ],
+            [
+              0.8,
+              0.7
+            ]
+          ],
+          "roll": [
+            -45,
+            135
+          ],
+          "zoom": [
+            1.6,
+            0.6
+          ],
+          "orbit": [
+            90,
+            -40
+          ]
+        },
+        {
+          "id": "reverse",
+          "scene": "eclipse",
+          "frames": 9,
+          "trim": [
+            1,
+            8
+          ],
+          "reverse": true,
+          "track": "beacon",
+          "at": {
+            "to": [
+              0.67,
+              0.33
+            ],
+            "last": 5
+          }
+        },
+        {
+          "id": "point",
+          "frames": 4,
+          "track": [
+            0,
+            0,
+            1.2
+          ],
+          "at": [
+            0,
+            1
+          ],
+          "orbit": [
+            -100,
+            100
+          ]
+        }
+      ]
+    },
+    "output": {
+      "aim_px": 0.0006,
+      "foreground": [
+        {
+          "frame": 3,
+          "percent": 89,
+          "shot": "point",
+          "views": 4
+        }
+      ],
+      "ok": true,
+      "views": 19
+    }
+  },
+  {
+    "input": {
+      "size": [
+        1080,
+        1920
+      ],
+      "shots": [
+        {
+          "id": "arc",
+          "frames": 8,
+          "track": "core",
+          "at": [
+            [
+              0.1,
+              0.05
+            ],
+            [
+              0.8,
+              0.7
+            ]
+          ],
+          "roll": [
+            -45,
+            135
+          ],
+          "zoom": [
+            1.6,
+            0.6
+          ],
+          "orbit": [
+            90,
+            -40
+          ]
+        },
+        {
+          "id": "reverse",
+          "scene": "eclipse",
+          "frames": 9,
+          "trim": [
+            1,
+            8
+          ],
+          "reverse": true,
+          "track": "beacon",
+          "at": {
+            "to": [
+              0.67,
+              0.33
+            ],
+            "last": 5
+          }
+        },
+        {
+          "id": "point",
+          "frames": 4,
+          "track": [
+            0,
+            0,
+            1.2
+          ],
+          "at": [
+            0,
+            1
+          ],
+          "orbit": [
+            -100,
+            100
+          ]
+        }
+      ]
+    },
+    "output": {
+      "aim_px": 0.0004,
+      "foreground": [
+        {
+          "frame": 0,
+          "percent": 60,
+          "shot": "reverse",
+          "views": 7
+        },
+        {
+          "frame": 3,
+          "percent": 69,
+          "shot": "point",
+          "views": 4
+        }
+      ],
+      "ok": true,
+      "views": 19
+    }
+  },
+  {
+    "input": {
+      "size": [
+        1280,
+        1280
+      ],
+      "shots": [
+        {
+          "id": "arc",
+          "frames": 8,
+          "track": "core",
+          "at": [
+            [
+              0.1,
+              0.05
+            ],
+            [
+              0.8,
+              0.7
+            ]
+          ],
+          "roll": [
+            -45,
+            135
+          ],
+          "zoom": [
+            1.6,
+            0.6
+          ],
+          "orbit": [
+            90,
+            -40
+          ]
+        },
+        {
+          "id": "reverse",
+          "scene": "eclipse",
+          "frames": 9,
+          "trim": [
+            1,
+            8
+          ],
+          "reverse": true,
+          "track": "beacon",
+          "at": {
+            "to": [
+              0.67,
+              0.33
+            ],
+            "last": 5
+          }
+        },
+        {
+          "id": "point",
+          "frames": 4,
+          "track": [
+            0,
+            0,
+            1.2
+          ],
+          "at": [
+            0,
+            1
+          ],
+          "orbit": [
+            -100,
+            100
+          ]
+        }
+      ]
+    },
+    "output": {
+      "aim_px": 0.0002,
+      "foreground": [
+        {
+          "frame": 0,
+          "percent": 40,
+          "shot": "reverse",
+          "views": 7
+        },
+        {
+          "frame": 3,
+          "percent": 93,
+          "shot": "point",
+          "views": 4
+        }
+      ],
+      "ok": true,
+      "views": 19
+    }
+  }
+]

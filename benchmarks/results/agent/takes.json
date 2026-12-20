@@ -1,0 +1,755 @@
+{
+  "executables": {
+    "before": "bae3862398618dc620bd862f882bf5897e1b3ebef650fabaceb65e373c04e0bc",
+    "shared": "4b1560e7b40edc3ed3fa6bbe4cdeac530f81da89e09920c7a33faca56685a563"
+  },
+  "pairs": [
+    {
+      "frame": 60,
+      "order": [
+        "shared",
+        "before"
+      ],
+      "shared": {
+        "process_ms": 349.083,
+        "first": {
+          "bytes": 1147672,
+          "choices": 6,
+          "file": "preview.png",
+          "fps": 60,
+          "frame": 60,
+          "frames": 6,
+          "ms": 307,
+          "new": 6,
+          "ok": true,
+          "post_ms": 1,
+          "remaining": 0,
+          "reuse": 0,
+          "samples": 1036800,
+          "size": "320x180",
+          "trace_ms": 72
+        },
+        "cached": {
+          "bytes": 1147672,
+          "choices": 6,
+          "file": "preview-2.png",
+          "fps": 60,
+          "frame": 60,
+          "frames": 6,
+          "ms": 4,
+          "new": 0,
+          "ok": true,
+          "post_ms": 0,
+          "remaining": 0,
+          "reuse": 6,
+          "samples": 0,
+          "size": "320x180",
+          "trace_ms": 0
+        },
+        "sha256": "37b5bce67210e66aa6cc690280accd1020b5d97f1740a930e4a40ba937dee5f4"
+      },
+      "before": {
+        "process_ms": 12224.461,
+        "first": {
+          "bytes": 1147672,
+          "choices": 6,
+          "file": "preview.png",
+          "fps": 60,
+          "frame": 60,
+          "frames": 6,
+          "ms": 12153,
+          "new": 6,
+          "ok": true,
+          "post_ms": 5,
+          "remaining": 0,
+          "reuse": 0,
+          "samples": 1036800,
+          "size": "320x180",
+          "trace_ms": 231
+        },
+        "cached": {
+          "bytes": 1147672,
+          "choices": 6,
+          "file": "preview-2.png",
+          "fps": 60,
+          "frame": 60,
+          "frames": 6,
+          "ms": 5,
+          "new": 0,
+          "ok": true,
+          "post_ms": 0,
+          "remaining": 0,
+          "reuse": 6,
+          "samples": 0,
+          "size": "320x180",
+          "trace_ms": 0
+        },
+        "sha256": "37b5bce67210e66aa6cc690280accd1020b5d97f1740a930e4a40ba937dee5f4"
+      }
+    },
+    {
+      "frame": 33,
+      "order": [
+        "before",
+        "shared"
+      ],
+      "before": {
+        "process_ms": 725.239,
+        "first": {
+          "bytes": 1147672,
+          "choices": 6,
+          "file": "preview.png",
+          "fps": 60,
+          "frame": 33,
+          "frames": 6,
+          "ms": 680,
+          "new": 6,
+          "ok": true,
+          "post_ms": 2,
+          "remaining": 0,
+          "reuse": 0,
+          "samples": 1036800,
+          "size": "320x180",
+          "trace_ms": 111
+        },
+        "cached": {
+          "bytes": 1147672,
+          "choices": 6,
+          "file": "preview-2.png",
+          "fps": 60,
+          "frame": 33,
+          "frames": 6,
+          "ms": 5,
+          "new": 0,
+          "ok": true,
+          "post_ms": 0,
+          "remaining": 0,
+          "reuse": 6,
+          "samples": 0,
+          "size": "320x180",
+          "trace_ms": 0
+        },
+        "sha256": "37692e2486efffcb7f48a8c31266bba311bbfd669e57dec4f17a243e69724962"
+      },
+      "shared": {
+        "process_ms": 394.918,
+        "first": {
+          "bytes": 1147672,
+          "choices": 6,
+          "file": "preview.png",
+          "fps": 60,
+          "frame": 33,
+          "frames": 6,
+          "ms": 353,
+          "new": 6,
+          "ok": true,
+          "post_ms": 2,
+          "remaining": 0,
+          "reuse": 0,
+          "samples": 1036800,
+          "size": "320x180",
+          "trace_ms": 105
+        },
+        "cached": {
+          "bytes": 1147672,
+          "choices": 6,
+          "file": "preview-2.png",
+          "fps": 60,
+          "frame": 33,
+          "frames": 6,
+          "ms": 5,
+          "new": 0,
+          "ok": true,
+          "post_ms": 0,
+          "remaining": 0,
+          "reuse": 6,
+          "samples": 0,
+          "size": "320x180",
+          "trace_ms": 0
+        },
+        "sha256": "37692e2486efffcb7f48a8c31266bba311bbfd669e57dec4f17a243e69724962"
+      }
+    },
+    {
+      "frame": 41,
+      "order": [
+        "shared",
+        "before"
+      ],
+      "shared": {
+        "process_ms": 383.962,
+        "first": {
+          "bytes": 1147672,
+          "choices": 6,
+          "file": "preview.png",
+          "fps": 60,
+          "frame": 41,
+          "frames": 6,
+          "ms": 343,
+          "new": 6,
+          "ok": true,
+          "post_ms": 2,
+          "remaining": 0,
+          "reuse": 0,
+          "samples": 1036800,
+          "size": "320x180",
+          "trace_ms": 87
+        },
+        "cached": {
+          "bytes": 1147672,
+          "choices": 6,
+          "file": "preview-2.png",
+          "fps": 60,
+          "frame": 41,
+          "frames": 6,
+          "ms": 5,
+          "new": 0,
+          "ok": true,
+          "post_ms": 0,
+          "remaining": 0,
+          "reuse": 6,
+          "samples": 0,
+          "size": "320x180",
+          "trace_ms": 0
+        },
+        "sha256": "a8fd0a0e45c320a0d16f380a51b7523409a6890d37ed31cf5c38f835a03a9917"
+      },
+      "before": {
+        "process_ms": 657.111,
+        "first": {
+          "bytes": 1147672,
+          "choices": 6,
+          "file": "preview.png",
+          "fps": 60,
+          "frame": 41,
+          "frames": 6,
+          "ms": 615,
+          "new": 6,
+          "ok": true,
+          "post_ms": 2,
+          "remaining": 0,
+          "reuse": 0,
+          "samples": 1036800,
+          "size": "320x180",
+          "trace_ms": 77
+        },
+        "cached": {
+          "bytes": 1147672,
+          "choices": 6,
+          "file": "preview-2.png",
+          "fps": 60,
+          "frame": 41,
+          "frames": 6,
+          "ms": 5,
+          "new": 0,
+          "ok": true,
+          "post_ms": 0,
+          "remaining": 0,
+          "reuse": 6,
+          "samples": 0,
+          "size": "320x180",
+          "trace_ms": 0
+        },
+        "sha256": "a8fd0a0e45c320a0d16f380a51b7523409a6890d37ed31cf5c38f835a03a9917"
+      }
+    },
+    {
+      "frame": 52,
+      "order": [
+        "before",
+        "shared"
+      ],
+      "before": {
+        "process_ms": 672.647,
+        "first": {
+          "bytes": 1147672,
+          "choices": 6,
+          "file": "preview.png",
+          "fps": 60,
+          "frame": 52,
+          "frames": 6,
+          "ms": 632,
+          "new": 6,
+          "ok": true,
+          "post_ms": 2,
+          "remaining": 0,
+          "reuse": 0,
+          "samples": 1036800,
+          "size": "320x180",
+          "trace_ms": 78
+        },
+        "cached": {
+          "bytes": 1147672,
+          "choices": 6,
+          "file": "preview-2.png",
+          "fps": 60,
+          "frame": 52,
+          "frames": 6,
+          "ms": 5,
+          "new": 0,
+          "ok": true,
+          "post_ms": 0,
+          "remaining": 0,
+          "reuse": 6,
+          "samples": 0,
+          "size": "320x180",
+          "trace_ms": 0
+        },
+        "sha256": "e0c26d66a842a0685d477dda3caa0af59c6ae603ec8f81ea4eafbe1eec44ae98"
+      },
+      "shared": {
+        "process_ms": 354.635,
+        "first": {
+          "bytes": 1147672,
+          "choices": 6,
+          "file": "preview.png",
+          "fps": 60,
+          "frame": 52,
+          "frames": 6,
+          "ms": 314,
+          "new": 6,
+          "ok": true,
+          "post_ms": 1,
+          "remaining": 0,
+          "reuse": 0,
+          "samples": 1036800,
+          "size": "320x180",
+          "trace_ms": 78
+        },
+        "cached": {
+          "bytes": 1147672,
+          "choices": 6,
+          "file": "preview-2.png",
+          "fps": 60,
+          "frame": 52,
+          "frames": 6,
+          "ms": 4,
+          "new": 0,
+          "ok": true,
+          "post_ms": 0,
+          "remaining": 0,
+          "reuse": 6,
+          "samples": 0,
+          "size": "320x180",
+          "trace_ms": 0
+        },
+        "sha256": "e0c26d66a842a0685d477dda3caa0af59c6ae603ec8f81ea4eafbe1eec44ae98"
+      }
+    },
+    {
+      "frame": 59,
+      "order": [
+        "shared",
+        "before"
+      ],
+      "shared": {
+        "process_ms": 390.648,
+        "first": {
+          "bytes": 1147672,
+          "choices": 6,
+          "file": "preview.png",
+          "fps": 60,
+          "frame": 59,
+          "frames": 6,
+          "ms": 350,
+          "new": 6,
+          "ok": true,
+          "post_ms": 2,
+          "remaining": 0,
+          "reuse": 0,
+          "samples": 1036800,
+          "size": "320x180",
+          "trace_ms": 101
+        },
+        "cached": {
+          "bytes": 1147672,
+          "choices": 6,
+          "file": "preview-2.png",
+          "fps": 60,
+          "frame": 59,
+          "frames": 6,
+          "ms": 5,
+          "new": 0,
+          "ok": true,
+          "post_ms": 0,
+          "remaining": 0,
+          "reuse": 6,
+          "samples": 0,
+          "size": "320x180",
+          "trace_ms": 0
+        },
+        "sha256": "3ed6066f9ce09654991f6c14f2bbb6939f5ae908b743536e907d5a75c3354a5f"
+      },
+      "before": {
+        "process_ms": 691.19,
+        "first": {
+          "bytes": 1147672,
+          "choices": 6,
+          "file": "preview.png",
+          "fps": 60,
+          "frame": 59,
+          "frames": 6,
+          "ms": 650,
+          "new": 6,
+          "ok": true,
+          "post_ms": 2,
+          "remaining": 0,
+          "reuse": 0,
+          "samples": 1036800,
+          "size": "320x180",
+          "trace_ms": 110
+        },
+        "cached": {
+          "bytes": 1147672,
+          "choices": 6,
+          "file": "preview-2.png",
+          "fps": 60,
+          "frame": 59,
+          "frames": 6,
+          "ms": 4,
+          "new": 0,
+          "ok": true,
+          "post_ms": 0,
+          "remaining": 0,
+          "reuse": 6,
+          "samples": 0,
+          "size": "320x180",
+          "trace_ms": 0
+        },
+        "sha256": "3ed6066f9ce09654991f6c14f2bbb6939f5ae908b743536e907d5a75c3354a5f"
+      }
+    },
+    {
+      "frame": 61,
+      "order": [
+        "before",
+        "shared"
+      ],
+      "before": {
+        "process_ms": 688.568,
+        "first": {
+          "bytes": 1147672,
+          "choices": 6,
+          "file": "preview.png",
+          "fps": 60,
+          "frame": 61,
+          "frames": 6,
+          "ms": 648,
+          "new": 6,
+          "ok": true,
+          "post_ms": 2,
+          "remaining": 0,
+          "reuse": 0,
+          "samples": 1036800,
+          "size": "320x180",
+          "trace_ms": 111
+        },
+        "cached": {
+          "bytes": 1147672,
+          "choices": 6,
+          "file": "preview-2.png",
+          "fps": 60,
+          "frame": 61,
+          "frames": 6,
+          "ms": 4,
+          "new": 0,
+          "ok": true,
+          "post_ms": 0,
+          "remaining": 0,
+          "reuse": 6,
+          "samples": 0,
+          "size": "320x180",
+          "trace_ms": 0
+        },
+        "sha256": "1f7cf168f8fa84abcfb076998a81202b9e4ae71f093a08925ae7d69ddc6c37b8"
+      },
+      "shared": {
+        "process_ms": 393.182,
+        "first": {
+          "bytes": 1147672,
+          "choices": 6,
+          "file": "preview.png",
+          "fps": 60,
+          "frame": 61,
+          "frames": 6,
+          "ms": 352,
+          "new": 6,
+          "ok": true,
+          "post_ms": 2,
+          "remaining": 0,
+          "reuse": 0,
+          "samples": 1036800,
+          "size": "320x180",
+          "trace_ms": 113
+        },
+        "cached": {
+          "bytes": 1147672,
+          "choices": 6,
+          "file": "preview-2.png",
+          "fps": 60,
+          "frame": 61,
+          "frames": 6,
+          "ms": 4,
+          "new": 0,
+          "ok": true,
+          "post_ms": 0,
+          "remaining": 0,
+          "reuse": 6,
+          "samples": 0,
+          "size": "320x180",
+          "trace_ms": 0
+        },
+        "sha256": "1f7cf168f8fa84abcfb076998a81202b9e4ae71f093a08925ae7d69ddc6c37b8"
+      }
+    },
+    {
+      "frame": 72,
+      "order": [
+        "shared",
+        "before"
+      ],
+      "shared": {
+        "process_ms": 410.12,
+        "first": {
+          "bytes": 1147672,
+          "choices": 6,
+          "file": "preview.png",
+          "fps": 60,
+          "frame": 72,
+          "frames": 6,
+          "ms": 369,
+          "new": 6,
+          "ok": true,
+          "post_ms": 2,
+          "remaining": 0,
+          "reuse": 0,
+          "samples": 1036800,
+          "size": "320x180",
+          "trace_ms": 118
+        },
+        "cached": {
+          "bytes": 1147672,
+          "choices": 6,
+          "file": "preview-2.png",
+          "fps": 60,
+          "frame": 72,
+          "frames": 6,
+          "ms": 5,
+          "new": 0,
+          "ok": true,
+          "post_ms": 0,
+          "remaining": 0,
+          "reuse": 6,
+          "samples": 0,
+          "size": "320x180",
+          "trace_ms": 0
+        },
+        "sha256": "63fa2a288092f473f933dd321f0aeda5e2af427dd41e76973af4886418cdbf37"
+      },
+      "before": {
+        "process_ms": 698.205,
+        "first": {
+          "bytes": 1147672,
+          "choices": 6,
+          "file": "preview.png",
+          "fps": 60,
+          "frame": 72,
+          "frames": 6,
+          "ms": 657,
+          "new": 6,
+          "ok": true,
+          "post_ms": 2,
+          "remaining": 0,
+          "reuse": 0,
+          "samples": 1036800,
+          "size": "320x180",
+          "trace_ms": 118
+        },
+        "cached": {
+          "bytes": 1147672,
+          "choices": 6,
+          "file": "preview-2.png",
+          "fps": 60,
+          "frame": 72,
+          "frames": 6,
+          "ms": 5,
+          "new": 0,
+          "ok": true,
+          "post_ms": 0,
+          "remaining": 0,
+          "reuse": 6,
+          "samples": 0,
+          "size": "320x180",
+          "trace_ms": 0
+        },
+        "sha256": "63fa2a288092f473f933dd321f0aeda5e2af427dd41e76973af4886418cdbf37"
+      }
+    },
+    {
+      "frame": 81,
+      "order": [
+        "before",
+        "shared"
+      ],
+      "before": {
+        "process_ms": 684.57,
+        "first": {
+          "bytes": 1147672,
+          "choices": 6,
+          "file": "preview.png",
+          "fps": 60,
+          "frame": 81,
+          "frames": 6,
+          "ms": 644,
+          "new": 6,
+          "ok": true,
+          "post_ms": 2,
+          "remaining": 0,
+          "reuse": 0,
+          "samples": 1036800,
+          "size": "320x180",
+          "trace_ms": 110
+        },
+        "cached": {
+          "bytes": 1147672,
+          "choices": 6,
+          "file": "preview-2.png",
+          "fps": 60,
+          "frame": 81,
+          "frames": 6,
+          "ms": 5,
+          "new": 0,
+          "ok": true,
+          "post_ms": 0,
+          "remaining": 0,
+          "reuse": 6,
+          "samples": 0,
+          "size": "320x180",
+          "trace_ms": 0
+        },
+        "sha256": "3869da7e1bcfe2344de4c5eaacc96dac8f251e524c49d4827ebd4b6e8295877c"
+      },
+      "shared": {
+        "process_ms": 402.282,
+        "first": {
+          "bytes": 1147672,
+          "choices": 6,
+          "file": "preview.png",
+          "fps": 60,
+          "frame": 81,
+          "frames": 6,
+          "ms": 362,
+          "new": 6,
+          "ok": true,
+          "post_ms": 2,
+          "remaining": 0,
+          "reuse": 0,
+          "samples": 1036800,
+          "size": "320x180",
+          "trace_ms": 117
+        },
+        "cached": {
+          "bytes": 1147672,
+          "choices": 6,
+          "file": "preview-2.png",
+          "fps": 60,
+          "frame": 81,
+          "frames": 6,
+          "ms": 4,
+          "new": 0,
+          "ok": true,
+          "post_ms": 0,
+          "remaining": 0,
+          "reuse": 6,
+          "samples": 0,
+          "size": "320x180",
+          "trace_ms": 0
+        },
+        "sha256": "3869da7e1bcfe2344de4c5eaacc96dac8f251e524c49d4827ebd4b6e8295877c"
+      }
+    },
+    {
+      "frame": 87,
+      "order": [
+        "shared",
+        "before"
+      ],
+      "shared": {
+        "process_ms": 404.537,
+        "first": {
+          "bytes": 1147672,
+          "choices": 6,
+          "file": "preview.png",
+          "fps": 60,
+          "frame": 87,
+          "frames": 6,
+          "ms": 363,
+          "new": 6,
+          "ok": true,
+          "post_ms": 2,
+          "remaining": 0,
+          "reuse": 0,
+          "samples": 1036800,
+          "size": "320x180",
+          "trace_ms": 117
+        },
+        "cached": {
+          "bytes": 1147672,
+          "choices": 6,
+          "file": "preview-2.png",
+          "fps": 60,
+          "frame": 87,
+          "frames": 6,
+          "ms": 5,
+          "new": 0,
+          "ok": true,
+          "post_ms": 0,
+          "remaining": 0,
+          "reuse": 6,
+          "samples": 0,
+          "size": "320x180",
+          "trace_ms": 0
+        },
+        "sha256": "ece4316a154f824184c0aa7f073237d434c20e9f6b49f52a36f7b7fc97c204a7"
+      },
+      "before": {
+        "process_ms": 705.907,
+        "first": {
+          "bytes": 1147672,
+          "choices": 6,
+          "file": "preview.png",
+          "fps": 60,
+          "frame": 87,
+          "frames": 6,
+          "ms": 664,
+          "new": 6,
+          "ok": true,
+          "post_ms": 2,
+          "remaining": 0,
+          "reuse": 0,
+          "samples": 1036800,
+          "size": "320x180",
+          "trace_ms": 118
+        },
+        "cached": {
+          "bytes": 1147672,
+          "choices": 6,
+          "file": "preview-2.png",
+          "fps": 60,
+          "frame": 87,
+          "frames": 6,
+          "ms": 5,
+          "new": 0,
+          "ok": true,
+          "post_ms": 0,
+          "remaining": 0,
+          "reuse": 6,
+          "samples": 0,
+          "size": "320x180",
+          "trace_ms": 0
+        },
+        "sha256": "ece4316a154f824184c0aa7f073237d434c20e9f6b49f52a36f7b7fc97c204a7"
+      }
+    }
+  ]
+}

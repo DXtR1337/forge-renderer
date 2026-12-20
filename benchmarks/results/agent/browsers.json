@@ -1,0 +1,68 @@
+{
+  "chromium": {
+    "ok": true,
+    "version": "143.0.7499.4",
+    "capabilities": [
+      true,
+      true,
+      "function",
+      "function"
+    ],
+    "ms": 5240,
+    "meta": [
+      960,
+      540,
+      9,
+      true
+    ],
+    "errors": [],
+    "urls": [],
+    "message": "",
+    "bytes": 27049157,
+    "scene": "e6d9a9d0f47802bcef857152b9a5f4879a3bc5fb291c8309083ba316032ad0c7"
+  },
+  "firefox": {
+    "ok": true,
+    "version": "144.0.2",
+    "capabilities": [
+      true,
+      true,
+      "function",
+      "function"
+    ],
+    "ms": 4498,
+    "meta": [
+      960,
+      540,
+      9,
+      true
+    ],
+    "errors": [],
+    "urls": [],
+    "message": "",
+    "bytes": 27188191,
+    "scene": "e6d9a9d0f47802bcef857152b9a5f4879a3bc5fb291c8309083ba316032ad0c7"
+  },
+  "webkit": {
+    "ok": true,
+    "version": "26.0",
+    "capabilities": [
+      true,
+      true,
+      "function",
+      "function"
+    ],
+    "ms": 3435,
+    "meta": [
+      960,
+      540,
+      9,
+      true
+    ],
+    "errors": [],
+    "urls": [],
+    "message": "",
+    "bytes": 27019706,
+    "scene": "e6d9a9d0f47802bcef857152b9a5f4879a3bc5fb291c8309083ba316032ad0c7"
+  }
+}

@@ -1,0 +1,293 @@
+// SPDX-License-Identifier: MIT
+#include "film.hpp"
+#include <fstream>
+#include <cstdlib>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#else
+#include <cerrno>
+#include <csignal>
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
+extern char** environ;
+#endif
+
+namespace forge::film {
+using std::runtime_error;
+
+namespace {
+#ifdef _WIN32
+struct Handle {
+    HANDLE value = nullptr;
+    void reset() {
+        if (value && value != INVALID_HANDLE_VALUE)
+            CloseHandle(value);
+        value = nullptr;
+    }
+    ~Handle() { reset(); }
+};
+std::wstring quote(const std::wstring& word) {
+    std::wstring result = L"\"";
+    size_t slash = 0;
+    for (wchar_t c : word) {
+        if (c == L'\\')
+            ++slash;
+        else {
+            result.append(c == L'"' ? 2 * slash + 1 : slash, L'\\');
+            result += c;
+            slash = 0;
+        }
+    }
+    return result.append(slash * 2, L'\\') + L'"';
+}
+fs::path ffmpeg() {
+    // Search absolute PATH entries only. Never probe the shot's directory implicitly.
+    std::wstring path(32768, 0);
+    DWORD n = GetEnvironmentVariableW(L"PATH", path.data(), DWORD(path.size()));
+    if (n && n < path.size()) {
+        path.resize(n);
+        std::wistringstream paths(path);
+        for (std::wstring dir; std::getline(paths, dir, L';');) {
+            if (dir.size() >= 2 && dir.front() == L'"' && dir.back() == L'"')
+                dir = dir.substr(1, dir.size() - 2);
+            auto program = fs::path(dir) / L"ffmpeg.exe";
+            std::error_code e;
+            if (program.is_absolute() && fs::is_regular_file(program, e))
+                return program;
+        }
+    }
+    throw runtime_error("Install FFmpeg with libx264 on PATH, or use preview");
+}
+#else
+fs::path ffmpeg() {
+    const char* path = std::getenv("PATH");
+    std::istringstream paths(path ? path : "");
+    for (string dir; std::getline(paths, dir, ':');) {
+        fs::path p = fs::path(dir) / "ffmpeg";
+        std::error_code e;
+        if (p.is_absolute() && fs::is_regular_file(p, e) && access(p.c_str(), X_OK) == 0)
+            return p;
+    }
+    throw runtime_error("Install FFmpeg with libx264 on PATH, or use preview");
+}
+#endif
+} // namespace
+
+// Stream bytes to a child with fixed arguments. No shell, no user-supplied flags.
+// The first pass produces independently reusable access units. The second just
+// timestamps and copies them into one MP4, optionally adding the soundtrack.
+struct Encoder::Impl {
+#ifdef _WIN32
+    Handle child, sink;
+#else
+    pid_t pid = -1;
+    int sink = -1;
+#endif
+    bool running = false;
+    explicit Impl(const std::vector<string>& args) {
+#ifdef _WIN32
+        auto exe = ffmpeg();
+        auto command = quote(exe.wstring());
+        for (const auto& a : args)
+            command += L" " + quote(fs::u8path(a).wstring());
+        SECURITY_ATTRIBUTES sa{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
+        Handle source, err;
+        if (!CreatePipe(&source.value, &sink.value, &sa, 0) ||
+            !SetHandleInformation(sink.value, HANDLE_FLAG_INHERIT, 0))
+            throw runtime_error("Cannot initialize the FFmpeg pipe");
+        HANDLE self = GetCurrentProcess();
+        if (!DuplicateHandle(self, GetStdHandle(STD_ERROR_HANDLE), self, &err.value, 0, TRUE,
+                             DUPLICATE_SAME_ACCESS))
+            err.value = CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, nullptr);
+        STARTUPINFOW startup{};
+        startup.cb = sizeof(startup);
+        startup.dwFlags = STARTF_USESTDHANDLES;
+        startup.hStdInput = source.value;
+        startup.hStdError = startup.hStdOutput = err.value;
+        PROCESS_INFORMATION proc{};
+        if (!CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr,
+                            nullptr, &startup, &proc))
+            throw runtime_error("Could not start FFmpeg");
+        CloseHandle(proc.hThread);
+        child.value = proc.hProcess;
+#else
+        auto exe = ffmpeg();
+        std::vector<char*> argv{const_cast<char*>(exe.c_str())};
+        for (const auto& a : args)
+            argv.push_back(const_cast<char*>(a.c_str()));
+        argv.push_back(nullptr);
+        int ends[2];
+        if (pipe(ends))
+            throw runtime_error("Cannot initialize the FFmpeg pipe");
+        posix_spawn_file_actions_t actions;
+        int ec = posix_spawn_file_actions_init(&actions);
+        if (!ec) {
+            ec = posix_spawn_file_actions_adddup2(&actions, ends[0], STDIN_FILENO);
+            if (!ec && ends[0] != STDIN_FILENO)
+                ec = posix_spawn_file_actions_addclose(&actions, ends[0]);
+            if (!ec)
+                ec = posix_spawn_file_actions_addclose(&actions, ends[1]);
+            if (!ec)
+                ec = posix_spawn(&pid, exe.c_str(), &actions, nullptr, argv.data(), environ);
+            posix_spawn_file_actions_destroy(&actions);
+        }
+        ::close(ends[0]);
+        if (ec) {
+            ::close(ends[1]);
+            throw runtime_error("Could not start FFmpeg");
+        }
+        std::signal(SIGPIPE, SIG_IGN);
+        sink = ends[1];
+#endif
+        running = true;
+    }
+    int finish() {
+        if (!running)
+            return 0;
+        running = false;
+#ifdef _WIN32
+        sink.reset();
+        DWORD result = 1;
+        if (WaitForSingleObject(child.value, INFINITE) == WAIT_OBJECT_0)
+            GetExitCodeProcess(child.value, &result);
+        child.reset();
+        return int(result);
+#else
+        ::close(sink);
+        int result = 0;
+        pid_t ended;
+        do {
+            ended = waitpid(pid, &result, 0);
+        } while (ended < 0 && errno == EINTR);
+        return ended == pid && WIFEXITED(result) ? WEXITSTATUS(result) : 1;
+#endif
+    }
+    ~Impl() { finish(); }
+};
+
+Encoder::Encoder(const fs::path& out, int w, int h, int fps, const fs::path& audio) {
+    std::vector<string> args{"-hide_banner", "-loglevel", "error", "-nostdin", "-n"};
+    string rate = std::to_string(fps);
+    if (w != 0) {
+        args.insert(args.end(), {"-f",
+                                 "rawvideo",
+                                 "-pixel_format",
+                                 "rgba",
+                                 "-video_size",
+                                 std::to_string(w) + "x" + std::to_string(h),
+                                 "-framerate",
+                                 rate,
+                                 "-i",
+                                 "pipe:0",
+                                 "-an",
+                                 "-vf",
+                                 "scale=out_color_matrix=bt709:out_range=tv",
+                                 "-pix_fmt",
+                                 "yuv420p",
+                                 "-colorspace",
+                                 "bt709",
+                                 "-color_trc",
+                                 "bt709",
+                                 "-color_primaries",
+                                 "bt709",
+                                 "-color_range",
+                                 "tv",
+                                 "-c:v",
+                                 "libx264",
+                                 "-preset",
+                                 "fast",
+                                 "-tune",
+                                 "zerolatency",
+                                 "-threads",
+                                 "2",
+                                 "-qp",
+                                 "16",
+                                 "-g",
+                                 "1",
+                                 "-bf",
+                                 "0",
+                                 "-x264-params",
+                                 "aud=1:repeat-headers=1:stitchable=1",
+                                 "-f",
+                                 "h264"});
+    } else {
+        args.insert(args.end(), {"-f", "h264", "-r", rate, "-i", "pipe:0"});
+        if (!audio.empty())
+            args.insert(args.end(), {"-protocol_whitelist", "file", "-i", fs::absolute(audio).u8string(),
+                                     "-map", "0:v:0", "-map", "1:a:0", "-af", "apad", "-shortest", "-c:a",
+                                     "aac", "-b:a", "256k", "-ar", "48000"});
+        args.insert(args.end(),
+                    {"-map_metadata", "-1", "-c:v", "copy", "-movflags", "+faststart", "-f", "mp4"});
+    }
+    args.push_back(fs::absolute(out).u8string());
+    p = std::make_unique<Impl>(args);
+}
+void Encoder::push(const Bytes& data) {
+    if (!p->running)
+        throw runtime_error("The video pipe is already closed");
+    for (size_t i = 0; i < data.size();) {
+        size_t n = std::min<size_t>(data.size() - i, 1 << 20);
+#ifdef _WIN32
+        DWORD sent = 0;
+        bool ok = WriteFile(p->sink.value, data.data() + i, DWORD(n), &sent, nullptr) && sent;
+#else
+        auto sent = ::write(p->sink, data.data() + i, n);
+        if (sent < 0 && errno == EINTR)
+            continue;
+        bool ok = sent > 0;
+#endif
+        if (!ok)
+            throw runtime_error("FFmpeg closed its input. Check codec availability and disk space");
+        i += size_t(sent);
+    }
+}
+void Encoder::close() {
+    if (p->finish())
+        throw runtime_error("FFmpeg failed. Check libx264, audio and disk space");
+}
+Encoder::~Encoder() = default;
+
+std::vector<Bytes> packets(const fs::path& file, size_t count) {
+    auto size = fs::file_size(file);
+    if (size == 0 || size > (512ull << 20))
+        throw runtime_error("Invalid encoded block size");
+    std::ifstream input(file, std::ios::binary);
+    Bytes buf(static_cast<size_t>(size));
+    if (!input.read(reinterpret_cast<char*>(buf.data()), std::streamsize(size)))
+        throw runtime_error("Short encoded block");
+    std::vector<Bytes> out;
+    size_t start = 0;
+    bool sps = false, pps = false, aud = false, idr = false;
+    auto save = [&](size_t end) {
+        if (!(sps && pps && aud && idr) || end <= start || out.size() >= count)
+            throw runtime_error("Frame is not an independent H.264 access unit");
+        out.emplace_back(buf.begin() + start, buf.begin() + end);
+        start = end;
+        sps = pps = aud = idr = false;
+    };
+    for (size_t i = 0; i + 3 < buf.size(); ++i) {
+        if (buf[i] || buf[i + 1] || buf[i + 2] != 1)
+            continue;
+        auto at = i && !buf[i - 1] ? i - 1 : i;
+        int kind = buf[i + 3] & 31;
+        if (kind == 9) {
+            if (aud)
+                save(at);
+            aud = true;
+        }
+        sps |= kind == 7;
+        pps |= kind == 8;
+        idr |= kind == 5;
+        if (kind == 1)
+            throw runtime_error("Unexpected predicted frame");
+        i += 2;
+    }
+    save(buf.size());
+    if (out.size() != count)
+        throw runtime_error("Missing encoded frames");
+    return out;
+}
+} // namespace forge::film

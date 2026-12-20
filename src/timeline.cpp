@@ -1,0 +1,362 @@
+// SPDX-License-Identifier: MIT
+#include "film.hpp"
+#include "print.hpp"
+#include <fstream>
+#include <set>
+
+namespace forge::film {
+using std::runtime_error;
+
+// Cache lookup only. Each packet also stores the full request and a data CRC.
+U64 fingerprint(const void* ptr, size_t n, U64 state) {
+    auto bytes = static_cast<const u8*>(ptr);
+    for (size_t j = 0; j < n; ++j)
+        state = (state ^ bytes[j]) * 1099511628211ull;
+    return state;
+}
+string hex(U64 h) {
+    std::ostringstream s;
+    s << std::hex << std::setw(16) << std::setfill('0') << h;
+    return s.str();
+}
+U64 fileId(const fs::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in)
+        throw runtime_error("Cannot open input");
+    std::array<char, 65536> b{};
+    U64 h = fingerprint(nullptr, 0);
+    do {
+        in.read(b.data(), b.size());
+        h = fingerprint(b.data(), size_t(in.gcount()), h);
+    } while (in);
+    if (!in.eof() || in.bad())
+        throw runtime_error("Could not read the entire input");
+    return h;
+}
+
+fs::path localAsset(const fs::path& root, const string& value) {
+    if (value.empty() || value.find_first_of(":\\") != string::npos || value.find('\0') != string::npos)
+        throw runtime_error("Use a relative asset path with forward slashes");
+    auto name = fs::u8path(value);
+    if (name.has_root_path())
+        throw runtime_error("Expected a project-relative asset path");
+    for (const auto& part : name)
+        if (part == "..")
+            throw runtime_error("Assets must stay within the project");
+    auto resolved = fs::canonical(root / name);
+    auto relative = resolved.lexically_relative(fs::canonical(root));
+    if (relative.empty() || *relative.begin() == ".." || !fs::is_regular_file(resolved))
+        throw runtime_error("Expected a file inside the project");
+    return resolved;
+}
+
+float Curve::at(double frame) const {
+    if (frame < first)
+        return float(from);
+    if (frame >= end || from == to)
+        return float(to);
+    double t = (frame - first) / (end - first);
+    if (ease == Smooth)
+        t = t * t * (3 - 2 * t);
+    if (ease == In)
+        t *= t;
+    if (ease == Out)
+        t *= 2 - t;
+    return float(from + (to - from) * t);
+}
+namespace {
+Curve::Shape easing(const string& s) {
+    if (s == "smooth")
+        return Curve::Smooth;
+    if (s == "linear")
+        return Curve::Linear;
+    if (s == "in")
+        return Curve::In;
+    if (s == "out")
+        return Curve::Out;
+    throw runtime_error("ease must be smooth, linear, in or out");
+}
+
+Curve curve(const Json& item, const string& key, double base, double lo, double hi, int n,
+            Curve::Shape ease) {
+    Curve c{base, base, 0, n - 1, ease};
+    if (!item.has(key))
+        return c;
+    auto& x = item.at(key);
+    if (x.type == Json::Number)
+        c.from = c.to = x.real(key, lo, hi);
+    else if (x.type == Json::List && x.list.size() == 2) {
+        c.from = x.list[0].real(key, lo, hi);
+        c.to = x.list[1].real(key, lo, hi);
+    } else if (x.type == Json::Object) {
+        x.only(key, {"from", "to", "last", "ease"});
+        if (x.has("from"))
+            c.from = x.at("from").real(key + ".from", lo, hi);
+        c.to = x.at("to").real(key + ".to", lo, hi);
+        if (x.has("ease"))
+            c.ease = easing(x.get("ease", ""));
+        if (x.has("last")) {
+            int k = x.at("last").integer(key + ".last", 1, n);
+            c.first = n - k;
+        }
+    } else
+        throw runtime_error(key + " needs a number, [from,to] or {to,last}");
+    return c;
+}
+
+std::shared_ptr<Source> probe(const string& value, const fs::path& root) {
+    auto s = std::make_shared<Source>();
+    if (value == "meridian" || value == "eclipse") {
+        s->kind = s->id = value;
+        s->lights = 6;
+        return s;
+    }
+    auto ext = fs::u8path(value).extension().u8string();
+    if (ext != ".png" && ext != ".obj" && ext != ".forge")
+        throw runtime_error("scene must be meridian, eclipse, a Stage PNG, OBJ or .forge");
+    s->file = localAsset(root, value);
+    s->kind = ext;
+    if (ext == ".forge") {
+        std::ifstream in(s->file, std::ios::binary);
+        World w = readStream(in);
+        validateMesh(w.fixed, w.materials.size());
+        U64 h = fingerprint(w.materials.data(), w.materials.size() * sizeof(Material));
+        for (auto& bank : w.textures) {
+            U64 layers = bank.size();
+            h = fingerprint(&layers, sizeof(layers), h);
+            for (auto& image : bank)
+                h = fingerprint(image.data(), image.size(), h);
+        }
+        h = fingerprint(w.fixed.vertices.data(), w.fixed.vertices.size() * sizeof(Vertex), h);
+        h = fingerprint(w.fixed.faces.data(), w.fixed.faces.size() * sizeof(Face), h);
+        s->id = "clip-" + hex(h);
+        s->lights = 32;
+        Pose p;
+        while (in.peek() != std::char_traits<char>::eof()) {
+            if (s->offsets.size() >= 216000)
+                throw runtime_error("Clip exceeds 216000 poses");
+            s->offsets.push_back(in.tellg());
+            w.animate(p, 0);
+            validateMesh(p.moving, w.materials.size());
+            s->lights = std::min(s->lights, int(p.stage.rows[8].xyz.z));
+            U64 k = fingerprint(&p.stage, sizeof(Stage));
+            k = fingerprint(p.moving.vertices.data(), p.moving.vertices.size() * sizeof(Vertex), k);
+            s->poses.push_back(fingerprint(p.moving.faces.data(), p.moving.faces.size() * sizeof(Face), k));
+        }
+        if (s->poses.empty())
+            throw runtime_error("Scene stream needs at least one pose");
+    } else {
+        if (fs::file_size(s->file) > (ext == ".png" ? (512ull << 20) : (256ull << 20)))
+            throw runtime_error("Scene exceeds the film input budget");
+        s->id = ext + "-" + hex(fileId(s->file));
+        if (ext == ".png") {
+            auto shot = readExposure(s->file);
+            Pose p;
+            shot.world.animate(p, 0);
+            s->lights = int(p.stage.rows[8].xyz.z);
+        } else {
+            std::ifstream in(s->file);
+            readObj(in);
+            s->lights = 3;
+        }
+    }
+    return s;
+}
+int clipIndex(const Shot& shot, double sec, int fps) {
+    return shot.src->poses.size() == 1
+               ? 0
+               : int(std::llround(shot.start * fps + std::round(sec * fps) * shot.speed));
+}
+} // namespace
+
+Timeline::Timeline(const Json& input, const Job& job) {
+    if (input.type != Json::Object)
+        throw runtime_error("Expected a shot object or {shots:[...]}");
+    std::vector<Json> single;
+    const auto* rows = &single;
+    if (input.has("shots")) {
+        input.only("film", {"fps", "size", "spp", "shutter", "exposure", "shots"});
+        const auto& a = input.at("shots");
+        if (a.type != Json::List)
+            throw runtime_error("shots must be an array");
+        rows = &a.list;
+        fps = input.getInt("fps", fps, 1, 120);
+        spp = input.getInt("spp", spp, 1, 4096);
+        shutter = input.getInt("shutter", spp >= 3 ? 3 : 1, 1, 9);
+        if (shutter > spp || !(shutter & 1))
+            throw runtime_error("shutter must be odd and no greater than spp");
+        if (input.has("exposure"))
+            exposure = input.at("exposure").real("exposure", 0, 1);
+        if (input.has("size")) {
+            auto& dims = input.at("size");
+            if (dims.type != Json::List || dims.list.size() != 2)
+                throw runtime_error("size must be [width,height]");
+            width = dims.list[0].integer("width", 32, 8192);
+            height = dims.list[1].integer("height", 32, 8192);
+            if ((width | height) & 1 || width * height > 33554432)
+                throw runtime_error("Use even dimensions up to 33554432 pixels");
+        }
+    } else
+        single.push_back(input);
+    if (rows->empty() || rows->size() > 1024)
+        throw runtime_error("Provide 1 to 1024 shots");
+    if (job.mode == "preview" || job.draft) {
+        int longest = job.mode == "preview" ? 320 : 512;
+        double scale = std::min(1., longest / double(std::max(width, height)));
+        width = std::max(2, 2 * int(std::round(width * scale / 2)));
+        height = std::max(2, 2 * int(std::round(height * scale / 2)));
+        spp = std::min(spp, job.mode == "preview" ? 3 : 6);
+        shutter = std::min(shutter, spp >= 3 && job.mode != "preview" ? 3 : 1);
+    }
+    std::set<string> names;
+    std::map<string, std::shared_ptr<Source>> sources;
+    for (const auto& item : *rows) {
+        Shot s;
+        const string row = "shots[" + std::to_string(shots.size()) + "]";
+        try {
+            item.only(row, {"id", "scene", "seconds", "frames", "start", "speed", "ease", "orbit", "zoom",
+                            "roll", "light", "lamp", "ev", "focus"});
+            s.name = item.get("id", std::to_string(shots.size() + 1));
+            if (s.name.empty() || s.name.size() > 64 || !names.insert(s.name).second)
+                throw runtime_error("Give each shot a unique id of 1 to 64 bytes");
+            if (item.has("seconds") && item.has("frames"))
+                throw runtime_error("Choose seconds or frames");
+            s.count = item.has("seconds")
+                          ? int(std::llround(item.at("seconds").real("seconds", 0, 3600) * fps))
+                          : item.getInt("frames", 2 * fps, 1, 216000);
+            if (s.count < 1 || frames + s.count > 216000)
+                throw runtime_error("Expected at least one frame per shot, at most 216000 in total");
+            s.first = frames;
+            frames += s.count;
+            string value = item.get("scene", "meridian");
+            if (!sources.count(value))
+                sources.emplace(value, probe(value, job.root));
+            s.src = sources.at(value);
+            if (item.has("start"))
+                s.start = item.at("start").real("start", 0, 86400);
+            if (item.has("speed"))
+                s.speed = item.at("speed").real("speed", -100, 100);
+            if (!s.src->poses.empty()) {
+                for (int j : {0, s.count - 1}) {
+                    int p = clipIndex(s, j / double(fps), fps);
+                    if (p < 0 || p >= int(s.src->poses.size()))
+                        throw runtime_error("Shot extends beyond the .forge poses");
+                }
+            }
+            if (item.has("lamp")) {
+                if (!item.has("light") || !s.src->lights)
+                    throw runtime_error("lamp selects a light track in a lit scene");
+                s.lamp = item.at("lamp").integer("lamp", 0, s.src->lights - 1);
+            }
+            auto shape = easing(item.get("ease", "smooth"));
+            s.orbit = curve(item, "orbit", 0., -3600., 3600., s.count, shape);
+            s.zoom = curve(item, "zoom", 1., .05, 32., s.count, shape);
+            s.roll = curve(item, "roll", 0., -3600., 3600., s.count, shape);
+            s.ev = curve(item, "ev", 0., -16., 16., s.count, shape);
+            s.light = curve(item, "light", 1., 0., 128., s.count, shape);
+            s.focus = curve(item, "focus", 1., .05, 32., s.count, shape);
+            shots.push_back(s);
+        } catch (const std::exception& e) {
+            throw runtime_error(row + " " + e.what());
+        }
+    }
+}
+
+Sample Shot::sample(double frame, int fps) const {
+    float power = light.at(frame);
+    return {start + frame * speed / fps,
+            orbit.at(frame),
+            zoom.at(frame),
+            roll.at(frame),
+            ev.at(frame),
+            power,
+            focus.at(frame),
+            power == 1.f ? -1 : lamp};
+}
+void Sample::apply(Stage& stage) const {
+    auto& r = stage.rows;
+    if (orbit != 0 || zoom != 1) {
+        V target = r[0].xyz + r[3].xyz * r[1].w;
+        for (int j = 1; j <= 3; ++j)
+            r[j].xyz = rotate(r[j].xyz, {0, 0, 1}, orbit * pi / 180.f);
+        r[1].w /= zoom;
+        r[0].xyz = target - r[3].xyz * r[1].w;
+    }
+    if (roll != 0)
+        for (int j = 1; j <= 2; ++j)
+            r[j].xyz = rotate(r[j].xyz, r[3].xyz, roll * pi / 180.f);
+    r[1].w *= focus;
+    r[7].xyz.z *= std::exp2(ev);
+    for (int j = 0; j < int(r[8].xyz.z); ++j)
+        if (lamp == -1 || lamp == j)
+            r[17 + 4 * j].w *= light;
+    validateStage(stage);
+}
+
+// A new playback order or a renamed shot leaves the local sampling clock intact.
+// Include evaluated controls at *every* shutter tap, including sub-frame changes.
+string Timeline::key(const Shot& shot, int frame, const string& profile) const {
+    string b = profile + "|" + shot.src->id + "|";
+    auto add = [&](const auto& v) { b.append(reinterpret_cast<const char*>(&v), sizeof(v)); };
+    add(frame);
+    if (!shot.src->poses.empty())
+        add(shot.src->poses.at(clipIndex(shot, frame / double(fps), fps)));
+    for (int j = 0; j < shutter; ++j) {
+        auto s = shot.sample(shutterTime(j, shutter, frame, exposure), fps);
+        if (shot.src->kind != ".forge" && shot.src->kind != ".png")
+            add(s.time);
+        add(s.orbit);
+        add(s.zoom);
+        add(s.roll);
+        add(s.ev);
+        add(s.light);
+        add(s.focus);
+        add(s.lamp);
+    }
+    return b;
+}
+
+World Timeline::open(const Shot& shot, std::shared_ptr<std::istream>& keep) const {
+    const auto& src = *shot.src;
+    World w;
+    if (src.kind == "meridian")
+        w = meridian();
+    else if (src.kind == "eclipse")
+        w = eclipse();
+    else if (src.kind == ".obj") {
+        std::ifstream in(src.file);
+        w = studio(readObj(in));
+    } else if (src.kind == ".png") {
+        w = readExposure(src.file).world;
+        auto frozen = std::make_shared<Pose>();
+        w.animate(*frozen, 0);
+        w.animate = [frozen](Pose& p, double) { p = *frozen; };
+    } else {
+        keep = std::make_shared<std::ifstream>(src.file, std::ios::binary);
+        w = readStream(*keep);
+    }
+    w.animate = [this, &shot, keep, source = std::move(w.animate)](Pose& pose, double sec) {
+        double f = sec * fps;
+        // Match the exact representation used for invalidation, even for
+        // fractional taps whose seconds do not round-trip through division.
+        int index = int(std::round(f));
+        double relative = index;
+        for (int j = 1; j < shutter; ++j) {
+            double pos = shutterTime(j, shutter, index, exposure);
+            if (std::abs(pos - f) < std::abs(relative - f))
+                relative = pos;
+        }
+        auto sample = shot.sample(relative, fps);
+        if (keep) {
+            auto offset = shot.src->offsets.at(clipIndex(shot, sec, fps));
+            keep->clear();
+            keep->seekg(offset);
+            if (!*keep)
+                throw runtime_error("Cannot seek to pose");
+        }
+        source(pose, sample.time);
+        sample.apply(pose.stage);
+    };
+    return w;
+}
+} // namespace forge::film

@@ -173,6 +173,8 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
         o.fps < 1 || o.batch < 1 || o.rows < 0 || (o.rows % 8) ||
         !(o.tile == 2 || o.tile == 4 || o.tile == 8))
         throw std::runtime_error("Invalid render dimensions or sampling parameters");
+    if (!o.frameIndices.empty() && o.frameIndices.size() != size_t(o.frames))
+        throw std::runtime_error("Expected one index per requested frame");
     if (o.capture && (o.groupA & o.groupB))
         throw std::runtime_error("Light groups must be disjoint");
     if (o.capture && (o.effect == Effect::Embers || o.effect == Effect::Jet))
@@ -257,7 +259,7 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
     Stage center;
     for (int frame = 0; frame < o.frames; ++frame) {
         auto t = Clock::now();
-        r.index = o.start + frame;
+        r.index = o.frameIndices.empty() ? o.start + frame : o.frameIndices[frame];
         r.cpuMs = r.buildMs = r.uploadMs = r.fenceMs = r.readMs = 0;
         r.uploaded = r.reserved = r.triangles = r.nodes = 0;
         r.launches = r.flushes = r.waits = r.refits = 0;

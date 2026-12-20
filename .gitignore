@@ -21,6 +21,7 @@ __pycache__/
 *.partial.*
 /package/
 *.mp4
+.forge-cache/
 .env*
 /benchmarks/three/node_modules/
 /benchmarks/three/build/

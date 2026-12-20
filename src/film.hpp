@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+#include "json.hpp"
+#include "renderer.hpp"
+#include <memory>
+
+namespace forge::film {
+namespace fs = std::filesystem;
+using std::string;
+using Bytes = std::vector<u8>;
+using U64 = std::uint64_t;
+struct Curve {
+    enum Shape { Smooth, Linear, In, Out };
+    double from = 0, to = 0;
+    int first = 0, end = 0;
+    Shape ease = Smooth;
+    float at(double frame) const;
+};
+struct Sample {
+    double time;
+    float orbit, zoom, roll, ev, light, focus;
+    int lamp;
+    void apply(Stage&) const;
+};
+struct Source {
+    fs::path file;
+    string id, kind;
+    int lights = 0;
+    std::vector<std::streamoff> offsets;
+    std::vector<U64> poses;
+};
+struct Shot {
+    string name;
+    int count = 0, first = 0, lamp = -1;
+    double start = 0, speed = 1;
+    Curve orbit, zoom, roll, ev, light, focus;
+    std::shared_ptr<Source> src;
+    Sample sample(double frame, int fps) const;
+};
+struct Job {
+    fs::path root, output, cache, oidn, audio;
+    string mode = "plan";
+    string only;
+    U64 budget = 0;
+    int begin = 0, end = -1;
+    bool draft = false, chunks = false, bounded = false;
+};
+struct Timeline {
+    int width = 1920, height = 1080, fps = 60, spp = 24, shutter = 3, frames = 0;
+    double exposure = .5;
+    std::vector<Shot> shots;
+    Timeline(const Json&, const Job&);
+    World open(const Shot&, std::shared_ptr<std::istream>&) const;
+    string key(const Shot&, int frame, const string& profile) const;
+};
+struct Frame {
+    int index;
+    string key;
+    fs::path path;
+};
+struct Encoder {
+    struct Impl;
+    std::unique_ptr<Impl> p;
+    Encoder(const fs::path&, int width, int height, int fps, const fs::path& audio = {});
+    ~Encoder();
+    void push(const Bytes&);
+    void close();
+};
+std::vector<Bytes> packets(const fs::path&, size_t count);
+string hex(U64 h);
+U64 fingerprint(const void*, size_t, U64 state = 14695981039346656037ull);
+U64 fileId(const fs::path&);
+fs::path localAsset(const fs::path&, const string&);
+string readJson(std::istream&);
+Json execute(const Json&, Job);
+int stdioServer(const Job&);
+int command(const std::vector<string>&);
+} // namespace forge::film

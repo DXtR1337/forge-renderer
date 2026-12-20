@@ -19,6 +19,8 @@ struct Options {
     Path path = Path::Packed;
     Effect::Kind effect = Effect::None;
     Denoise denoise = Denoise::Guided;
+    // Shot-local frame numbers allow sparse previews and exact edits in one GPU session.
+    std::vector<int> frameIndices;
     std::filesystem::path shaders;
     std::filesystem::path oidn;
 };

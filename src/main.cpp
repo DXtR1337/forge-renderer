@@ -3,6 +3,7 @@
 #include "gl.hpp"
 #include "image.hpp"
 #include "print.hpp"
+#include "film.hpp"
 #include <charconv>
 #include <chrono>
 #include <fstream>
@@ -23,6 +24,8 @@ using std::string;
 namespace {
 const char* usage = R"(Forge 0.1.0   |   C++ / OpenGL cinematic renderer
 
+  forge film --example
+  forge plan|preview|film MOVIE.json [--draft] [--max-samples N]
   forge info
   forge check [--shaders DIR]
   forge render [--scene meridian|eclipse | --obj FILE | --input FILE] [options]
@@ -448,6 +451,8 @@ int run(const std::vector<string>& args) {
         std::cout << "Forge 0.1.0\n";
         return 0;
     }
+    if (args[1] == "plan" || args[1] == "preview" || args[1] == "film")
+        return film::command(args);
     Command c = parse(args);
     auto& o = c.o;
     if (c.action == "info") {

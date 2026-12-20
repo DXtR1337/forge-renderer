@@ -69,6 +69,7 @@ Output
   --light-b HEX            Lamp group B bitmask (default complement of A)
   --stats FILE             Per-frame CSV timings
   --stats-json FILE        JSON timings, pose bytes and dispatch counters
+  --count-rays             Add shader counters to JSON (diagnostic, affects timing)
   --discard                Render and read back pixels without saving an image
   --force                  Allow overwriting existing output files
 
@@ -229,6 +230,8 @@ Command parse(const std::vector<string>& args) {
             o.detail = false;
         else if (key == "--local-stack")
             o.localStack = true;
+        else if (key == "--count-rays")
+            o.countRays = true;
         else if (key == "--audit")
             o.audit = true;
         else
@@ -242,6 +245,8 @@ Command parse(const std::vector<string>& args) {
         throw runtime_error("Lamp masks overlap");
     if (c.staticHub && (c.action != "render" || c.scene != "meridian" || !c.input.empty() || !c.obj.empty()))
         throw runtime_error("--static-hub requires rendering the built-in Meridian scene");
+    if (o.countRays && c.json.empty())
+        throw runtime_error("--count-rays requires --stats-json");
     if (o.refit && c.action != "render")
         throw runtime_error("--refit requires render");
     if (c.action == "check" || c.action == "info")
@@ -396,6 +401,7 @@ class Report {
             << (o.phaseFlush ? "phase" : "default") << "\",\"refit\":" << (o.refit ? "true" : "false")
             << ",\"builder\":" << jsonText(chooseBuilder(o.builder)==Builder::Avx2?"avx2":"scalar")
             << ",\"negative\":" << (o.capture ? "true" : "false")
+            << ",\"instrumented\":" << (o.countRays ? "true" : "false")
             << ",\"static_hub\":" << (c.staticHub ? "true" : "false") << ",\"frames\":[";
     }
     void frame(const Result& r, double writeMs) {
@@ -410,7 +416,16 @@ class Report {
             << ",\"upload_ms\":" << r.uploadMs << ",\"waits\":" << r.waits
             << ",\"fence_wait_ms\":" << r.fenceMs << ",\"gpu_trace_ms\":" << r.rayMs
             << ",\"gpu_post_ms\":" << r.postMs << ",\"readback_ms\":" << r.readMs
-            << ",\"frame_ms\":" << r.elapsedMs << ",\"write_ms\":" << writeMs << '}';
+            << ",\"frame_ms\":" << r.elapsedMs << ",\"write_ms\":" << writeMs;
+        if (r.rays.totals[0]) {
+            constexpr const char* labels[] = {"primary", "continuation", "shadow", "occluded",
+                "static_walks", "moving_walks", "boxes", "triangles", "surfaces", "lamps", "weighted_lamps"};
+            out << ",\"rays\":{\"peak_stack\":" << r.rays.stackPeak;
+            for (size_t i = 0; i < r.rays.totals.size(); ++i)
+                out << ",\"" << labels[i] << "\":" << r.rays.totals[i];
+            out << '}';
+        }
+        out << '}';
         ++count;
         out.flush();
         if (!out)

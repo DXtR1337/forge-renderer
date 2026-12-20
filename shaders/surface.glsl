@@ -191,6 +191,9 @@ vec3 direct(vec3 p, vec3 v, Surf s, vec2 xi) {
     vec3 dir = vec3(0);
     float total = 0., ww = 0.;
     int nl = int(lens[8].z);
+#ifdef FORGE_COUNT_RAYS
+    lamps += uint(nl);
+#endif
     for (int i = 0; i < nl; i++) {
         Light l = light[i];
         vec3 axis = l.pos.xyz - p;
@@ -238,6 +241,9 @@ vec3 direct(vec3 p, vec3 v, Surf s, vec2 xi) {
         float wt = lumin(c);
         if (wt <= 1e-6)
             continue;
+#ifdef FORGE_COUNT_RAYS
+        ++weighted;
+#endif
         total += wt;
         float draw = rn();
         if (slot < 0 || draw * total < wt) {
@@ -266,6 +272,10 @@ vec3 direct(vec3 p, vec3 v, Surf s, vec2 xi) {
     filterLight = vec3(1.);
 #endif
     bool shade = blocked(shift, ray / dist, max(.0002, dist - .0007));
+#ifdef FORGE_COUNT_RAYS
+    ++shadowRays;
+    occluded += uint(shade);
+#endif
 #ifdef TINTED_SHADOW
     if (!shade)
         chosen *= filterLight;

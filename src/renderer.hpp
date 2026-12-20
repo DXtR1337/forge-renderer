@@ -8,7 +8,7 @@ struct Options {
         batch = 1, tile = 4;
     double exposureTime = .5;
     bool audit = false, detail = true, sequence = false, quickEdges = false;
-    bool localStack = false;
+    bool localStack = false, countRays = false;
     bool ring = false, autoBatch = false, phaseFlush = false, refit = false;
     // A bit identifies a lamp slot in the stage. Unassigned slots belong to the remainder.
     u32 groupA = 0x31u, groupB = ~0x31u;
@@ -22,7 +22,14 @@ struct Options {
     std::filesystem::path shaders;
     std::filesystem::path oidn;
 };
+struct RayCounts {
+    // Primary, continuation, shadow, blocked, fixed walks, moving walks,
+    // boxes, triangles, surface calls, candidate lamps, weighted lamps.
+    std::array<std::uint64_t, 11> totals{};
+    u32 stackPeak = 0;
+};
 struct Result {
+    RayCounts rays;
     int index = 0;
     double cpuMs = 0, rayMs = 0, postMs = 0, elapsedMs = 0;
     double buildMs = 0, uploadMs = 0, fenceMs = 0, readMs = 0;

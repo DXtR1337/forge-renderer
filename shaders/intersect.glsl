@@ -1,3 +1,38 @@
+#ifdef FORGE_COUNT_RAYS
+// All state except the explicitly declared SSBO is private to one invocation.
+// Shard the histogram to avoid serializing every pixel on a single address.
+layout(std430, binding = 7) buffer TraceCounters {
+    uint histogram[];
+};
+uint primaryRays = 0u, continuations = 0u, shadowRays = 0u, occluded = 0u;
+uint fixedWalks = 0u, movingWalks = 0u, boxes = 0u, triangles = 0u;
+uint surfaces = 0u, lamps = 0u, weighted = 0u, peakStack = 0u;
+void countAdd(uint offset, uint value) {
+    if (value == 0u)
+        return;
+    uint prev = atomicAdd(histogram[offset], value);
+    if (prev > 0xffffffffu - value)
+        atomicAdd(histogram[offset + 1u], 1u);
+}
+uint bucket() {
+    return 24u * ((gl_GlobalInvocationID.x + gl_GlobalInvocationID.y * 37u) & 1023u);
+}
+void commitCounts() {
+    uint base = bucket();
+    countAdd(base, primaryRays);
+    countAdd(base + 2u, continuations);
+    countAdd(base + 4u, shadowRays);
+    countAdd(base + 6u, occluded);
+    countAdd(base + 8u, fixedWalks);
+    countAdd(base + 10u, movingWalks);
+    countAdd(base + 12u, boxes);
+    countAdd(base + 14u, triangles);
+    countAdd(base + 16u, surfaces);
+    countAdd(base + 18u, lamps);
+    countAdd(base + 20u, weighted);
+    atomicMax(histogram[base + 22u], peakStack);
+}
+#endif
 // Near an edge, project along the dominant ray axis before testing its sides.
 // See Woop, Benthin and Wald, JCGT 2013. Distances still use the original
 // intersection. The projection is still subject to floating-point rounding.
@@ -31,6 +66,20 @@ bool walk(vec3 o, vec3 d, bool dynamic, bool shadow, inout Hit h) {
     int stack[44];
 #endif
     int top = 0, ix = 0;
+#ifdef FORGE_COUNT_RAYS
+    if (dynamic)
+        ++movingWalks;
+    else
+        ++fixedWalks;
+    // Up to 16 million faces per tree. Flush long batches between walks.
+    if (boxes >= 0x80000000u || triangles >= 0x80000000u) {
+        countAdd(bucket() + 12u, boxes);
+        countAdd(bucket() + 14u, triangles);
+        boxes = 0u;
+        triangles = 0u;
+    }
+    ++boxes;
+#endif
     Node root = dynamic ? node1[0] : node0[0];
     if (bound(root, o, inv, padding, h.t) == INF)
         return false;
@@ -38,6 +87,9 @@ bool walk(vec3 o, vec3 d, bool dynamic, bool shadow, inout Hit h) {
     // Each child is visited at most once. The host bounds the tree depth at 43.
     for (;;) {
         if (ix >= 0) {
+#ifdef FORGE_COUNT_RAYS
+            boxes += 2u;
+#endif
             Node l = dynamic ? node1[ix] : node0[ix];
             Node r = dynamic ? node1[ix + 1] : node0[ix + 1];
             float a = bound(l, o, inv, padding, h.t), b = bound(r, o, inv, padding, h.t);
@@ -46,6 +98,9 @@ bool walk(vec3 o, vec3 d, bool dynamic, bool shadow, inout Hit h) {
                 bool flip = b < a;
                 if (max(a, b) < INF)
                     stack[top++] = flip ? u : v;
+#ifdef FORGE_COUNT_RAYS
+                peakStack = max(peakStack, uint(top));
+#endif
                 ix = flip ? v : u;
                 continue;
             }
@@ -58,6 +113,9 @@ bool walk(vec3 o, vec3 d, bool dynamic, bool shadow, inout Hit h) {
                 ct = z.count;
             }
             for (int a = begin; a < begin + ct; a++) {
+#ifdef FORGE_COUNT_RAYS
+                ++triangles;
+#endif
                 Tri f = dynamic ? tri1[a] : tri0[a];
                 vec3 edge1 = f.b - f.p, edge2 = f.c - f.p;
                 vec3 g = cross(d, edge2);
@@ -132,6 +190,9 @@ bool knownStatic(vec3 o, vec3 d, inout Hit h) {
     int a = imageLoad(hints, tile).x;
     if (a < 0)
         return a == -1;
+#ifdef FORGE_COUNT_RAYS
+    ++triangles;
+#endif
     Tri f = tri0[a];
     vec3 edge1 = f.b - f.p, edge2 = f.c - f.p;
     vec3 g = cross(d, edge2);

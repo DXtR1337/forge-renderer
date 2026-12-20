@@ -78,6 +78,25 @@ def check_parity():
             test = (work / f"{mode}-{frame}.f32").read_bytes()
             require(len(truth) == W * H * 16, "RGBA32F length")
             require(truth == test, f"Accumulation mismatch, {mode}, {frame}")
+    measured = run(*common, "--path", "packed", "--rows", 16, "--batch", 2, "--count-rays",
+                   "--stats-json", "raycounts.json", "--sums", "count.f32")
+    require(measured == ref, "diagnostics changed RGBA")
+    doc = json.loads((work / "raycounts.json").read_text())
+    require(doc["instrumented"] and doc["complete"] and doc["written"] == 2, "diagnostics flags")
+    for row in doc["frames"]:
+        idx = row["frame"]
+        require((work / f"ref-{idx:06d}.f32").read_bytes() == (work / f"count-{idx:06d}.f32").read_bytes(),
+                "diagnostics changed accumulation")
+        q = row["rays"]
+        visible = q["primary"] + q["continuation"]
+        require(q["primary"] == W*H*6, "primary rays")
+        require(visible + q["shadow"] == q["moving_walks"], "moving root tests")
+        require(visible <= q["static_walks"] <= q["moving_walks"], "static root tests")
+        require(0 < q["peak_stack"] <= 43, "peak deferred stack size")
+        require(q["boxes"] >= q["static_walks"] + q["moving_walks"], "box tests")
+        require(q["triangles"] >= q["surfaces"] > 0, "triangle tests")
+        require(q["lamps"] >= q["weighted_lamps"] >= q["shadow"] >= q["occluded"] > 0,
+                "occlusion accounting")
     # Resume in a fresh process. Post effects must use the absolute index.
     resume = run("render", "--width", W, "--height", H, "--start", 96, "--spp", 6,
                  "--shutter", 3, "--out", "-")
@@ -115,6 +134,7 @@ def check_uploads():
         require(info["upload"] == name and info["complete"] and info["written"] == 2, name)
         require([r["frame"] for r in info["frames"]] == [95, 96], "frame indices")
         for r in info["frames"]:
+            require(not info["instrumented"] and "rays" not in r, "unrequested ray counters")
             require(r["renderer"] and r["driver"] and r["rows"] == 16, name)
             require(r["batch"] == (5 if name == "ring" else 1), "step size")
             require(r["dispatches"] == (20 if name == "ring" else 92), "dispatch count")

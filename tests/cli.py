@@ -85,7 +85,7 @@ with tempfile.TemporaryDirectory(prefix="tmp-forge-cli-") as work:
     require(obj.read_bytes() == original, "overwrote the input model")
     invoke("export", "--obj", obj, "--out", "orbit.forge")
     invoke("export", "--obj", obj, "--out", "orbit.forge", expected=1)
-    for args in (("--light-a", "1"), ("--negative", "raw.png"), ("--negative", "x.fneg", "--light-a", "0xf"),
+    for args in (("--count-rays",), ("--light-a", "1"), ("--negative", "raw.png"), ("--negative", "x.fneg", "--light-a", "0xf"),
                  ("--negative", "x.fneg", "--light-a", "ffffffff", "--light-b", "1"),
                  ("--negative", "x.fneg", "--light-b", "100000000"), ("--static-hub", "--scene", "eclipse"), ("--obj", obj, "--static-hub"),
                  ("--batch", "X"), ("--upload", "reuse"), ("--flush", "frame"),

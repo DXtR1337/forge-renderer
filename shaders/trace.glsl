@@ -11,6 +11,12 @@ vec3 trace(vec3 o, vec3 d, float px, vec2 lensSample, vec2 sunSample, out vec4 g
     bool lensed = false;
 #endif
     for (int k = 0; k < 7; k++) {
+#ifdef FORGE_COUNT_RAYS
+        if (k == 0)
+            ++primaryRays;
+        else
+            ++continuations;
+#endif
         Hit h = Hit(INF, -1, false, vec2(0));
         if (moving > 0)
             walk(o, d, true, false, h);
@@ -42,6 +48,9 @@ vec3 trace(vec3 o, vec3 d, float px, vec2 lensSample, vec2 sunSample, out vec4 g
         distanceTraveled += h.t;
         vec3 p = o + h.t * d;
         float cone = max(.00001, distanceTraveled * px);
+#ifdef FORGE_COUNT_RAYS
+        ++surfaces;
+#endif
         Surf m = surface(p, d, h, cone, depth < 2);
         if (m.trans >= .999) {
             o = p + d * .00029;
@@ -293,6 +302,9 @@ void main() {
     imageStore(lightLayers, ivec3(ip, 0), vec4(partA, 0));
     imageStore(lightLayers, ivec3(ip, 1), vec4(partB, 0));
     imageStore(lightLayers, ivec3(ip, 2), vec4(partGlow, 0));
+#endif
+#ifdef FORGE_COUNT_RAYS
+    commitCounts();
 #endif
     imageStore(accum, ip, sum);
 }

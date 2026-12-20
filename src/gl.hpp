@@ -70,6 +70,7 @@ using GLsync = struct SyncHandle*;
 #define GL_SHADER_IMAGE_ACCESS_BARRIER_BIT 0x20
 #define GL_TEXTURE_FETCH_BARRIER_BIT 0x8
 #define GL_TEXTURE_UPDATE_BARRIER_BIT 0x100
+#define GL_BUFFER_UPDATE_BARRIER_BIT 0x0200
 
 #define GL_MAX_TEXTURE_SIZE 0x0D33
 #define GL_MAX_ARRAY_TEXTURE_LAYERS 0x88FF
@@ -93,6 +94,7 @@ using GLsync = struct SyncHandle*;
                 X(void, TexSubImage2D, GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLenum,        \
                   const void*) X(void, Flush, void) X(void, Finish, void)
 #define FN_LIST(X)                                                                                           \
+    X(void, GetBufferSubData, GLenum, ptrdiff_t, ptrdiff_t, void*)                                           \
     X(void, GetTextureSubImage, GLuint, GLint, GLint, GLint, GLint, GLsizei, GLsizei, GLsizei, GLenum,        \
       GLenum, GLsizei, void*)                                                                                \
     X(void, BufferStorage, GLenum, ptrdiff_t, const void*, unsigned)                                         \

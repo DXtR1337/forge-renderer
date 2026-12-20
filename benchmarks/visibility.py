@@ -79,7 +79,7 @@ def variant(folder, key):
         end = src.index("        at = st[--sz]", start)
         beam.write_text(src[:start] + COMPACT + src[end:])
         start = text.index("bool knownStatic")
-        first = text.index("    Tri f = tri0[a];", start)
+        first = text.index("        return a == -1;\n", start) + len("        return a == -1;\n")
         last = text.rindex("#endif")
         text = (text[:start] + "bool tryCandidate(vec3 o, vec3 d, int a, inout Hit h) {\n"
                 + text[first:last] + CANDIDATES + text[last:])

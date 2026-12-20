@@ -48,6 +48,31 @@ struct Timestamps : Unique {
         return b >= a ? double(b - a) * 1.e-6 : 0.;
     }
 };
+// The diagnostic shader spreads writes across 1024 buckets. A carry from
+// atomicAdd of the low word increments the high word. No 64-bit GL extension.
+struct CounterBuffer {
+    Buffer gpu;
+    static constexpr int stride = 24;
+    std::vector<u32> words;
+    void reset() {
+        words.assign(1024 * stride, 0);
+        gpu.upload(7, words, true);
+    }
+    void read(RayCounts& totals) {
+        glMemoryBarrier(GL_BUFFER_UPDATE_BARRIER_BIT);
+        glBindBuffer(GL_SHADER_STORAGE_BUFFER, gpu.id);
+        glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, ptrdiff_t(words.size() * sizeof(u32)), words.data());
+        check("ray counter readback");
+        totals = {};
+        for (size_t j = 0; j < words.size(); j += stride) {
+            for (size_t k = 0; k < totals.totals.size(); ++k) {
+                size_t p = j + 2 * k;
+                totals.totals[k] += words[p] | (std::uint64_t(words[p + 1]) << 32);
+            }
+            totals.stackPeak = std::max(totals.stackPeak, words[j + 22]);
+        }
+    }
+};
 struct Programs {
     Program trace, beam, reconstruct, finite, develop;
     void init(const Options& o, bool masked, bool glass, bool guided) {
@@ -83,6 +108,8 @@ struct Programs {
             defs += "#define STATIC_PREPASS 1\n#define TILING " + std::to_string(o.tile) + "\n";
             beam.compile(o.shaders, {"common.glsl", "beam.glsl"}, defs);
         }
+        if (o.countRays)
+            defs += "#define FORGE_COUNT_RAYS 1\n";
         trace.compile(o.shaders,
                       {"common.glsl", "intersect.glsl", "surface.glsl", "effects.glsl", "trace.glsl"}, defs);
         if (!guided)
@@ -162,6 +189,14 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
         masked |= m.maps[0] >= 0 && m.cutoff > .001f;
         glass |= m.kind == 3 || m.kind == 7;
     }
+    CounterBuffer counters;
+    if (o.countRays) {
+        GLint perStage = 0, slots = 0;
+        glGetIntegerv(GL_MAX_COMPUTE_SHADER_STORAGE_BLOCKS, &perStage);
+        glGetIntegerv(GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS, &slots);
+        if (std::min(perStage, slots) < 8)
+            throw std::runtime_error("Ray counts require eight storage buffer bindings");
+    }
     Programs programs;
     programs.init(o, masked, glass, external);
     std::unique_ptr<Denoiser> denoiser;
@@ -226,6 +261,8 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
         r.cpuMs = r.buildMs = r.uploadMs = r.fenceMs = r.readMs = 0;
         r.uploaded = r.reserved = r.triangles = r.nodes = 0;
         r.launches = r.flushes = r.waits = r.refits = 0;
+        if (o.countRays)
+            counters.reset();
         glClearTexImage(faults.id, 0, GL_RED_INTEGER, GL_UNSIGNED_INT, nullptr);
         accum.image(0, GL_READ_WRITE);
         info.image(1, external ? GL_READ_WRITE : GL_WRITE_ONLY);
@@ -360,6 +397,11 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
         faults.read(&repaired, GL_RED_INTEGER, GL_UNSIGNED_INT);
         if (repaired)
             throw std::runtime_error("Non-finite samples detected: " + std::to_string(repaired));
+        if (o.countRays) {
+            counters.read(r.rays);
+            if (r.rays.totals[0] != std::uint64_t(w) * h * o.spp)
+                throw std::runtime_error("Unexpected number of primary rays");
+        }
         check("frame readback");
         r.readMs = elapsed(read);
         r.elapsedMs = elapsed(t);

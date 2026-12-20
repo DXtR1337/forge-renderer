@@ -1,0 +1,1600 @@
+{
+  "runs": {
+    "h1-webgl-1": {
+      "tag": "h1",
+      "engine": "webgl-1",
+      "width": 512,
+      "height": 288,
+      "spp": 1,
+      "scene_sha256": "5f5ab4b6726a1abc232214612d742eb6b619f84313ad39ff936eed056e9725c8",
+      "input_frames": 6,
+      "first_ms": 1168.4612,
+      "total_ms": 2841.2259,
+      "finish_ms": [
+        1168.4612,
+        1446.541,
+        1685.6088,
+        1920.6035,
+        2147.089,
+        2394.5398
+      ],
+      "next_ms": [
+        278.0798,
+        239.0678,
+        234.9947,
+        226.4855,
+        247.4508
+      ],
+      "chrome": "143.0.7499.4",
+      "options": [
+        "--enable-gpu",
+        "--disable-background-networking",
+        "--disable-sync",
+        "--disk-cache-size=4194304",
+        "--use-angle=vulkan"
+      ],
+      "webgl": {
+        "gpu": "ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA Tesla T4 (0x00001EB8)), NVIDIA)",
+        "revision": "187",
+        "frameMs": [
+          110.5,
+          30.800000000046566,
+          17,
+          16.699999999953434,
+          16.600000000093132,
+          16.600000000093132
+        ],
+        "projectionErrors": [
+          5.107147435978732e-05,
+          6.709920569392125e-06,
+          1.125325084672113e-05,
+          3.6111261550786367e-05,
+          2.3974338859034106e-05,
+          3.237140379042103e-05
+        ],
+        "spp": 1,
+        "count": 6,
+        "mode": "raster"
+      },
+      "outputs": {
+        "rgb-000095.pfm": "d1f482db4e0bfb66f8242114d7771e51b52dba5159e41c5b9d3fac1da2ad1f1f",
+        "rgb-000096.pfm": "4e1685b68655a768c46a23bed7389b351eae218ff0a154644272eec915aa0462",
+        "rgb-000097.pfm": "cc8ca787309c93bf7aabee8812ad18e8d169e29294b50b1536a8dd9ad2e3372c",
+        "rgb-000098.pfm": "500d4717da286050b4fb5f8da979c259ce5c4b697967f46efc99cf92454c5ae4",
+        "rgb-000099.pfm": "1985ede8282abe8e4399eb7c7b681d864b94a509a1cd3e873aa5ea3d6c7ada70",
+        "rgb-000100.pfm": "f099314c90606060d675f74068f519368a427c57640591b9903d2b43cf7efd94"
+      }
+    },
+    "h2-forge": {
+      "tag": "h2",
+      "engine": "forge",
+      "width": 512,
+      "height": 288,
+      "spp": 12,
+      "scene_sha256": "5f5ab4b6726a1abc232214612d742eb6b619f84313ad39ff936eed056e9725c8",
+      "input_frames": 6,
+      "first_ms": 323.2395,
+      "total_ms": 812.9754,
+      "finish_ms": [
+        323.2395,
+        414.6118,
+        504.6245,
+        593.7684,
+        685.7205,
+        777.6912
+      ],
+      "next_ms": [
+        91.3723,
+        90.0127,
+        89.1439,
+        91.9521,
+        91.9707
+      ],
+      "pre": "Tesla T4, 580.82.07, 56, 0, 14913, 1590",
+      "post": "Tesla T4, 580.82.07, 57, 70, 14913, 1575",
+      "internal_frames": [
+        {
+          "frame": "95",
+          "width": "512",
+          "height": "288",
+          "spp": "12",
+          "shutter": "1",
+          "path": "packed",
+          "tile": "0",
+          "batch": "1",
+          "rows": "0",
+          "filter": "off",
+          "cpu_pose_ms": "26.869488",
+          "gpu_trace_ms": "59.435712",
+          "gpu_post_ms": "0.227552",
+          "frame_ms": "107.848080",
+          "write_ms": "1.707098",
+          "stack": "invocation"
+        },
+        {
+          "frame": "96",
+          "width": "512",
+          "height": "288",
+          "spp": "12",
+          "shutter": "1",
+          "path": "packed",
+          "tile": "0",
+          "batch": "1",
+          "rows": "0",
+          "filter": "off",
+          "cpu_pose_ms": "23.968097",
+          "gpu_trace_ms": "59.615200",
+          "gpu_post_ms": "2.269728",
+          "frame_ms": "87.545297",
+          "write_ms": "1.744140",
+          "stack": "invocation"
+        },
+        {
+          "frame": "97",
+          "width": "512",
+          "height": "288",
+          "spp": "12",
+          "shutter": "1",
+          "path": "packed",
+          "tile": "0",
+          "batch": "1",
+          "rows": "0",
+          "filter": "off",
+          "cpu_pose_ms": "23.664073",
+          "gpu_trace_ms": "60.269280",
+          "gpu_post_ms": "0.143424",
+          "frame_ms": "85.723929",
+          "write_ms": "1.640026",
+          "stack": "invocation"
+        },
+        {
+          "frame": "98",
+          "width": "512",
+          "height": "288",
+          "spp": "12",
+          "shutter": "1",
+          "path": "packed",
+          "tile": "0",
+          "batch": "1",
+          "rows": "0",
+          "filter": "off",
+          "cpu_pose_ms": "23.265819",
+          "gpu_trace_ms": "60.155904",
+          "gpu_post_ms": "0.186368",
+          "frame_ms": "85.148106",
+          "write_ms": "1.837446",
+          "stack": "invocation"
+        },
+        {
+          "frame": "99",
+          "width": "512",
+          "height": "288",
+          "spp": "12",
+          "shutter": "1",
+          "path": "packed",
+          "tile": "0",
+          "batch": "1",
+          "rows": "0",
+          "filter": "off",
+          "cpu_pose_ms": "25.392881",
+          "gpu_trace_ms": "60.259456",
+          "gpu_post_ms": "0.194560",
+          "frame_ms": "87.853884",
+          "write_ms": "1.906921",
+          "stack": "invocation"
+        },
+        {
+          "frame": "100",
+          "width": "512",
+          "height": "288",
+          "spp": "12",
+          "shutter": "1",
+          "path": "packed",
+          "tile": "0",
+          "batch": "1",
+          "rows": "0",
+          "filter": "off",
+          "cpu_pose_ms": "24.832116",
+          "gpu_trace_ms": "59.771104",
+          "gpu_post_ms": "0.141216",
+          "frame_ms": "86.303977",
+          "write_ms": "1.866688",
+          "stack": "invocation"
+        }
+      ],
+      "outputs": {
+        "rgb-000095.pfm": "926d81f52b4ee85a5f64e5357e96fccc9788269d9a7b13e4773d7059ed37206b",
+        "rgb-000096.pfm": "297838dd3a69f5c3a00666c3440dfa292a33cc1cfefb03a6d0763956d2d0adc3",
+        "rgb-000097.pfm": "5fe566a2346de351497f5b74b00c0fd2c9e5c94b7086eb975c13203fcb3cdc3f",
+        "rgb-000098.pfm": "f576a91caf176c7d2f370fb4155b63c7449ba770f91ffd3238a5f17e22d1d45e",
+        "rgb-000099.pfm": "627ecbb213f5814b97cdeaf0506fb7c126838686cbd5840e7266a2bf2f67238f",
+        "rgb-000100.pfm": "a3ab257f5c573f781e20b530b12db176f27c7a490865c06b04379f229a7b057d"
+      }
+    },
+    "h4-webgl-pt": {
+      "tag": "h4",
+      "engine": "webgl-pt",
+      "width": 512,
+      "height": 288,
+      "spp": 12,
+      "scene_sha256": "5f5ab4b6726a1abc232214612d742eb6b619f84313ad39ff936eed056e9725c8",
+      "input_frames": 6,
+      "first_ms": 2838.4889,
+      "total_ms": 7060.5055,
+      "finish_ms": [
+        2838.4889,
+        3639.4775,
+        4411.865,
+        5225.6583,
+        5978.7795,
+        6680.5687
+      ],
+      "next_ms": [
+        800.9886,
+        772.3875,
+        813.7933,
+        753.1212,
+        701.7892
+      ],
+      "chrome": "143.0.7499.4",
+      "options": [
+        "--enable-gpu",
+        "--disable-background-networking",
+        "--disable-sync",
+        "--disk-cache-size=4194304",
+        "--use-angle=vulkan"
+      ],
+      "webgl": {
+        "gpu": "ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA Tesla T4 (0x00001EB8)), NVIDIA)",
+        "revision": "187",
+        "frameMs": [
+          1398.3999999999069,
+          584,
+          571.6999999999534,
+          611.0999999998603,
+          560.6000000000931,
+          510.5
+        ],
+        "projectionErrors": [
+          5.107147435978732e-05,
+          6.709920569392125e-06,
+          1.125325084672113e-05,
+          3.6111261550786367e-05,
+          2.3974338859034106e-05,
+          3.237140379042103e-05
+        ],
+        "spp": 12,
+        "count": 6,
+        "mode": "path"
+      },
+      "outputs": {
+        "rgb-000095.pfm": "0129ce6c0c800b46d22f4d09ca1abbb8fc6b0bf74f5cc1574c1e3c1861e91d8c",
+        "rgb-000096.pfm": "ad0073fda0637dea82f8414189481ae263593be8ba5e668384dd3e0b2c49b4d1",
+        "rgb-000097.pfm": "37859c5ac97e0f990bb609cea7a2789b49a221f73f00b7534a25d3128a23a799",
+        "rgb-000098.pfm": "d1ba827a573ca63b1a9814c014813d03f8a0b7b416ee20f64e1b9db2e3012fb4",
+        "rgb-000099.pfm": "054231ea12decbb466d78eaeb01ba6e6cc4c1a8078269c03387068394c454123",
+        "rgb-000100.pfm": "a54a2ad01791c345b2cafb6d045705a3ac9170a105dd8bf8e57f2ea6bb3ba7db"
+      }
+    },
+    "warm-webgl-pt": {
+      "tag": "warm",
+      "engine": "webgl-pt",
+      "width": 512,
+      "height": 288,
+      "spp": 12,
+      "scene_sha256": "5f5ab4b6726a1abc232214612d742eb6b619f84313ad39ff936eed056e9725c8",
+      "input_frames": 1,
+      "first_ms": 7806.7033,
+      "total_ms": 8605.0223,
+      "finish_ms": [
+        7806.7033
+      ],
+      "next_ms": [],
+      "chrome": "143.0.7499.4",
+      "options": [
+        "--enable-gpu",
+        "--disable-background-networking",
+        "--disable-sync",
+        "--disk-cache-size=4194304",
+        "--use-angle=vulkan"
+      ],
+      "webgl": {
+        "gpu": "ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA Tesla T4 (0x00001EB8)), NVIDIA)",
+        "revision": "187",
+        "frameMs": [
+          5486.699999999953
+        ],
+        "projectionErrors": [
+          5.107147435978732e-05
+        ],
+        "spp": 12,
+        "count": 1,
+        "mode": "path"
+      },
+      "outputs": {
+        "rgb-000095.pfm": "594ad912e7d5f7a7cca926d32731355962f5eb999af0f0523420e4178ade011f"
+      }
+    },
+    "h4-webgl-1": {
+      "tag": "h4",
+      "engine": "webgl-1",
+      "width": 512,
+      "height": 288,
+      "spp": 1,
+      "scene_sha256": "5f5ab4b6726a1abc232214612d742eb6b619f84313ad39ff936eed056e9725c8",
+      "input_frames": 6,
+      "first_ms": 1755.567,
+      "total_ms": 3568.2752,
+      "finish_ms": [
+        1755.567,
+        2028.334,
+        2271.2624,
+        2513.403,
+        2750.4271,
+        2984.2062
+      ],
+      "next_ms": [
+        272.767,
+        242.9284,
+        242.1406,
+        237.0241,
+        233.7791
+      ],
+      "chrome": "143.0.7499.4",
+      "options": [
+        "--enable-gpu",
+        "--disable-background-networking",
+        "--disable-sync",
+        "--disk-cache-size=4194304",
+        "--use-angle=vulkan"
+      ],
+      "webgl": {
+        "gpu": "ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA Tesla T4 (0x00001EB8)), NVIDIA)",
+        "revision": "187",
+        "frameMs": [
+          110.10000000009313,
+          35.9000000001397,
+          20.5999999998603,
+          18.5,
+          15.300000000046566,
+          17.200000000186265
+        ],
+        "projectionErrors": [
+          5.107147435978732e-05,
+          6.709920569392125e-06,
+          1.125325084672113e-05,
+          3.6111261550786367e-05,
+          2.3974338859034106e-05,
+          3.237140379042103e-05
+        ],
+        "spp": 1,
+        "count": 6,
+        "mode": "raster"
+      },
+      "outputs": {
+        "rgb-000095.pfm": "d1f482db4e0bfb66f8242114d7771e51b52dba5159e41c5b9d3fac1da2ad1f1f",
+        "rgb-000096.pfm": "4e1685b68655a768c46a23bed7389b351eae218ff0a154644272eec915aa0462",
+        "rgb-000097.pfm": "cc8ca787309c93bf7aabee8812ad18e8d169e29294b50b1536a8dd9ad2e3372c",
+        "rgb-000098.pfm": "500d4717da286050b4fb5f8da979c259ce5c4b697967f46efc99cf92454c5ae4",
+        "rgb-000099.pfm": "1985ede8282abe8e4399eb7c7b681d864b94a509a1cd3e873aa5ea3d6c7ada70",
+        "rgb-000100.pfm": "f099314c90606060d675f74068f519368a427c57640591b9903d2b43cf7efd94"
+      }
+    },
+    "h2-webgl-pt": {
+      "tag": "h2",
+      "engine": "webgl-pt",
+      "width": 512,
+      "height": 288,
+      "spp": 12,
+      "scene_sha256": "5f5ab4b6726a1abc232214612d742eb6b619f84313ad39ff936eed056e9725c8",
+      "input_frames": 6,
+      "first_ms": 2896.4044,
+      "total_ms": 8014.4945,
+      "finish_ms": [
+        2896.4044,
+        3818.7894,
+        4763.5414,
+        5744.7236,
+        6626.5408,
+        7533.3577
+      ],
+      "next_ms": [
+        922.385,
+        944.752,
+        981.1822,
+        881.8172,
+        906.8169
+      ],
+      "chrome": "143.0.7499.4",
+      "options": [
+        "--enable-gpu",
+        "--disable-background-networking",
+        "--disable-sync",
+        "--disk-cache-size=4194304",
+        "--use-angle=vulkan"
+      ],
+      "webgl": {
+        "gpu": "ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA Tesla T4 (0x00001EB8)), NVIDIA)",
+        "revision": "187",
+        "frameMs": [
+          1416.0999999998603,
+          704.1999999999534,
+          702.3999999999069,
+          743.8999999999069,
+          652.7999999998137,
+          661.2999999998137
+        ],
+        "projectionErrors": [
+          5.107147435978732e-05,
+          6.709920569392125e-06,
+          1.125325084672113e-05,
+          3.6111261550786367e-05,
+          2.3974338859034106e-05,
+          3.237140379042103e-05
+        ],
+        "spp": 12,
+        "count": 6,
+        "mode": "path"
+      },
+      "outputs": {
+        "rgb-000095.pfm": "3320e442c674dc7056333d3ce76f065900e9845d13843e70ac1a73ac2d9d4fc8",
+        "rgb-000096.pfm": "aa53a1ad22dc12e30718530b494e9fc7f86a52eed7ef4929d5e023400a1f3453",
+        "rgb-000097.pfm": "ab77b36c030e06f473d1ea74e7f06dfeacc443d53749b472fdeb86c6b009e219",
+        "rgb-000098.pfm": "b3a30b08a8c0a5b0d949917ec3b63c8ae51087ffecb04a8d919a93e8c0954542",
+        "rgb-000099.pfm": "c9cea209edf24b02127e6f5a46e2c47f9c0b7d0dd2170bdeb37c994be264783d",
+        "rgb-000100.pfm": "8a59037b25237e6b4b7fe04b61d67d792101bd2a706432ceb662c5783cfaa108"
+      }
+    },
+    "warm-webgl-hybrid": {
+      "tag": "warm",
+      "engine": "webgl-hybrid",
+      "width": 512,
+      "height": 288,
+      "spp": 1,
+      "scene_sha256": "5f5ab4b6726a1abc232214612d742eb6b619f84313ad39ff936eed056e9725c8",
+      "input_frames": 1,
+      "first_ms": 2060.1506,
+      "total_ms": 2597.3268,
+      "finish_ms": [
+        2060.1506
+      ],
+      "next_ms": [],
+      "chrome": "143.0.7499.4",
+      "options": [
+        "--enable-gpu",
+        "--disable-background-networking",
+        "--disable-sync",
+        "--disk-cache-size=4194304",
+        "--use-angle=vulkan"
+      ],
+      "webgl": {
+        "gpu": "ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA Tesla T4 (0x00001EB8)), NVIDIA)",
+        "revision": "187",
+        "frameMs": [
+          257.69999999995343
+        ],
+        "projectionErrors": [
+          5.107147435978732e-05
+        ],
+        "spp": 1,
+        "count": 1,
+        "mode": "hybrid"
+      },
+      "outputs": {
+        "rgb-000095.pfm": "abeed9212cda6cbb806be20339027b47c901f1a6acb3b5c8498980faca7a4e09"
+      },
+      "cache_sha256": "038912803b32e9ae3e0f7bc4c42ecae2d7308a73c317504256fc5968fffe9875"
+    },
+    "h2-webgl-hybrid": {
+      "tag": "h2",
+      "engine": "webgl-hybrid",
+      "width": 512,
+      "height": 288,
+      "spp": 1,
+      "scene_sha256": "5f5ab4b6726a1abc232214612d742eb6b619f84313ad39ff936eed056e9725c8",
+      "input_frames": 6,
+      "first_ms": 1419.1617,
+      "total_ms": 3118.3176,
+      "finish_ms": [
+        1419.1617,
+        1681.6084,
+        1936.3238,
+        2183.6224,
+        2450.6877,
+        2697.2989
+      ],
+      "next_ms": [
+        262.4467,
+        254.7154,
+        247.2986,
+        267.0653,
+        246.6112
+      ],
+      "chrome": "143.0.7499.4",
+      "options": [
+        "--enable-gpu",
+        "--disable-background-networking",
+        "--disable-sync",
+        "--disk-cache-size=4194304",
+        "--use-angle=vulkan"
+      ],
+      "webgl": {
+        "gpu": "ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA Tesla T4 (0x00001EB8)), NVIDIA)",
+        "revision": "187",
+        "frameMs": [
+          140.10000000009313,
+          29.199999999953434,
+          22.800000000046566,
+          21.5999999998603,
+          27,
+          19
+        ],
+        "projectionErrors": [
+          5.107147435978732e-05,
+          6.709920569392125e-06,
+          1.125325084672113e-05,
+          3.6111261550786367e-05,
+          2.3974338859034106e-05,
+          3.237140379042103e-05
+        ],
+        "spp": 1,
+        "count": 6,
+        "mode": "hybrid"
+      },
+      "outputs": {
+        "rgb-000095.pfm": "abeed9212cda6cbb806be20339027b47c901f1a6acb3b5c8498980faca7a4e09",
+        "rgb-000096.pfm": "0bbb2b6bf53fb07e0daa650f1b8385de9d2c1e2e85f7a023b66ba325d85b089d",
+        "rgb-000097.pfm": "c2b1fd45ba2f43d05e2ef3be079424769457d1cf328ef9cdd40f10d8627154bc",
+        "rgb-000098.pfm": "ce4a6e161c738c1b44d05b3bb671fec52956d26d062242bd85a4989c35971f12",
+        "rgb-000099.pfm": "ec8cb0cf8d72d29a5043bf49f8f82e6130b3fc6b636f4f0fcb8e6b9b21f22955",
+        "rgb-000100.pfm": "58e98da81c00df58dc3c38f593c55407abc71bdfca9b95e5a66ca00745e3c8f7"
+      },
+      "cache_sha256": "038912803b32e9ae3e0f7bc4c42ecae2d7308a73c317504256fc5968fffe9875"
+    },
+    "h1-webgl-pt": {
+      "tag": "h1",
+      "engine": "webgl-pt",
+      "width": 512,
+      "height": 288,
+      "spp": 12,
+      "scene_sha256": "5f5ab4b6726a1abc232214612d742eb6b619f84313ad39ff936eed056e9725c8",
+      "input_frames": 6,
+      "first_ms": 2961.1358,
+      "total_ms": 9916.4438,
+      "finish_ms": [
+        2961.1358,
+        4040.7553,
+        5303.6103,
+        6517.2578,
+        7559.6691,
+        9201.7775
+      ],
+      "next_ms": [
+        1079.6195,
+        1262.855,
+        1213.6475,
+        1042.4113,
+        1642.1084
+      ],
+      "chrome": "143.0.7499.4",
+      "options": [
+        "--enable-gpu",
+        "--disable-background-networking",
+        "--disable-sync",
+        "--disk-cache-size=4194304",
+        "--use-angle=vulkan"
+      ],
+      "webgl": {
+        "gpu": "ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA Tesla T4 (0x00001EB8)), NVIDIA)",
+        "revision": "187",
+        "frameMs": [
+          1478.3000000000466,
+          681,
+          739.9000000001397,
+          767.9000000001397,
+          603,
+          960.5999999998603
+        ],
+        "projectionErrors": [
+          5.107147435978732e-05,
+          6.709920569392125e-06,
+          1.125325084672113e-05,
+          3.6111261550786367e-05,
+          2.3974338859034106e-05,
+          3.237140379042103e-05
+        ],
+        "spp": 12,
+        "count": 6,
+        "mode": "path"
+      },
+      "outputs": {
+        "rgb-000095.pfm": "3b97662a8cf4d4ca133add31f991960ba6e669930a59761be21c0cd339b6cee8",
+        "rgb-000096.pfm": "d178034c67f9d28b88db0c900741e3f6981c15a20cfa91d7d7f79b0c3ca23373",
+        "rgb-000097.pfm": "985d4b7e8f1bb4195322f65a0034e2f842fe9ea1e5c2aed168f632e835c06b48",
+        "rgb-000098.pfm": "ebd7098d032d029646c300cfa9ba859ac952cbfb87c4de2366957179d839d711",
+        "rgb-000099.pfm": "b53080da42065ba6a9ec26cea8a0c9bd6af367904bbdd4134ac5fe9a6578b5db",
+        "rgb-000100.pfm": "4c5e8a0ddd3faabc32d84bd5c8ee3526bbd0e57e77a28ae5cab6b3fe343362f6"
+      }
+    },
+    "warm-webgl-1": {
+      "tag": "warm",
+      "engine": "webgl-1",
+      "width": 512,
+      "height": 288,
+      "spp": 1,
+      "scene_sha256": "5f5ab4b6726a1abc232214612d742eb6b619f84313ad39ff936eed056e9725c8",
+      "input_frames": 1,
+      "first_ms": 1498.2043,
+      "total_ms": 1907.5818,
+      "finish_ms": [
+        1498.2043
+      ],
+      "next_ms": [],
+      "chrome": "143.0.7499.4",
+      "options": [
+        "--enable-gpu",
+        "--disable-background-networking",
+        "--disable-sync",
+        "--disk-cache-size=4194304",
+        "--use-angle=vulkan"
+      ],
+      "webgl": {
+        "gpu": "ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA Tesla T4 (0x00001EB8)), NVIDIA)",
+        "revision": "187",
+        "frameMs": [
+          284.89999999990687
+        ],
+        "projectionErrors": [
+          5.107147435978732e-05
+        ],
+        "spp": 1,
+        "count": 1,
+        "mode": "raster"
+      },
+      "outputs": {
+        "rgb-000095.pfm": "d1f482db4e0bfb66f8242114d7771e51b52dba5159e41c5b9d3fac1da2ad1f1f"
+      }
+    },
+    "h4-webgl-hybrid": {
+      "tag": "h4",
+      "engine": "webgl-hybrid",
+      "width": 512,
+      "height": 288,
+      "spp": 1,
+      "scene_sha256": "5f5ab4b6726a1abc232214612d742eb6b619f84313ad39ff936eed056e9725c8",
+      "input_frames": 6,
+      "first_ms": 1363.4839,
+      "total_ms": 3026.5463,
+      "finish_ms": [
+        1363.4839,
+        1648.4644,
+        1895.1246,
+        2151.8188,
+        2389.1115,
+        2631.0495
+      ],
+      "next_ms": [
+        284.9805,
+        246.6602,
+        256.6942,
+        237.2927,
+        241.938
+      ],
+      "chrome": "143.0.7499.4",
+      "options": [
+        "--enable-gpu",
+        "--disable-background-networking",
+        "--disable-sync",
+        "--disk-cache-size=4194304",
+        "--use-angle=vulkan"
+      ],
+      "webgl": {
+        "gpu": "ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA Tesla T4 (0x00001EB8)), NVIDIA)",
+        "revision": "187",
+        "frameMs": [
+          135.30000000004657,
+          37.700000000186265,
+          17.5999999998603,
+          19.4000000001397,
+          17.5,
+          18
+        ],
+        "projectionErrors": [
+          5.107147435978732e-05,
+          6.709920569392125e-06,
+          1.125325084672113e-05,
+          3.6111261550786367e-05,
+          2.3974338859034106e-05,
+          3.237140379042103e-05
+        ],
+        "spp": 1,
+        "count": 6,
+        "mode": "hybrid"
+      },
+      "outputs": {
+        "rgb-000095.pfm": "abeed9212cda6cbb806be20339027b47c901f1a6acb3b5c8498980faca7a4e09",
+        "rgb-000096.pfm": "0bbb2b6bf53fb07e0daa650f1b8385de9d2c1e2e85f7a023b66ba325d85b089d",
+        "rgb-000097.pfm": "c2b1fd45ba2f43d05e2ef3be079424769457d1cf328ef9cdd40f10d8627154bc",
+        "rgb-000098.pfm": "ce4a6e161c738c1b44d05b3bb671fec52956d26d062242bd85a4989c35971f12",
+        "rgb-000099.pfm": "ec8cb0cf8d72d29a5043bf49f8f82e6130b3fc6b636f4f0fcb8e6b9b21f22955",
+        "rgb-000100.pfm": "58e98da81c00df58dc3c38f593c55407abc71bdfca9b95e5a66ca00745e3c8f7"
+      },
+      "cache_sha256": "038912803b32e9ae3e0f7bc4c42ecae2d7308a73c317504256fc5968fffe9875"
+    },
+    "h3-webgl-pt": {
+      "tag": "h3",
+      "engine": "webgl-pt",
+      "width": 512,
+      "height": 288,
+      "spp": 12,
+      "scene_sha256": "5f5ab4b6726a1abc232214612d742eb6b619f84313ad39ff936eed056e9725c8",
+      "input_frames": 6,
+      "first_ms": 2858.1326,
+      "total_ms": 7304.1104,
+      "finish_ms": [
+        2858.1326,
+        3661.3087,
+        4456.5813,
+        5171.7665,
+        5894.3253,
+        6791.4945
+      ],
+      "next_ms": [
+        803.1761,
+        795.2726,
+        715.1852,
+        722.5588,
+        897.1692
+      ],
+      "chrome": "143.0.7499.4",
+      "options": [
+        "--enable-gpu",
+        "--disable-background-networking",
+        "--disable-sync",
+        "--disk-cache-size=4194304",
+        "--use-angle=vulkan"
+      ],
+      "webgl": {
+        "gpu": "ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA Tesla T4 (0x00001EB8)), NVIDIA)",
+        "revision": "187",
+        "frameMs": [
+          1414.9000000001397,
+          608.8000000000466,
+          590,
+          517.8000000000466,
+          520.2000000001863,
+          681.6000000000931
+        ],
+        "projectionErrors": [
+          5.107147435978732e-05,
+          6.709920569392125e-06,
+          1.125325084672113e-05,
+          3.6111261550786367e-05,
+          2.3974338859034106e-05,
+          3.237140379042103e-05
+        ],
+        "spp": 12,
+        "count": 6,
+        "mode": "path"
+      },
+      "outputs": {
+        "rgb-000095.pfm": "205972714863d86d5a1f60b4a14b63dd2713c394115eb0fbcb19f49dc64fac58",
+        "rgb-000096.pfm": "db7c1218298737677ab7e5ec3b45ed7e925440dc50556d1e067cfa70aa63947a",
+        "rgb-000097.pfm": "13e84992a641725ea0235d01a58f830847d20a333075035be3bef85a68059a0c",
+        "rgb-000098.pfm": "c11ef82c5aef9e66fabece9d379f7d5a2d431a3a8911eb2d1af05f1bf7632045",
+        "rgb-000099.pfm": "1a6cedef7504bb0a0fc1b41c3243ee7a337d60f71cef34ad9df24d6df7eb4e83",
+        "rgb-000100.pfm": "1f42b2c4eafd280f72bab0eb27673352d573d31d00f9cd9846b0fcb9fec67ce2"
+      }
+    },
+    "h3-webgl-1": {
+      "tag": "h3",
+      "engine": "webgl-1",
+      "width": 512,
+      "height": 288,
+      "spp": 1,
+      "scene_sha256": "5f5ab4b6726a1abc232214612d742eb6b619f84313ad39ff936eed056e9725c8",
+      "input_frames": 6,
+      "first_ms": 1742.8129,
+      "total_ms": 3335.4446,
+      "finish_ms": [
+        1742.8129,
+        2006.7792,
+        2241.3332,
+        2471.5327,
+        2697.9872,
+        2931.5176
+      ],
+      "next_ms": [
+        263.9663,
+        234.554,
+        230.1995,
+        226.4545,
+        233.5304
+      ],
+      "chrome": "143.0.7499.4",
+      "options": [
+        "--enable-gpu",
+        "--disable-background-networking",
+        "--disable-sync",
+        "--disk-cache-size=4194304",
+        "--use-angle=vulkan"
+      ],
+      "webgl": {
+        "gpu": "ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA Tesla T4 (0x00001EB8)), NVIDIA)",
+        "revision": "187",
+        "frameMs": [
+          116.69999999995343,
+          33.39999999990687,
+          20,
+          16.5,
+          15.5,
+          14.699999999953434
+        ],
+        "projectionErrors": [
+          5.107147435978732e-05,
+          6.709920569392125e-06,
+          1.125325084672113e-05,
+          3.6111261550786367e-05,
+          2.3974338859034106e-05,
+          3.237140379042103e-05
+        ],
+        "spp": 1,
+        "count": 6,
+        "mode": "raster"
+      },
+      "outputs": {
+        "rgb-000095.pfm": "d1f482db4e0bfb66f8242114d7771e51b52dba5159e41c5b9d3fac1da2ad1f1f",
+        "rgb-000096.pfm": "4e1685b68655a768c46a23bed7389b351eae218ff0a154644272eec915aa0462",
+        "rgb-000097.pfm": "cc8ca787309c93bf7aabee8812ad18e8d169e29294b50b1536a8dd9ad2e3372c",
+        "rgb-000098.pfm": "500d4717da286050b4fb5f8da979c259ce5c4b697967f46efc99cf92454c5ae4",
+        "rgb-000099.pfm": "1985ede8282abe8e4399eb7c7b681d864b94a509a1cd3e873aa5ea3d6c7ada70",
+        "rgb-000100.pfm": "f099314c90606060d675f74068f519368a427c57640591b9903d2b43cf7efd94"
+      }
+    },
+    "h4-forge": {
+      "tag": "h4",
+      "engine": "forge",
+      "width": 512,
+      "height": 288,
+      "spp": 12,
+      "scene_sha256": "5f5ab4b6726a1abc232214612d742eb6b619f84313ad39ff936eed056e9725c8",
+      "input_frames": 6,
+      "first_ms": 357.2692,
+      "total_ms": 858.0071,
+      "finish_ms": [
+        357.2692,
+        454.8118,
+        547.9295,
+        640.7733,
+        733.5658,
+        827.1618
+      ],
+      "next_ms": [
+        97.5426,
+        93.1177,
+        92.8438,
+        92.7925,
+        93.596
+      ],
+      "pre": "Tesla T4, 580.82.07, 60, 0, 14913, 1590",
+      "post": "Tesla T4, 580.82.07, 61, 36, 14913, 1575",
+      "internal_frames": [
+        {
+          "frame": "95",
+          "width": "512",
+          "height": "288",
+          "spp": "12",
+          "shutter": "1",
+          "path": "packed",
+          "tile": "0",
+          "batch": "1",
+          "rows": "0",
+          "filter": "off",
+          "cpu_pose_ms": "28.804819",
+          "gpu_trace_ms": "60.393472",
+          "gpu_post_ms": "0.234240",
+          "frame_ms": "111.081334",
+          "write_ms": "1.822279",
+          "stack": "invocation"
+        },
+        {
+          "frame": "96",
+          "width": "512",
+          "height": "288",
+          "spp": "12",
+          "shutter": "1",
+          "path": "packed",
+          "tile": "0",
+          "batch": "1",
+          "rows": "0",
+          "filter": "off",
+          "cpu_pose_ms": "28.829797",
+          "gpu_trace_ms": "60.441120",
+          "gpu_post_ms": "2.341152",
+          "frame_ms": "93.569042",
+          "write_ms": "1.870269",
+          "stack": "invocation"
+        },
+        {
+          "frame": "97",
+          "width": "512",
+          "height": "288",
+          "spp": "12",
+          "shutter": "1",
+          "path": "packed",
+          "tile": "0",
+          "batch": "1",
+          "rows": "0",
+          "filter": "off",
+          "cpu_pose_ms": "26.630132",
+          "gpu_trace_ms": "60.848128",
+          "gpu_post_ms": "0.146688",
+          "frame_ms": "89.633593",
+          "write_ms": "1.689561",
+          "stack": "invocation"
+        },
+        {
+          "frame": "98",
+          "width": "512",
+          "height": "288",
+          "spp": "12",
+          "shutter": "1",
+          "path": "packed",
+          "tile": "0",
+          "batch": "1",
+          "rows": "0",
+          "filter": "off",
+          "cpu_pose_ms": "27.103275",
+          "gpu_trace_ms": "60.270592",
+          "gpu_post_ms": "0.187648",
+          "frame_ms": "89.148797",
+          "write_ms": "1.783716",
+          "stack": "invocation"
+        },
+        {
+          "frame": "99",
+          "width": "512",
+          "height": "288",
+          "spp": "12",
+          "shutter": "1",
+          "path": "packed",
+          "tile": "0",
+          "batch": "1",
+          "rows": "0",
+          "filter": "off",
+          "cpu_pose_ms": "26.844482",
+          "gpu_trace_ms": "60.489728",
+          "gpu_post_ms": "0.186368",
+          "frame_ms": "89.422080",
+          "write_ms": "1.645966",
+          "stack": "invocation"
+        },
+        {
+          "frame": "100",
+          "width": "512",
+          "height": "288",
+          "spp": "12",
+          "shutter": "1",
+          "path": "packed",
+          "tile": "0",
+          "batch": "1",
+          "rows": "0",
+          "filter": "off",
+          "cpu_pose_ms": "27.143139",
+          "gpu_trace_ms": "61.160256",
+          "gpu_post_ms": "0.143360",
+          "frame_ms": "89.995390",
+          "write_ms": "1.687226",
+          "stack": "invocation"
+        }
+      ],
+      "outputs": {
+        "rgb-000095.pfm": "926d81f52b4ee85a5f64e5357e96fccc9788269d9a7b13e4773d7059ed37206b",
+        "rgb-000096.pfm": "297838dd3a69f5c3a00666c3440dfa292a33cc1cfefb03a6d0763956d2d0adc3",
+        "rgb-000097.pfm": "5fe566a2346de351497f5b74b00c0fd2c9e5c94b7086eb975c13203fcb3cdc3f",
+        "rgb-000098.pfm": "f576a91caf176c7d2f370fb4155b63c7449ba770f91ffd3238a5f17e22d1d45e",
+        "rgb-000099.pfm": "627ecbb213f5814b97cdeaf0506fb7c126838686cbd5840e7266a2bf2f67238f",
+        "rgb-000100.pfm": "a3ab257f5c573f781e20b530b12db176f27c7a490865c06b04379f229a7b057d"
+      }
+    },
+    "h1-webgl-hybrid": {
+      "tag": "h1",
+      "engine": "webgl-hybrid",
+      "width": 512,
+      "height": 288,
+      "spp": 1,
+      "scene_sha256": "5f5ab4b6726a1abc232214612d742eb6b619f84313ad39ff936eed056e9725c8",
+      "input_frames": 6,
+      "first_ms": 2198.4794,
+      "total_ms": 3948.3161,
+      "finish_ms": [
+        2198.4794,
+        2453.0937,
+        2711.1342,
+        2992.4632,
+        3258.6555,
+        3507.5097
+      ],
+      "next_ms": [
+        254.6143,
+        258.0405,
+        281.329,
+        266.1923,
+        248.8542
+      ],
+      "chrome": "143.0.7499.4",
+      "options": [
+        "--enable-gpu",
+        "--disable-background-networking",
+        "--disable-sync",
+        "--disk-cache-size=4194304",
+        "--use-angle=vulkan"
+      ],
+      "webgl": {
+        "gpu": "ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA Tesla T4 (0x00001EB8)), NVIDIA)",
+        "revision": "187",
+        "frameMs": [
+          198.60000000009313,
+          27.5999999998603,
+          23.300000000046566,
+          17.700000000186265,
+          17.799999999813735,
+          17.600000000093132
+        ],
+        "projectionErrors": [
+          5.107147435978732e-05,
+          6.709920569392125e-06,
+          1.125325084672113e-05,
+          3.6111261550786367e-05,
+          2.3974338859034106e-05,
+          3.237140379042103e-05
+        ],
+        "spp": 1,
+        "count": 6,
+        "mode": "hybrid"
+      },
+      "outputs": {
+        "rgb-000095.pfm": "abeed9212cda6cbb806be20339027b47c901f1a6acb3b5c8498980faca7a4e09",
+        "rgb-000096.pfm": "0bbb2b6bf53fb07e0daa650f1b8385de9d2c1e2e85f7a023b66ba325d85b089d",
+        "rgb-000097.pfm": "c2b1fd45ba2f43d05e2ef3be079424769457d1cf328ef9cdd40f10d8627154bc",
+        "rgb-000098.pfm": "ce4a6e161c738c1b44d05b3bb671fec52956d26d062242bd85a4989c35971f12",
+        "rgb-000099.pfm": "ec8cb0cf8d72d29a5043bf49f8f82e6130b3fc6b636f4f0fcb8e6b9b21f22955",
+        "rgb-000100.pfm": "58e98da81c00df58dc3c38f593c55407abc71bdfca9b95e5a66ca00745e3c8f7"
+      },
+      "cache_sha256": "038912803b32e9ae3e0f7bc4c42ecae2d7308a73c317504256fc5968fffe9875"
+    },
+    "h3-forge": {
+      "tag": "h3",
+      "engine": "forge",
+      "width": 512,
+      "height": 288,
+      "spp": 12,
+      "scene_sha256": "5f5ab4b6726a1abc232214612d742eb6b619f84313ad39ff936eed056e9725c8",
+      "input_frames": 6,
+      "first_ms": 316.2831,
+      "total_ms": 814.3085,
+      "finish_ms": [
+        316.2831,
+        412.4599,
+        503.5081,
+        596.9194,
+        690.5544,
+        783.4901
+      ],
+      "next_ms": [
+        96.1768,
+        91.0482,
+        93.4113,
+        93.635,
+        92.9357
+      ],
+      "pre": "Tesla T4, 580.82.07, 58, 0, 14913, 1590",
+      "post": "Tesla T4, 580.82.07, 59, 31, 14913, 1575",
+      "internal_frames": [
+        {
+          "frame": "95",
+          "width": "512",
+          "height": "288",
+          "spp": "12",
+          "shutter": "1",
+          "path": "packed",
+          "tile": "0",
+          "batch": "1",
+          "rows": "0",
+          "filter": "off",
+          "cpu_pose_ms": "29.869571",
+          "gpu_trace_ms": "60.035968",
+          "gpu_post_ms": "0.228416",
+          "frame_ms": "111.723427",
+          "write_ms": "1.564781",
+          "stack": "invocation"
+        },
+        {
+          "frame": "96",
+          "width": "512",
+          "height": "288",
+          "spp": "12",
+          "shutter": "1",
+          "path": "packed",
+          "tile": "0",
+          "batch": "1",
+          "rows": "0",
+          "filter": "off",
+          "cpu_pose_ms": "27.713219",
+          "gpu_trace_ms": "60.693536",
+          "gpu_post_ms": "2.308096",
+          "frame_ms": "92.531607",
+          "write_ms": "1.654507",
+          "stack": "invocation"
+        },
+        {
+          "frame": "97",
+          "width": "512",
+          "height": "288",
+          "spp": "12",
+          "shutter": "1",
+          "path": "packed",
+          "tile": "0",
+          "batch": "1",
+          "rows": "0",
+          "filter": "off",
+          "cpu_pose_ms": "26.315142",
+          "gpu_trace_ms": "60.164864",
+          "gpu_post_ms": "0.147072",
+          "frame_ms": "88.493838",
+          "write_ms": "1.659429",
+          "stack": "invocation"
+        },
+        {
+          "frame": "98",
+          "width": "512",
+          "height": "288",
+          "spp": "12",
+          "shutter": "1",
+          "path": "packed",
+          "tile": "0",
+          "batch": "1",
+          "rows": "0",
+          "filter": "off",
+          "cpu_pose_ms": "27.884009",
+          "gpu_trace_ms": "60.113920",
+          "gpu_post_ms": "0.182016",
+          "frame_ms": "89.793381",
+          "write_ms": "1.651271",
+          "stack": "invocation"
+        },
+        {
+          "frame": "99",
+          "width": "512",
+          "height": "288",
+          "spp": "12",
+          "shutter": "1",
+          "path": "packed",
+          "tile": "0",
+          "batch": "1",
+          "rows": "0",
+          "filter": "off",
+          "cpu_pose_ms": "26.792391",
+          "gpu_trace_ms": "60.865920",
+          "gpu_post_ms": "0.188608",
+          "frame_ms": "89.809170",
+          "write_ms": "1.753968",
+          "stack": "invocation"
+        },
+        {
+          "frame": "100",
+          "width": "512",
+          "height": "288",
+          "spp": "12",
+          "shutter": "1",
+          "path": "packed",
+          "tile": "0",
+          "batch": "1",
+          "rows": "0",
+          "filter": "off",
+          "cpu_pose_ms": "27.344432",
+          "gpu_trace_ms": "60.165088",
+          "gpu_post_ms": "0.141440",
+          "frame_ms": "89.207609",
+          "write_ms": "1.678631",
+          "stack": "invocation"
+        }
+      ],
+      "outputs": {
+        "rgb-000095.pfm": "926d81f52b4ee85a5f64e5357e96fccc9788269d9a7b13e4773d7059ed37206b",
+        "rgb-000096.pfm": "297838dd3a69f5c3a00666c3440dfa292a33cc1cfefb03a6d0763956d2d0adc3",
+        "rgb-000097.pfm": "5fe566a2346de351497f5b74b00c0fd2c9e5c94b7086eb975c13203fcb3cdc3f",
+        "rgb-000098.pfm": "f576a91caf176c7d2f370fb4155b63c7449ba770f91ffd3238a5f17e22d1d45e",
+        "rgb-000099.pfm": "627ecbb213f5814b97cdeaf0506fb7c126838686cbd5840e7266a2bf2f67238f",
+        "rgb-000100.pfm": "a3ab257f5c573f781e20b530b12db176f27c7a490865c06b04379f229a7b057d"
+      }
+    },
+    "h3-webgl-hybrid": {
+      "tag": "h3",
+      "engine": "webgl-hybrid",
+      "width": 512,
+      "height": 288,
+      "spp": 1,
+      "scene_sha256": "5f5ab4b6726a1abc232214612d742eb6b619f84313ad39ff936eed056e9725c8",
+      "input_frames": 6,
+      "first_ms": 1279.5357,
+      "total_ms": 2931.8714,
+      "finish_ms": [
+        1279.5357,
+        1527.8381,
+        1798.6217,
+        2038.0818,
+        2285.8483,
+        2527.9057
+      ],
+      "next_ms": [
+        248.3024,
+        270.7836,
+        239.4601,
+        247.7665,
+        242.0574
+      ],
+      "chrome": "143.0.7499.4",
+      "options": [
+        "--enable-gpu",
+        "--disable-background-networking",
+        "--disable-sync",
+        "--disk-cache-size=4194304",
+        "--use-angle=vulkan"
+      ],
+      "webgl": {
+        "gpu": "ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA Tesla T4 (0x00001EB8)), NVIDIA)",
+        "revision": "187",
+        "frameMs": [
+          149.5999999998603,
+          30.800000000046566,
+          18,
+          18.300000000046566,
+          18.600000000093132,
+          17
+        ],
+        "projectionErrors": [
+          5.107147435978732e-05,
+          6.709920569392125e-06,
+          1.125325084672113e-05,
+          3.6111261550786367e-05,
+          2.3974338859034106e-05,
+          3.237140379042103e-05
+        ],
+        "spp": 1,
+        "count": 6,
+        "mode": "hybrid"
+      },
+      "outputs": {
+        "rgb-000095.pfm": "abeed9212cda6cbb806be20339027b47c901f1a6acb3b5c8498980faca7a4e09",
+        "rgb-000096.pfm": "0bbb2b6bf53fb07e0daa650f1b8385de9d2c1e2e85f7a023b66ba325d85b089d",
+        "rgb-000097.pfm": "c2b1fd45ba2f43d05e2ef3be079424769457d1cf328ef9cdd40f10d8627154bc",
+        "rgb-000098.pfm": "ce4a6e161c738c1b44d05b3bb671fec52956d26d062242bd85a4989c35971f12",
+        "rgb-000099.pfm": "ec8cb0cf8d72d29a5043bf49f8f82e6130b3fc6b636f4f0fcb8e6b9b21f22955",
+        "rgb-000100.pfm": "58e98da81c00df58dc3c38f593c55407abc71bdfca9b95e5a66ca00745e3c8f7"
+      },
+      "cache_sha256": "038912803b32e9ae3e0f7bc4c42ecae2d7308a73c317504256fc5968fffe9875"
+    },
+    "h2-webgl-1": {
+      "tag": "h2",
+      "engine": "webgl-1",
+      "width": 512,
+      "height": 288,
+      "spp": 1,
+      "scene_sha256": "5f5ab4b6726a1abc232214612d742eb6b619f84313ad39ff936eed056e9725c8",
+      "input_frames": 6,
+      "first_ms": 1845.7275,
+      "total_ms": 4222.1607,
+      "finish_ms": [
+        1845.7275,
+        2186.5041,
+        2572.2741,
+        2927.5228,
+        3345.5585,
+        3717.5899
+      ],
+      "next_ms": [
+        340.7766,
+        385.77,
+        355.2487,
+        418.0357,
+        372.0314
+      ],
+      "chrome": "143.0.7499.4",
+      "options": [
+        "--enable-gpu",
+        "--disable-background-networking",
+        "--disable-sync",
+        "--disk-cache-size=4194304",
+        "--use-angle=vulkan"
+      ],
+      "webgl": {
+        "gpu": "ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA Tesla T4 (0x00001EB8)), NVIDIA)",
+        "revision": "187",
+        "frameMs": [
+          159.39999999990687,
+          56.800000000046566,
+          22.299999999813735,
+          35.4000000001397,
+          28.300000000046566,
+          32.89999999990687
+        ],
+        "projectionErrors": [
+          5.107147435978732e-05,
+          6.709920569392125e-06,
+          1.125325084672113e-05,
+          3.6111261550786367e-05,
+          2.3974338859034106e-05,
+          3.237140379042103e-05
+        ],
+        "spp": 1,
+        "count": 6,
+        "mode": "raster"
+      },
+      "outputs": {
+        "rgb-000095.pfm": "d1f482db4e0bfb66f8242114d7771e51b52dba5159e41c5b9d3fac1da2ad1f1f",
+        "rgb-000096.pfm": "4e1685b68655a768c46a23bed7389b351eae218ff0a154644272eec915aa0462",
+        "rgb-000097.pfm": "cc8ca787309c93bf7aabee8812ad18e8d169e29294b50b1536a8dd9ad2e3372c",
+        "rgb-000098.pfm": "500d4717da286050b4fb5f8da979c259ce5c4b697967f46efc99cf92454c5ae4",
+        "rgb-000099.pfm": "1985ede8282abe8e4399eb7c7b681d864b94a509a1cd3e873aa5ea3d6c7ada70",
+        "rgb-000100.pfm": "f099314c90606060d675f74068f519368a427c57640591b9903d2b43cf7efd94"
+      }
+    },
+    "warm-forge": {
+      "tag": "warm",
+      "engine": "forge",
+      "width": 512,
+      "height": 288,
+      "spp": 12,
+      "scene_sha256": "5f5ab4b6726a1abc232214612d742eb6b619f84313ad39ff936eed056e9725c8",
+      "input_frames": 1,
+      "first_ms": 402.3464,
+      "total_ms": 436.1488,
+      "finish_ms": [
+        402.3464
+      ],
+      "next_ms": [],
+      "pre": "Tesla T4, 580.82.07, 47, 0, 14913, 300",
+      "post": "Tesla T4, 580.82.07, 48, 55, 14913, 810",
+      "internal_frames": [
+        {
+          "frame": "95",
+          "width": "512",
+          "height": "288",
+          "spp": "12",
+          "shutter": "1",
+          "path": "packed",
+          "tile": "0",
+          "batch": "1",
+          "rows": "0",
+          "filter": "off",
+          "cpu_pose_ms": "19.009751",
+          "gpu_trace_ms": "152.270656",
+          "gpu_post_ms": "0.431968",
+          "frame_ms": "190.455505",
+          "write_ms": "1.463900",
+          "stack": "invocation"
+        }
+      ],
+      "outputs": {
+        "rgb.pfm": "926d81f52b4ee85a5f64e5357e96fccc9788269d9a7b13e4773d7059ed37206b"
+      }
+    },
+    "h1-forge": {
+      "tag": "h1",
+      "engine": "forge",
+      "width": 512,
+      "height": 288,
+      "spp": 12,
+      "scene_sha256": "5f5ab4b6726a1abc232214612d742eb6b619f84313ad39ff936eed056e9725c8",
+      "input_frames": 6,
+      "first_ms": 266.1541,
+      "total_ms": 716.3372,
+      "finish_ms": [
+        266.1541,
+        350.1098,
+        431.8986,
+        523.8878,
+        606.8986,
+        690.1511
+      ],
+      "next_ms": [
+        83.9557,
+        81.7888,
+        91.9892,
+        83.0108,
+        83.2525
+      ],
+      "pre": "Tesla T4, 580.82.07, 50, 1, 14913, 1590",
+      "post": "Tesla T4, 580.82.07, 51, 63, 14913, 1575",
+      "internal_frames": [
+        {
+          "frame": "95",
+          "width": "512",
+          "height": "288",
+          "spp": "12",
+          "shutter": "1",
+          "path": "packed",
+          "tile": "0",
+          "batch": "1",
+          "rows": "0",
+          "filter": "off",
+          "cpu_pose_ms": "19.915391",
+          "gpu_trace_ms": "59.611200",
+          "gpu_post_ms": "0.227328",
+          "frame_ms": "97.180335",
+          "write_ms": "1.350919",
+          "stack": "invocation"
+        },
+        {
+          "frame": "96",
+          "width": "512",
+          "height": "288",
+          "spp": "12",
+          "shutter": "1",
+          "path": "packed",
+          "tile": "0",
+          "batch": "1",
+          "rows": "0",
+          "filter": "off",
+          "cpu_pose_ms": "17.483276",
+          "gpu_trace_ms": "59.922400",
+          "gpu_post_ms": "1.859808",
+          "frame_ms": "80.968988",
+          "write_ms": "1.375010",
+          "stack": "invocation"
+        },
+        {
+          "frame": "97",
+          "width": "512",
+          "height": "288",
+          "spp": "12",
+          "shutter": "1",
+          "path": "packed",
+          "tile": "0",
+          "batch": "1",
+          "rows": "0",
+          "filter": "off",
+          "cpu_pose_ms": "17.764384",
+          "gpu_trace_ms": "59.531968",
+          "gpu_post_ms": "0.139616",
+          "frame_ms": "79.079283",
+          "write_ms": "1.299301",
+          "stack": "invocation"
+        },
+        {
+          "frame": "98",
+          "width": "512",
+          "height": "288",
+          "spp": "12",
+          "shutter": "1",
+          "path": "packed",
+          "tile": "0",
+          "batch": "1",
+          "rows": "0",
+          "filter": "off",
+          "cpu_pose_ms": "27.080767",
+          "gpu_trace_ms": "60.073856",
+          "gpu_post_ms": "0.170176",
+          "frame_ms": "89.006028",
+          "write_ms": "1.458228",
+          "stack": "invocation"
+        },
+        {
+          "frame": "99",
+          "width": "512",
+          "height": "288",
+          "spp": "12",
+          "shutter": "1",
+          "path": "packed",
+          "tile": "0",
+          "batch": "1",
+          "rows": "0",
+          "filter": "off",
+          "cpu_pose_ms": "18.336757",
+          "gpu_trace_ms": "59.891232",
+          "gpu_post_ms": "0.172672",
+          "frame_ms": "80.192477",
+          "write_ms": "1.387291",
+          "stack": "invocation"
+        },
+        {
+          "frame": "100",
+          "width": "512",
+          "height": "288",
+          "spp": "12",
+          "shutter": "1",
+          "path": "packed",
+          "tile": "0",
+          "batch": "1",
+          "rows": "0",
+          "filter": "off",
+          "cpu_pose_ms": "18.509350",
+          "gpu_trace_ms": "60.215264",
+          "gpu_post_ms": "0.139584",
+          "frame_ms": "80.346313",
+          "write_ms": "1.410418",
+          "stack": "invocation"
+        }
+      ],
+      "outputs": {
+        "rgb-000095.pfm": "926d81f52b4ee85a5f64e5357e96fccc9788269d9a7b13e4773d7059ed37206b",
+        "rgb-000096.pfm": "297838dd3a69f5c3a00666c3440dfa292a33cc1cfefb03a6d0763956d2d0adc3",
+        "rgb-000097.pfm": "5fe566a2346de351497f5b74b00c0fd2c9e5c94b7086eb975c13203fcb3cdc3f",
+        "rgb-000098.pfm": "f576a91caf176c7d2f370fb4155b63c7449ba770f91ffd3238a5f17e22d1d45e",
+        "rgb-000099.pfm": "627ecbb213f5814b97cdeaf0506fb7c126838686cbd5840e7266a2bf2f67238f",
+        "rgb-000100.pfm": "a3ab257f5c573f781e20b530b12db176f27c7a490865c06b04379f229a7b057d"
+      }
+    }
+  },
+  "bake": {
+    "scene_sha256": "5f5ab4b6726a1abc232214612d742eb6b619f84313ad39ff936eed056e9725c8",
+    "cache_sha256": "038912803b32e9ae3e0f7bc4c42ecae2d7308a73c317504256fc5968fffe9875",
+    "bytes": 2126368,
+    "grid": [
+      9,
+      9,
+      5
+    ],
+    "coefficients": 9,
+    "diffuse_face": 24,
+    "diffuse_spp": 16,
+    "reflection_face": 256,
+    "reflection_spp": 64,
+    "field_s": 13.845491974999959,
+    "reflection_and_pack_s": 0.9815552319998915,
+    "total_s": 14.82704720699985
+  },
+  "files": {
+    "build/forge": "2335301d65a7eb5c65a65aa765e7a5d00389a5ff2802d064910971ca0ceed619",
+    "build/shaders/trace.glsl": "7ebe4198aebaea049f868be65ef955d92d5f7c641d03577b54a5c3629c470e58",
+    "build/shaders/beam.glsl": "d79bc50c5af46228c0113093fe614c3c05d90c526e9bb3f5a18f4baca03b7682",
+    "build/shaders/finite.glsl": "94d656f9d952797743e267ceea7714dd29b5557dbe46f4d8c081643f1b976ec6",
+    "build/shaders/effects.glsl": "dc2f2738a980e37827c0590df0921b07bfa3a54a78b9b0bb80f3b1e0914d8db3",
+    "build/shaders/intersect.glsl": "084928e530c51db6196fe81e2b71792393ef3e28afcc32f266ef5b47f11cbbbc",
+    "build/shaders/surface.glsl": "d07cd8e3531767ab5c037136e9e252481fb443a3156db8a27a9ed6ce93d98d63",
+    "build/shaders/reconstruct.glsl": "ab7dd88f2873376946365cf11ff0809e268af51d162d08f8c4e60f51289edd73",
+    "build/shaders/develop.glsl": "44d7807856f3d6407f0eec78bcfd65ef6d78e703258ed44515cdb4e6d0606cdf",
+    "build/shaders/common.glsl": "3afbddaeb8f54990b349e5479392732a841fdcff03bfd65178ca319fc44b893b",
+    "benchmarks/three/build/viewer.js": "40a0e91204e687a01cfab63c6cf01fcda8893bf1eb946ea5076da96a2b8bc71c",
+    "benchmarks/three/build/render.js": "fc48388371fc88d16f556646483a2e7f144873b5d4a8c4f1bf217ab1627bbc3f",
+    "benchmarks/three/build/WebGLPathTracer-TXO7JAVU.js": "7df57046e04b285bc99676680d514266452dc61d2b2e5eec85c82b984f63a335",
+    "benchmarks/three/build/chunk-IXBORJIJ.js": "b34403c11b2562cf99706b99b33c7750e610c158cd018d4039b3ea641eaf4919",
+    "benchmarks/three/build/lighting-PYANMYD5.js": "ba51999d158631541b2f55a9f8aeac83c5beeffc965bcec63127c52fea1a563f",
+    "benchmarks/three/build/chunk-HAH7G7QF.js": "3043d9c5c91990bbf13eab2e7f1fad718c81be62d2201b258f19954a65f8bb60",
+    "examples/hybrid/lighting.js": "2e8e5a810c334754fbdfbe13ed08bcc2feb1191a7701bb6b3892f05b903738e9",
+    "benchmarks/three/run.py": "c5521b50f2b187d2cb80fc266867d3e663a470a9b91ca8b161b9b9c6e80cdff4",
+    "benchmarks/three/render.js": "347c6cabfcf8fb9360d174dd8854d868ae79c5ce4dfb1493be78fb1ab8f8555a",
+    "benchmarks/three/scene.js": "398f793e304e3c24b89aa8989cacd975bc75d5236816194c36295ca3396c3373",
+    "field.csv": "355e6fecff5ea7a14de620561843ba3760ea194d207b4c9fe122290f9b4f26d0",
+    "gloss.csv": "c71c11bae6f12fb1b8ae94cea0a8bf560c995c91a4fefafaa8892cdd0b371d88"
+  },
+  "availability_probe": {
+    "angle": "vulkan",
+    "flags": [
+      "--enable-features=Vulkan",
+      "--disable-vulkan-surface"
+    ],
+    "gpu": "ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA Tesla T4 (0x00001EB8)), NVIDIA)",
+    "version": "143.0.7499.4"
+  },
+  "source": "c490cb6522d41f08df9d0bb99e42c5a5fec3fedb",
+  "views": {
+    "forge": {
+      "source_sha256": "926d81f52b4ee85a5f64e5357e96fccc9788269d9a7b13e4773d7059ed37206b",
+      "png_sha256": "8ab27accbf7c2647fa7b5519267d516905bac965911a75ea2c8697be2b85ac1c"
+    },
+    "webgl-1": {
+      "source_sha256": "d1f482db4e0bfb66f8242114d7771e51b52dba5159e41c5b9d3fac1da2ad1f1f",
+      "png_sha256": "cab5ef2f1ee25abce832c240f1e74195142eac1b14851262b19655518d76c852"
+    },
+    "webgl-hybrid": {
+      "source_sha256": "abeed9212cda6cbb806be20339027b47c901f1a6acb3b5c8498980faca7a4e09",
+      "png_sha256": "3ef1fd5a9a349a3c35a3a5c4cd7c06e212fd71c9e79569b36a161bc5fcfe5208"
+    },
+    "webgl-pt": {
+      "source_sha256": "3b97662a8cf4d4ca133add31f991960ba6e669930a59761be21c0cd339b6cee8",
+      "png_sha256": "f5ac746822cb60c22281b53c28eefdab108c15e6c68ad0175a1b2023b802f94c"
+    }
+  }
+}

@@ -1,0 +1,7 @@
+frame,width,height,spp,shutter,path,tile,batch,rows,filter,cpu_pose_ms,gpu_trace_ms,gpu_post_ms,frame_ms,write_ms,stack
+0,256,256,64,1,packed,0,1,0,off,0.019791,82.376800,0.153792,95.175838,0.684423,invocation
+1,256,256,64,1,packed,0,1,0,off,0.005968,73.743808,0.088160,74.068943,0.578576,invocation
+2,256,256,64,1,packed,0,1,0,off,0.005673,57.061376,0.085696,57.409069,0.575391,invocation
+3,256,256,64,1,packed,0,1,0,off,0.010821,81.526784,0.083968,81.895019,0.663369,invocation
+4,256,256,64,1,packed,0,1,0,off,0.006520,37.149888,0.083200,37.473785,0.605691,invocation
+5,256,256,64,1,packed,0,1,0,off,0.005178,134.393248,0.090112,134.777371,0.700312,invocation

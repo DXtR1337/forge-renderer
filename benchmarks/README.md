@@ -13,6 +13,8 @@ python benchmarks/publish.py compare.html
 
 The final job in the archived campaign was stopped before the first image was saved. For this one case `analyse.py` accepts `--stopped-last "reason"` with `--extra`. Every remaining time and frame stays in the archive. The viewer defaults to the two common 256-sample rotations, with a switch to include the rest.
 
+The [browser lighting experiment](../docs/hybrid.md) adds an optional preview path on a separate machine. It uses a different rotation, with no Blender processes.
+
 ## What runs
 
 | Path | Integration and output |

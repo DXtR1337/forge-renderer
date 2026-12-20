@@ -34,6 +34,8 @@ jobs:
           sudo apt-get install -y --no-install-recommends libegl1 libegl-mesa0 libgl1-mesa-dri
       - name: Verify the published comparison
         run: python -B benchmarks/verify.py --slabs benchmarks/results/slabs.json
+      - name: Verify the light field comparison
+        run: python -B benchmarks/hybrid.py
       - name: Exercise the camera bridge
         run: node --test examples/hybrid/test-camera.mjs
       - name: Configure

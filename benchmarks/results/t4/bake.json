@@ -1,0 +1,18 @@
+{
+  "scene_sha256": "5f5ab4b6726a1abc232214612d742eb6b619f84313ad39ff936eed056e9725c8",
+  "cache_sha256": "038912803b32e9ae3e0f7bc4c42ecae2d7308a73c317504256fc5968fffe9875",
+  "bytes": 2126368,
+  "grid": [
+    9,
+    9,
+    5
+  ],
+  "coefficients": 9,
+  "diffuse_face": 24,
+  "diffuse_spp": 16,
+  "reflection_face": 256,
+  "reflection_spp": 64,
+  "field_s": 13.845491974999959,
+  "reflection_and_pack_s": 0.9815552319998915,
+  "total_s": 14.82704720699985
+}

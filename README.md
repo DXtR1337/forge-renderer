@@ -31,7 +31,9 @@ The first command prints the device and driver limits. Allow time for the driver
 
 ## Explore the shot
 
-The experimental [Meridian viewer](examples/hybrid/README.md) bakes the fixed studio in Forge, runs the moving parts with Three.js, and exports an orbit and pose back into the C++ renderer. The [camera study](examples/reel.py) shows how to replace a procedural camera on each shutter phase while streaming into FFmpeg.
+[Open the offline viewer](https://github.com/DXtR1337/forge-renderer/releases/latest/download/Forge-Studio.html) · [T4 measurements](docs/hybrid.md) · [Build the example](examples/hybrid/README.md)
+
+The experimental Meridian viewer bakes the fixed studio in Forge, runs the moving parts with Three.js, and exports an orbit and pose back into the C++ renderer. The [camera study](examples/reel.py) shows how to replace a procedural camera on each shutter phase while streaming into FFmpeg.
 
 ## Render a model
 

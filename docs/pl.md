@@ -20,6 +20,12 @@ Pierwsze polecenie wypisze nazwę karty, wersję sterownika i limity pamięci. P
 
 Na Linuksie użyj `./forge` zamiast `.\forge.exe`. Backend EGL działa też bez monitora. Pełne instrukcje kompilacji są w [README](../README.md#build-from-source).
 
+## Obróć scenę w przeglądarce
+
+[Pobierz Forge Studio](https://github.com/DXtR1337/forge-renderer/releases/latest/download/Forge-Studio.html). Otwórz zapisany plik w przeglądarce z WebGL 2. Scena startuje w pauzie. Przeciągnij kadr, ustaw chwilę na suwaku i wybierz **↓ .forge**. Położenie kamery i mechanizmu zapisze się w jednym pliku. Klawisz **G** przełącza pośrednie oświetlenie, a **R** odbicie w podłodze.
+
+Na Tesli T4 przygotowanie światła zajęło 14,83 s. [Zobacz porównanie czterech wariantów](hybrid.md) oraz osobne czasy zapisu plików i pracy przeglądarki.
+
 ## Własny model i animacja
 
 ```powershell

@@ -19,7 +19,7 @@ struct Curve {
 struct Sample {
     double time;
     float orbit, zoom, roll, ev, light, focus;
-    int lamp;
+    int lamp, track;
     void apply(Stage&) const;
 };
 struct Source {
@@ -31,7 +31,7 @@ struct Source {
 };
 struct Shot {
     string name;
-    int count = 0, first = 0, lamp = -1;
+    int count = 0, first = 0, lamp = -1, track = -1;
     double start = 0, speed = 1;
     Curve orbit, zoom, roll, ev, light, focus;
     std::shared_ptr<Source> src;
@@ -72,6 +72,7 @@ U64 fingerprint(const void*, size_t, U64 state = 14695981039346656037ull);
 U64 fileId(const fs::path&);
 fs::path localAsset(const fs::path&, const string&);
 string readJson(std::istream&);
+Json scout(const Timeline&, const Shot&, int first, int end);
 Json execute(const Json&, Job);
 int stdioServer(const Job&);
 int command(const std::vector<string>&);

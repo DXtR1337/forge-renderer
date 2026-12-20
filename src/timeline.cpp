@@ -51,11 +51,14 @@ fs::path localAsset(const fs::path& root, const string& value) {
 }
 
 float Curve::at(double frame) const {
-    if (frame < first)
+    // A tail starts halfway between the preceding frame and the first edited one.
+    // Even a single-tap shutter then shows a change on the first frame of the tail.
+    double edge = first > 0 ? first - .5 : 0.;
+    if (frame < edge)
         return float(from);
     if (frame >= end || from == to)
         return float(to);
-    double t = (frame - first) / (end - first);
+    double t = (frame - edge) / (end - edge);
     if (ease == Smooth)
         t = t * t * (3 - 2 * t);
     if (ease == In)
@@ -215,7 +218,7 @@ Timeline::Timeline(const Json& input, const Job& job) {
         const string row = "shots[" + std::to_string(shots.size()) + "]";
         try {
             item.only(row, {"id", "scene", "seconds", "frames", "start", "speed", "ease", "orbit", "zoom",
-                            "roll", "light", "lamp", "ev", "focus"});
+                            "roll", "light", "lamp", "ev", "focus", "track"});
             s.name = item.get("id", std::to_string(shots.size() + 1));
             if (s.name.empty() || s.name.size() > 64 || !names.insert(s.name).second)
                 throw runtime_error("Give each shot a unique id of 1 to 64 bytes");
@@ -248,6 +251,19 @@ Timeline::Timeline(const Json& input, const Job& job) {
                     throw runtime_error("lamp selects a light track in a lit scene");
                 s.lamp = item.at("lamp").integer("lamp", 0, s.src->lights - 1);
             }
+            if (item.has("track")) {
+                auto& target = item.at("track");
+                if (target.type == Json::Text && target.str == "core" && value == "meridian")
+                    s.track = 4;
+                else if (target.type == Json::Text && target.str == "core" && value == "eclipse")
+                    s.track = -2;
+                else if (target.type == Json::Text && target.str == "beacon" && value == "eclipse")
+                    s.track = 5;
+                else if (target.type == Json::Number && s.src->lights)
+                    s.track = target.integer("track", 0, s.src->lights - 1);
+                else
+                    throw runtime_error("Use track core on either demo, beacon in Eclipse or a light index");
+            }
             auto shape = easing(item.get("ease", "smooth"));
             s.orbit = curve(item, "orbit", 0., -3600., 3600., s.count, shape);
             s.zoom = curve(item, "zoom", 1., .05, 32., s.count, shape);
@@ -271,7 +287,8 @@ Sample Shot::sample(double frame, int fps) const {
             ev.at(frame),
             power,
             focus.at(frame),
-            power == 1.f ? -1 : lamp};
+            power == 1.f ? -1 : lamp,
+            track};
 }
 void Sample::apply(Stage& stage) const {
     auto& r = stage.rows;
@@ -281,6 +298,20 @@ void Sample::apply(Stage& stage) const {
             r[j].xyz = rotate(r[j].xyz, {0, 0, 1}, orbit * pi / 180.f);
         r[1].w /= zoom;
         r[0].xyz = target - r[3].xyz * r[1].w;
+    }
+    if (track != -1) {
+        if (track >= int(r[8].xyz.z))
+            throw runtime_error("Missing tracking target in this pose");
+        auto aim = track == -2 ? r[13].xyz : r[16 + track * 4].xyz;
+        auto forward = unit(aim - r[0].xyz);
+        // Keep the source camera roll while tracking in world space, even at a pole.
+        V right = cross(forward, r[2].xyz);
+        if (square(right) < 1e-8f)
+            right = r[1].xyz - forward * dot(r[1].xyz, forward);
+        r[1].xyz = unit(right);
+        r[2].xyz = unit(cross(r[1].xyz, forward));
+        r[3].xyz = forward;
+        r[1].w = length(aim - r[0].xyz);
     }
     if (roll != 0)
         for (int j = 1; j <= 2; ++j)
@@ -312,6 +343,7 @@ string Timeline::key(const Shot& shot, int frame, const string& profile) const {
         add(s.light);
         add(s.focus);
         add(s.lamp);
+        add(s.track);
     }
     return b;
 }

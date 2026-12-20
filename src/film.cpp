@@ -274,6 +274,29 @@ Json execute(const Json& request, Job job) {
         job.end = t.frames;
     if (job.begin < 0 || job.begin >= job.end || job.end > t.frames)
         throw runtime_error("Use a nonempty frame range [begin,end) within the film");
+    if (job.mode == "scout") {
+        Json report = Json::object(), hints = Json::array();
+        int inspected = 0, examined = 0;
+        for (const auto& shot : t.shots) {
+            if (!job.only.empty() && job.only != shot.name)
+                continue;
+            int first = std::max(job.begin - shot.first, 0), end = std::min(job.end - shot.first, shot.count);
+            if (first >= end)
+                continue;
+            if (++examined > 32)
+                throw runtime_error("Scout up to 32 shots. Narrow with --only or --range");
+            auto q = scout(t, shot, first, end);
+            inspected += q.at("views").integer("views", 1, 65);
+            if (q.has("frame"))
+                hints.list.push_back(std::move(q));
+        }
+        if (!inspected)
+            throw runtime_error("No views selected");
+        report["ok"] = true;
+        report["views"] = inspected;
+        report["foreground"] = std::move(hints);
+        return report;
+    }
     if (job.cache.empty())
         job.cache = job.root / ".forge-cache";
     if (fs::is_symlink(fs::symlink_status(job.cache)) ||
@@ -403,14 +426,15 @@ string readJson(std::istream& in) {
 
 namespace {
 constexpr char help[] =
-    R"(forge plan|preview|film MOVIE.json [--draft] [--only ID] [--range A:B] [--max-samples N] [--out FILE]
+    R"(forge plan|scout|preview|film MOVIE.json [--draft] [--only ID] [--range A:B] [--max-samples N] [--out FILE]
   plan      Estimate new work, no GL. Ranges count from zero, end excluded.
+  scout     CPU check for near foreground geometry. No rendering.
   preview   Inspect up to five frames per shot in one numbered PNG.
   film      Render missing frames and join the MP4. FFmpeg with libx264 required.
   Use - for stdin. Example of a two-second shot
   {"scene":"meridian","orbit":[0,80],"zoom":[1,1.3],"light":{"to":0.2,"last":12}}
   Or {"fps":60,"size":[1920,1080],"shots":[{"id":"dial","seconds":2},{"scene":"eclipse"}]}
-  Shot fields: id scene seconds|frames start speed ease orbit zoom roll focus lamp light ev
+  Shot fields: id scene seconds|frames start speed ease orbit zoom roll focus lamp light ev track
   Tracks: number, [from,to] or {"from":1,"to":2,"last":12,"ease":"in"}
   Quality: --draft, --cuda ABSOLUTE_OIDN_LIBRARY. Film: --cache-only, --audio FILE.
   Optional controls: fps size spp shutter exposure. Use plan with identical render settings.

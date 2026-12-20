@@ -1,0 +1,336 @@
+// SPDX-License-Identifier: MIT
+// Standalone CPU experiment. Compile only for trusted, untextured benchmark inputs.
+#![dialect(Rust)]
+
+use std::time::Instant;
+
+type V = [f32; 3];
+type Word = u32;
+
+#[inline(always)]
+fn fmin(x:f32,y:f32)->f32 { if y < x { y } else { x } }
+#[inline(always)]
+fn fmax(x:f32,y:f32)->f32 { if x < y { y } else { x } }
+#[inline(always)]
+fn sub(x:V,y:V)->V { [x[0]-y[0],x[1]-y[1],x[2]-y[2]] }
+#[inline(always)]
+fn squared(x:V)->f32 { x[0]*x[0]+x[1]*x[1]+x[2]*x[2] }
+
+#[derive(Clone,Copy)]
+struct Bounds { low:V, high:V }
+const EMPTY:Bounds = Bounds {low:[1e24;3],high:[-1e24;3]};
+impl Bounds {
+    #[inline(always)]
+    fn point(&mut self, p:V) {
+        self.low=[fmin(self.low[0],p[0]),fmin(self.low[1],p[1]),fmin(self.low[2],p[2])];
+        self.high=[fmax(self.high[0],p[0]),fmax(self.high[1],p[1]),fmax(self.high[2],p[2])];
+    }
+    #[inline(always)]
+    fn join(&mut self, b:Bounds) {
+        let p=b.low;
+        let q=b.high;
+        self.low=[fmin(self.low[0],p[0]),fmin(self.low[1],p[1]),fmin(self.low[2],p[2])];
+        self.high=[fmax(self.high[0],q[0]),fmax(self.high[1],q[1]),fmax(self.high[2],q[2])];
+    }
+    #[inline(always)]
+    fn area(self)->f32 {
+        let e=sub(self.high,self.low);
+        e[0]*e[1]+e[1]*e[2]+e[2]*e[0]
+    }
+    #[inline(always)]
+    fn center(self)->V {
+        [(self.low[0]+self.high[0])*0.5,(self.low[1]+self.high[1])*0.5,(self.low[2]+self.high[2])*0.5]
+    }
+}
+
+#[derive(Clone,Copy)]
+struct Vertex { p:V, n:V, u:f32, v:f32 }
+#[derive(Clone,Copy)]
+struct Ref { bb:Bounds, c:V, id:Word }
+#[derive(Clone,Copy)]
+struct Node { bb:Bounds, offset:Word, count:i32 }
+#[derive(Clone,Copy)]
+struct Tri { a:V, na:Word, b:V, nb:Word, c:V, nc:Word }
+#[derive(Clone,Copy)]
+struct Data { uv:[f32;6], m:Word, ratio:f32 }
+
+struct Mesh { v:Vec<Vertex>, f:Vec<[Word;4]> }
+struct Tree {
+    refs:Vec<Ref>, nodes:Vec<Node>, triangles:Vec<Tri>, attrib:Vec<Data>, depth:usize,
+}
+
+#[derive(Clone,Copy)]
+struct Bin { box_:Bounds, n:usize }
+const BLANK:Node = Node {bb:EMPTY,offset:0,count:0};
+
+fn validate(m:&Mesh, nm:usize) {
+    assert!(nm>0 && nm<=8192 && m.v.len()<=20000000 && m.f.len()<=16000000);
+    for v in &m.v {
+        for a in 0..3 {
+            assert!(v.p[a].abs()<=1e7 && v.n[a].abs()<=1e7);
+        }
+        assert!(v.u.abs()<=1e7 && v.v.abs()<=1e7);
+    }
+    for f in &m.f {
+        assert!((f[0].max(f[1]).max(f[2]) as usize)<m.v.len() && ((f[3]&8191) as usize)<nm);
+    }
+}
+#[inline(always)]
+fn key(x:f32) -> Word { fmin(1023.0,fmax(0.0,x*511.0+511.5)) as Word }
+#[inline(always)]
+fn normal(p:V) -> Word { key(p[0]) | (key(p[1]) << 10) | (key(p[2]) << 20) }
+
+impl Tree {
+    fn new()->Tree {
+        Tree { refs:Vec::new(),nodes:Vec::new(),triangles:Vec::new(),attrib:Vec::new(),depth:0 }
+    }
+    fn split(&mut self, node:usize, begin:usize, end:usize, level:usize) {
+        self.depth=self.depth.max(level);
+        let mut b=EMPTY;
+        let mut c=EMPTY;
+        for r in &self.refs[begin..end] {
+            b.join(r.bb);
+            c.point(r.c);
+        }
+        let n=end-begin;
+        self.nodes[node]=Node {bb:b,offset:begin as Word,count:n as i32};
+        if n<=3 || level>=43 {return;}
+        const B:usize=12;
+        let mut bins=[[Bin{box_:EMPTY,n:0};B];3];
+        let mut inv=sub(c.high,c.low);
+        for a in 0..3 {
+            inv[a]=if inv[a]>1e-8 {(B as f32-0.002)/inv[a]} else {0.0};
+        }
+        for r in &self.refs[begin..end] {
+            let at=sub(r.c,c.low);
+            for a in 0..3 {
+                let j=((at[a]*inv[a]) as usize).min(B-1);
+                bins[a][j].box_.join(r.bb);
+                bins[a][j].n+=1;
+            }
+        }
+        let mut best=1e30f32;
+        let mut axis=3usize;
+        let mut cut=0usize;
+        for a in 0..3 {
+            if inv[a]==0.0 {continue;}
+            let mut p=EMPTY;
+            let mut q=EMPTY;
+            let mut pn=0usize;
+            let mut qn=0usize;
+            let mut pc=[0.0f32;B];
+            for j in 0..B-1 {
+                p.join(bins[a][j].box_);
+                pn+=bins[a][j].n;
+                pc[j]=if pn==0 {1e30f32} else {p.area()*(pn as f32)};
+            }
+            let mut j=B-1;
+            while j>0 {
+                q.join(bins[a][j].box_);
+                qn+=bins[a][j].n;
+                if qn>0 {
+                    let score=pc[j-1]+q.area()*(qn as f32);
+                    if score<best {
+                        best=score;
+                        axis=a;
+                        cut=j;
+                    }
+                }
+                j-=1;
+            }
+        }
+        if axis==3 || (n<=9 && best>b.area()*(n as f32-1.0)) {return;}
+        let mut i=begin;
+        let mut j=end;
+        let off=c.low[axis];
+        let mult=inv[axis];
+        let at=cut as f32;
+        // Match libstdc++'s two-ended partition, including the resulting face order.
+        while i<j {
+            while i<j && (self.refs[i].c[axis]-off)*mult<at { i+=1; }
+            if i==j {break;}
+            j-=1;
+            while i<j && (self.refs[j].c[axis]-off)*mult>=at { j-=1; }
+            if i==j {break;}
+            self.refs.swap(i,j);
+            i+=1;
+        }
+        if i<=begin || i>=end {return;}
+        let k=self.nodes.len();
+        self.nodes[node].offset=k as Word;
+        self.nodes[node].count= -1 - (axis as i32);
+        self.nodes.push(BLANK);
+        self.nodes.push(BLANK);
+        self.split(k,begin,i,level+1);
+        self.split(k+1,i,end,level+1);
+    }
+    fn pack(&mut self, m:&Mesh, mats:&[[f32;16]]) {
+        let mut flags=[0u32;8192];
+        for i in 0..mats.len() {
+            let x=mats[i];
+            if x[8]>=0.0 && x[13]>0.001 {flags[i]|=0x80000000;}
+            if x[12]==3.0 || x[12]==7.0 {flags[i]|=0x40000000;}
+        }
+        let n=m.f.len();
+        self.triangles.resize(n,Tri{a:[0.0;3],na:0,b:[0.0;3],nb:0,c:[0.0;3],nc:0});
+        self.attrib.resize(n,Data{uv:[0.0;6],m:0,ratio:0.0});
+        for i in 0..n {
+            let f=m.f[self.refs[i].id as usize];
+            let a=m.v[f[0] as usize];
+            let b=m.v[f[1] as usize];
+            let c=m.v[f[2] as usize];
+            self.triangles[i]=Tri{a:a.p,na:normal(a.n)|flags[(f[3]&8191) as usize],b:b.p,nb:normal(b.n),c:c.p,nc:normal(c.n)};
+            let du=b.u-a.u;
+            let dv=b.v-a.v;
+            let su=c.u-a.u;
+            let sv=c.v-a.v;
+            let g=squared(sub(b.p,a.p))+squared(sub(c.p,a.p));
+            let ratio=((du*du+dv*dv+su*su+sv*sv)/fmax(1e-12,g)).sqrt();
+            self.attrib[i]=Data{uv:[a.u,a.v,b.u,b.v,c.u,c.v],m:f[3],ratio};
+        }
+    }
+    fn build(&mut self, m:&Mesh, mats:&[[f32;16]]) {
+        validate(m,mats.len());
+        let n=m.f.len();
+        assert!(n>0 && n<=0xffffff);
+        self.refs.resize(n,Ref{bb:EMPTY,c:[0.0;3],id:0});
+        self.nodes.clear();
+        self.nodes.reserve(n);
+        for i in 0..n {
+            let f=m.f[i];
+            let mut bb=EMPTY;
+            bb.point(m.v[f[0] as usize].p);
+            bb.point(m.v[f[1] as usize].p);
+            bb.point(m.v[f[2] as usize].p);
+            self.refs[i]=Ref{bb,c:bb.center(),id:i as Word};
+        }
+        self.nodes.push(BLANK);
+        self.depth=0;
+        self.split(0,0,n,0);
+        self.pack(m,mats);
+        let count=self.nodes.len();
+        for k in 0..count {
+            let l=self.nodes[k];
+            if l.count<0 {continue;}
+            if l.count<64 {
+                self.nodes[k].offset=0x80000000|((l.count as Word)<<24)|l.offset;
+            } else {
+                let escape=self.nodes.len();
+                assert!(escape<0x40000000);
+                self.nodes.push(l);
+                self.nodes[k].offset=0xc0000000|(escape as Word);
+            }
+        }
+    }
+    fn refit(&mut self,m:&Mesh,mats:&[[f32;16]]) {
+        assert!(!m.f.is_empty() && m.f.len()==self.refs.len() && !self.nodes.is_empty());
+        validate(m,mats.len());
+        self.pack(m,mats);
+        let mut i=self.nodes.len();
+        while i>0 {
+            i-=1;
+            let t=self.nodes[i];
+            let k=t.offset as usize;
+            let mut b=EMPTY;
+            if t.count<0 {
+                b.join(self.nodes[k].bb);
+                b.join(self.nodes[k+1].bb);
+            } else if k>>30==3 {
+                b.join(self.nodes[k&0x3fffffff].bb);
+            } else {
+                let start=if k>=0x80000000 { k&0xffffff } else { k };
+                for j in start..start+(t.count as usize) {
+                    let tri=self.triangles[j];
+                    let mut bb=Bounds{low:tri.a,high:tri.a};
+                    bb.point(tri.b);
+                    bb.point(tri.c);
+                    self.refs[j].bb=bb;
+                    self.refs[j].c=bb.center();
+                    b.join(bb);
+                }
+            }
+            self.nodes[i].bb=b;
+        }
+    }
+}
+
+struct Reader { data:Vec<u8>, at:usize }
+impl Reader {
+    fn u(&mut self)->Word {
+        let i=self.at;
+        self.at+=4;
+        Word::from_le_bytes([self.data[i],self.data[i+1],self.data[i+2],self.data[i+3]])
+    }
+    fn f(&mut self)->f32 {f32::from_bits(self.u())}
+    fn xyz(&mut self)->V {[self.f(),self.f(),self.f()]}
+    fn mesh(&mut self)->Mesh {
+        let nv=self.u() as usize;
+        let nf=self.u() as usize;
+        assert!(nv<=2000000 && nf<=2000000);
+        let mut v=Vec::with_capacity(nv);
+        let mut f=Vec::with_capacity(nf);
+        for _ in 0..nv {
+            v.push(Vertex{p:self.xyz(),n:self.xyz(),u:self.f(),v:self.f()});
+        }
+        for _ in 0..nf {f.push([self.u(),self.u(),self.u(),self.u()]);}
+        Mesh{v,f}
+    }
+}
+struct Output { bytes:Vec<u8> }
+impl Output {
+    fn u(&mut self,x:Word) {self.bytes.extend_from_slice(&x.to_le_bytes());}
+    fn v(&mut self,a:V) {for x in a {self.u(x.to_bits());}}
+    fn dump(&mut self,t:&Tree) {
+        self.u(t.nodes.len() as Word);
+        self.u(t.refs.len() as Word);
+        self.u(t.depth as Word);
+        for x in &t.nodes {self.v(x.bb.low);self.u(x.offset);self.v(x.bb.high);self.u(x.count as Word);}
+        for x in &t.refs {self.v(x.bb.low);self.v(x.bb.high);self.v(x.c);self.u(x.id);}
+        for x in &t.triangles {self.v(x.a);self.u(x.na);self.v(x.b);self.u(x.nb);self.v(x.c);self.u(x.nc);}
+        for x in &t.attrib {
+            for y in x.uv {self.u(y.to_bits());}
+            self.u(x.m);self.u(x.ratio.to_bits());
+        }
+    }
+}
+
+fn main() {
+    let args:Vec<String>=std::env::args().collect();
+    assert!(args.len()==2 || args.len()==3);
+    let mut r=Reader{data:std::fs::read(&args[1]).unwrap(),at:0};
+    assert!(r.u()==0x46534c41);
+    for _ in 0..6 {assert!(r.u()==0);}
+    let n=r.u() as usize;
+    assert!(n>0 && n<=8192);
+    let mut mats=Vec::new();
+    for _ in 0..n {
+        let mut mat=[0.0f32;16];
+        for i in 0..16 {mat[i]=r.f();}
+        mats.push(mat);
+    }
+    let mut meshes=Vec::new();
+    meshes.push(r.mesh());
+    while r.at<r.data.len() {
+        r.at+=2304;
+        meshes.push(r.mesh());
+    }
+    let mut trees=[Tree::new(),Tree::new(),Tree::new()];
+    let mut out=Output{bytes:Vec::new()};
+    let count=if args.len()==3 {1} else {3};
+    for rep in 0..count {
+        for i in 0..meshes.len() {
+            let m=&meshes[i];
+            let updates=if i>=2 {2} else {1};
+            for mode in 0..updates {
+                let k=if i==0 {0} else if i==1 || mode==1 {1} else {2};
+                let h=&mut trees[k];
+                let start=Instant::now();
+                if mode==1 {h.refit(m,&mats);} else {h.build(m,&mats);}
+                let ns=start.elapsed().as_nanos() as u64;
+                println!("{} {} {} {} {} {} {}",rep,i,mode,m.f.len(),h.nodes.len(),h.depth,ns);
+                if args.len()==3 {out.dump(h);}
+            }
+        }
+    }
+    if args.len()==3 {std::fs::write(&args[2],&out.bytes).unwrap();}
+}

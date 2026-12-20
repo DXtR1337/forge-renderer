@@ -15,6 +15,8 @@ Use an isolated output directory. The ordinary driver-managed path and one-sampl
 - `--flush phase` issues one explicit flush at the end of each shutter phase. The default retains per-strip flushes and, when there is more than one phase, an extra flush at each boundary. Test this separately from batching. A device with a desktop workload may benefit from the smaller submissions.
 - `--stats-json run.json` writes a machine-readable record alongside the optional CSV. Both files have the same overwrite protection as rendered frames. Check `complete` and `written` before consuming a run. A caught render exception leaves a partial report with `complete` set to false. An abrupt process exit can leave incomplete JSON.
 
+See the [controlled CPU and device measurements](../benchmarks/cpu/README.md) for a nine-pose example with both builders and the same output bytes.
+
 ## Reading a frame record
 
 The top-level fields cover dimensions, samples, shutter, first frame, requested frame count, traversal mode, tile size, filter, upload and submission settings. Each item in `frames` records the absolute frame index, driver, renderer and the following counters.

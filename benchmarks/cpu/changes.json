@@ -1,0 +1,102 @@
+{
+  "simmask.rt": {
+    "edits": [
+      [
+        5,
+        5,
+        "use core::simd::prelude::*;\n\n#[derive(Clone,Copy)]\nstruct Lane { q:f32x8 }\nimpl Lane {\n    #[inline(always)]\n    fn blank()->Lane {Lane{ q:f32x8::splat(1e24) }}\n    #[inline(always)]\n    fn load(b:Bounds)->Lane {\n        Lane{q:f32x8::from_array([b.low[0],b.low[1],b.low[2],-b.high[0],-b.high[1],-b.high[2],0.0,0.0])}\n    }\n    #[inline(always)]\n    fn join(&mut self, b:Lane) {\n        self.q=b.q.simd_lt(self.q).select(b.q,self.q);\n    }\n    #[inline(always)]\n    fn area(self)->f32 {\n        let q=self.q.to_array();\n        let x=q[0]+q[3]; let y=q[1]+q[4]; let z=q[2]+q[5];\n        x*y+y*z+z*x\n    }\n}\n\n"
+      ],
+      [
+        61,
+        63,
+        ""
+      ],
+      [
+        98,
+        99,
+        "        let mut bins=[[Lane::blank();B];3];\n        let mut size=[[0usize;B];3];\n        let mut masks=[0u32;3];\n"
+      ],
+      [
+        105,
+        105,
+        "            let hull=Lane::load(r.bb);\n"
+      ],
+      [
+        107,
+        109,
+        "                bins[a][j].join(hull);\n                size[a][j]+=1;\n                masks[a]|=1u32<<j;\n"
+      ],
+      [
+        116,
+        118,
+        "            let mut p=Lane::blank();\n            let mut q=Lane::blank();\n"
+      ],
+      [
+        121,
+        125,
+        "            let mut active=masks[a];\n            while active!=0 {\n                let j=active.trailing_zeros() as usize;\n                active&=active-1;\n                p.join(bins[a][j]);\n                pn+=size[a][j];\n                if active!=0 {pc[active.trailing_zeros() as usize]=p.area()*(pn as f32);}\n"
+      ],
+      [
+        126,
+        130,
+        "            active=masks[a];\n            while active!=0 && (active&(active-1))!=0 {\n                let j=31-(active.leading_zeros() as usize);\n                active^=1u32<<j;\n                q.join(bins[a][j]);\n                qn+=size[a][j];\n"
+      ],
+      [
+        131,
+        132,
+        "                    let score=pc[j]+q.area()*(qn as f32);\n"
+      ],
+      [
+        138,
+        139,
+        ""
+      ]
+    ],
+    "sha256": "1e29b69d1187c6bf34adc6995f7ac4986063a77c455209c9b3eec4a485785aed"
+  },
+  "occ.cpp": {
+    "edits": [
+      [
+        1,
+        1,
+        "#include <immintrin.h>\n#include <cstring>\n"
+      ],
+      [
+        12,
+        12,
+        "namespace {\nstruct Lane {\n    __m256 v;\n    static Lane blank() { return {_mm256_set1_ps(1e24f)}; }\n    static __m256 flip() { return _mm256_setr_ps(0.f, 0.f, 0.f, -0.f, -0.f, -0.f, 0.f, 0.f); }\n    static Lane load(const Hierarchy::Ref& r) {\n        __m256 q;\n        std::memcpy(&q, &r, sizeof q);\n        return {_mm256_xor_ps(q,flip())};\n    }\n    void add(Lane b) { v = _mm256_min_ps(b.v, v); }\n    Bounds box() const {\n        auto q = _mm256_xor_ps(v,flip());\n        Bounds b;\n        std::memcpy(static_cast<void*>(&b), &q, sizeof b);\n        return b;\n    }\n    float area() const {\n        auto hi = _mm256_extractf128_ps(v,1), lo = _mm256_castps256_ps128(v);\n        auto upper = _mm_castsi128_ps(_mm_alignr_epi8(_mm_castps_si128(hi),_mm_castps_si128(lo),12));\n        auto d = _mm_add_ps(lo,upper);\n        auto e = _mm_shuffle_ps(d,d,_MM_SHUFFLE(3,0,2,1));\n        auto sides = _mm_mul_ps(d,e);\n        auto a = _mm_cvtss_f32(sides), b = _mm_cvtss_f32(_mm_shuffle_ps(sides,sides,0x55));\n        return (a+b)+_mm_cvtss_f32(_mm_shuffle_ps(sides,sides,0xaa));\n    }\n};\nstatic __m128 midpoint(const Hierarchy::Ref& r) {\n    __m128 v;\n    static_assert(sizeof r == 40,\"Unexpected ref stride\");\n    std::memcpy(&v, reinterpret_cast<const unsigned char*>(&r) + 24, sizeof v);\n    return _mm_blend_ps(v,_mm_setzero_ps(),8);\n}\n} // namespace\n"
+      ],
+      [
+        14,
+        15,
+        "    int n = end - begin;\n    Lane hull = Lane::blank();\n    if (n <= 3 || level >= 43) {\n        for (int i = begin; i < end; i++)\n            hull.add(Lane::load(refs[i]));\n        nodes[node] = {hull.box().lo, begin, hull.box().hi, n};\n        return;\n    }\n    auto lo = _mm_set1_ps(1e24f), hi = _mm_set1_ps(-1e24f);\n    for (int i = begin; i < end; i++) {\n        const auto& r = refs[i];\n        hull.add(Lane::load(r));\n        auto ctr = midpoint(r);\n        lo = _mm_min_ps(ctr,lo);\n        hi = _mm_max_ps(ctr,hi);\n    }\n    Bounds b = hull.box();\n    nodes[node] = {b.lo,begin,b.hi,n};\n    constexpr int B = 12;\n    Lane bins[3][B];\n    int count[3][B]{};\n    unsigned mask[3]{};\n    for (auto& row : bins) for (auto& bin : row) bin = Lane::blank();\n    auto span = _mm_sub_ps(hi,lo);\n    auto active = _mm_cmpgt_ps(span,_mm_set1_ps(1e-8f));\n    auto factor = _mm_and_ps(active, _mm_div_ps(_mm_set1_ps(B-.002f),_mm_blendv_ps(_mm_set1_ps(1.f),span,active)));\n    alignas(16) float origin[4], inv[4];\n    _mm_store_ps(origin,lo);\n    _mm_store_ps(inv,factor);\n"
+      ],
+      [
+        17,
+        41,
+        "        auto index = _mm_cvttps_epi32(_mm_mul_ps(_mm_sub_ps(midpoint(r),lo),factor));\n        index = _mm_min_epu32(index,_mm_set1_epi32(B-1));\n        const int x = _mm_cvtsi128_si32(index), y = _mm_extract_epi32(index,1), z = _mm_extract_epi32(index,2);\n        Lane box = Lane::load(r);\n        bins[0][x].add(box); bins[1][y].add(box); bins[2][z].add(box);\n        mask[0] |= 1u << x; mask[1] |= 1u << y; mask[2] |= 1u << z;\n        ++count[0][x]; ++count[1][y]; ++count[2][z];\n"
+      ],
+      [
+        45,
+        48,
+        "        if (!inv[a]) continue;\n        Lane p = Lane::blank(), q = Lane::blank();\n"
+      ],
+      [
+        50,
+        55,
+        "        unsigned activeBins = mask[a];\n        for (auto remains = activeBins; remains; ) {\n            int j = __builtin_ctz(remains);\n            remains &= remains - 1;\n            p.add(bins[a][j]);\n            pn += count[a][j];\n            if (remains) pc[__builtin_ctz(remains)] = p.area() * float(pn);\n"
+      ],
+      [
+        56,
+        62,
+        "        while (activeBins & (activeBins - 1)) {\n            int j = 31 - __builtin_clz(activeBins);\n            activeBins ^= 1u << j;\n            q.add(bins[a][j]);\n            qn += count[a][j];\n            if (qn && pc[j] + q.area() * float(qn) < best) {\n                best = pc[j] + q.area() * float(qn);\n"
+      ],
+      [
+        70,
+        71,
+        "                            [&](const Ref& r) { return (r.ctr[axis] - origin[axis]) * inv[axis] < cut; }) -\n"
+      ]
+    ],
+    "sha256": "75210c2544cc5ad9b7993026b86231567e5e5c2ca87ea187f19612381ebe1c3d"
+  }
+}

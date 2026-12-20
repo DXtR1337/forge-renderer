@@ -242,25 +242,31 @@ void number(Bytes& dest, int stride, int x, int y, int value) {
         x += 8;
     }
 }
-void sheet(const std::vector<Work>& all, const Timeline& t, const fs::path& out) {
+void sheet(const std::vector<Work>& all, const Timeline& t, const fs::path& out, bool alternatives) {
     int w = std::max(t.width, 64), h = t.height, row = h + 18;
     int width = 0, height = row * int(all.size());
     for (auto& work : all)
         width = std::max(width, w * int(work.frames.size()));
+    const int columns = all.size() == 4 ? 2 : std::min(int(all.size()),3);
+    if (alternatives) {
+        width = columns * w;
+        height = row * ((int(all.size()) + columns - 1)/columns);
+    }
     Bytes dest(size_t(width) * height * 4, 18), data;
-    int y = 0;
+    int numberOfRow = 0;
     for (auto& work : all) {
-        int x = 0;
+        int x = alternatives ? w * (numberOfRow % columns) : 0;
+        int y = row * (alternatives ? numberOfRow / columns : numberOfRow);
         for (auto& f : work.frames) {
             if (!read(f, &data) || data.size() != size_t(t.width) * h * 4)
                 throw runtime_error("Cached preview failed verification");
             for (int k = 0; k < h; ++k)
                 std::memcpy(dest.data() + ((k + y) * width + x) * 4, data.data() + k * t.width * 4,
                             t.width * 4);
-            number(dest, width, x + 5, y + h + 4, f.index);
+            number(dest, width, x + 5, y + h + 4, alternatives ? numberOfRow + 1 : f.index);
             x += w;
         }
-        y += row;
+        ++numberOfRow;
     }
     save(out, [&](std::ostream& o) { writePng(o, width, height, dest); });
 }
@@ -319,6 +325,18 @@ Json execute(const Json& request, Job job) {
         t.shrink(true);
         job.mode = "preview";
     }
+    if (job.alternatives) {
+        // Compare like instants in the existing shot's local clock.
+        int last = t.shots.front().count - 1;
+        for (const auto& shot : t.shots)
+            last = std::min(last, shot.count - 1);
+        if (job.at > last)
+            throw runtime_error("Frame outside one or more alternatives");
+        if (job.at < 0)
+            job.at = last/2;
+        result["frame"] = job.at;
+        result["choices"] = int(t.shots.size());
+    }
     if (job.end < 0)
         job.end = t.frames;
     if (job.begin < 0 || job.begin >= job.end || job.end > t.frames)
@@ -375,7 +393,7 @@ Json execute(const Json& request, Job job) {
     std::unordered_set<string> seen;
     Bytes tmp;
     for (const auto& shot : t.shots) {
-        auto indices = compare ? pairs : choose(shot, job);
+        auto indices = job.alternatives ? std::vector<int>{job.at} : compare ? pairs : choose(shot, job);
         if (indices.empty())
             continue;
         if (preview && work.size() >= 12)
@@ -412,7 +430,8 @@ Json execute(const Json& request, Job job) {
     result["new"] = pending;
     result["reuse"] = selected - pending;
     result["samples"] = samples;
-    result[preview ? "picks" : "ranges"] = std::move(changes);
+    if (!job.alternatives)
+        result[preview ? "picks" : "ranges"] = std::move(changes);
     result["fps"] = t.fps;
     result["size"] = std::to_string(t.width) + "x" + std::to_string(t.height);
     if (job.bounded && samples > job.budget) {
@@ -446,7 +465,7 @@ Json execute(const Json& request, Job job) {
     if (!job.chunks) {
         fs::path file = files.dir / (preview ? "strip.png" : "film.mp4");
         if (preview)
-            sheet(work, t, file);
+            sheet(work, t, file, job.alternatives);
         else {
             int start = work.front().shot->first + work.front().frames.front().index;
             Encoder mux(file, 0, 0, t.fps, job.audio, start, selected);

@@ -85,6 +85,49 @@ class Protocol(unittest.TestCase):
         self.assertEqual(single[2]["project"]["shots"],list(reversed(c["project"]["shots"])))
         self.assertEqual(list(self.root.iterdir()), [])
 
+    def test_variants(self):
+        shot = {"id":"detail","frames":48}
+        req = {"try":[{},{"zoom":1.2},{"zoom":1.2}]}
+        p, q, show, f, *failed = self.send({"project":shot}, req, {"action":"show"},
+            dict(req,frame=40), {"pick":2}, {"try":[{}]}, {"try":[{}]*7},
+            {"try":[{},{"id":"other"}]}, dict(req,frame=48), dict(req,action="film"),
+            dict(req,only="missing"), {"project":SCENE,"try":[{},{}]})
+        self.assertTrue(p["ok"])
+        self.assertEqual(q["error"],"over_budget")
+        self.assertEqual((q["choices"],q["frame"],q["reuse"]),(3,23,1))
+        self.assertEqual(q["samples"],2*320*180*3)
+        self.assertEqual(f["frame"],40)
+        self.assertEqual(show["project"],shot)
+        self.assertTrue(all(not r["ok"] for r in failed))
+        self.assertEqual(list(self.root.iterdir()),[])
+
+    @unittest.skipUnless(GPU,"GL")
+    def test_variant_selection(self):
+        shot = {"size":[96,54],"shots":[{"id":"arc","frames":10,"track":"core"},
+                                       {"id":"next","scene":"eclipse"}]}
+        req = {"try":[{},{"at":[.33,.5]},{"roll":-9},{"roll":-9},{"orbit":25},{"ev":1}],
+               "only":"arc","frame":8}
+        r = self.send(*initialize(), call(1,{"project":shot}),call(2,req),
+                      call(3,{"action":"show"}),call(4,req),call(5,{"pick":7}),call(6,{"pick":2}),
+                      call(7,{"action":"show"}),call(8,{"pick":3}),call(9,{"action":"undo"}),
+                      call(10,{"action":"show"}), mode="mcp", budget=5*96*54*3)
+        def value(i):
+            return json.loads(r[i]["result"]["content"][0]["text"])
+        first = value(2)
+        self.assertEqual((first["choices"],first["new"],first["remaining"]),(6,5,0))
+        encoded = r[2]["result"]["content"][1]["data"]
+        blob = base64.b64decode(encoded, validate=True)
+        self.assertEqual(struct.unpack_from(">II",blob,16),(288,144))
+        self.assertEqual(value(3)["project"],shot)
+        self.assertEqual(value(4)["reuse"],6)
+        self.assertEqual(encoded,r[4]["result"]["content"][1]["data"])
+        self.assertFalse(value(5)["ok"])
+        self.assertTrue(value(6)["ok"])
+        self.assertEqual(value(7)["project"]["shots"][0]["at"],[.33,.5])
+        self.assertFalse(value(8)["ok"])
+        self.assertTrue(value(9)["ok"])
+        self.assertEqual(value(10)["project"],shot)
+
     def test_compare_plan(self):
         req = {"action":"compare","edit":{"id":"ring","light":{"to":.12,"last":12}}}
         a,b,c,d,e,f = self.send({"project":SCENE},req,{"action":"show"},

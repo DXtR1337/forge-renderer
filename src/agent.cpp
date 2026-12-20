@@ -13,18 +13,20 @@ using std::runtime_error;
 // Project paths, runtime limits, shaders, libraries and codec flags are not model-controlled.
 constexpr char tool[] = R"tool({
 "name":"forge_film",
-"description":"Make a 3D film. First send project, then omit it. Example {\"project\":{\"scene\":\"meridian\",\"seconds\":2,\"orbit\":[0,80],\"track\":\"core\"}}. Or use {fps,size:[w,h],spp,shutter,shots:[{id,scene,seconds}]}. Scenes: meridian, eclipse, local .obj/.forge/Stage .png. Animate zoom/orbit/roll/focus/ev/light with a value, [from,to] or {to,last:frames}. For framing use track:core, a light index or [X,Y,Z] and at:[x,y] in 0..1 from top left. Edit one shot by id. Null clears a property. plan estimates, scout checks obstructions, preview returns frames, compare + edit shows changed frames before/after, film reuses cache. Ranges are half-open.",
+"description":"Make a 3D film. Send project once e.g. {id:'a',scene:'meridian',seconds:2,track:'core',orbit:[0,80]} or {fps,size:[w,h],shots:[...]}. Also eclipse or local OBJ/.forge/Stage PNG. Animate zoom/orbit/roll/focus/ev/light with numbers, pairs or {to,last:frames}. Track core, lamp index or [X,Y,Z] at:[x,y] from top left in 0..1. Null clears a field. plan costs, scout checks framing, compare+edit shows changes, film reuses frames.",
 "inputSchema":{"type":"object","additionalProperties":false,"properties":{
-"meter":{"type":"object","description":"CPU only. {file:'frame.fneg',box:[x,y,w,h],ev:0.4} finds light gains. Or specify a,b. Optional shutter step, 0=center."},
-"action":{"type":"string","enum":["plan","scout","preview","compare","film","save","show","undo"],"default":"plan"},
-"project":{"oneOf":[{"type":"object"},{"type":"string","description":"Project JSON file"}]},
-"edit":{"type":"object","description":"Example {id:'dial',light:{to:0.2,last:12}}"},
-"batch":{"type":"array","maxItems":32,"items":{"type":"object"},"description":"Atomic list of edit/add/drop/order operations, one final action"},
-"add":{"type":"object","description":"Append a shot or reuse e.g. {from:'dial',id:'replay',trim:[108,120],reverse:true}"},
-"drop":{"type":"string","description":"Shot id"},
+"project":{"type":["string","object"]},
+"action":{"type":"string","enum":["plan","scout","preview","compare","film","save","show","undo"]},
+"edit":{"type":"object","description":"{id:'a',light:{to:0.2,last:12}}"},
+"batch":{"type":"array","items":{"type":"object"},"description":"1-32 edit/add/drop/order operations, one action"},
+"add":{"type":"object","description":"Shot or {from:'a',id:'b',trim:[108,120],reverse:true}"},
+"drop":{"type":"string"},
 "order":{"type":"array","items":{"type":"string"}},
+"try":{"type":"array","items":{"type":"object"},"description":"2-6 patches for only at local frame. Pick 1-6 later."},
+"pick":{"type":"integer"},"frame":{"type":"integer"},
 "only":{"type":"string"},"draft":{"type":"boolean"},
-"range":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"integer"}}
+"range":{"type":"array","items":{"type":"integer"},"description":"[start,end)"},
+"meter":{"type":"object","description":"CPU {file:'frame.fneg',box:[x,y,w,h],ev:0.4} finds light gains. Or set a,b. Optional step."}
 }}})tool";
 
 string imageData(const fs::path& path) {
@@ -69,11 +71,8 @@ Json loadProject(const Json& p, const fs::path& root) {
     std::ifstream file(path, std::ios::binary);
     return Json::parse(readJson(file));
 }
-void edit(Json& project, const Json& delta, Job& job) {
-    if (delta.type != Json::Object)
-        throw runtime_error("edit must be a shot patch");
+Json& selectShot(Json& project, const string& id) {
     Json* shot = nullptr;
-    string id = delta.get("id", "");
     if (project.has("shots")) {
         auto& rows = project["shots"].list;
         for (size_t j = 0; j < rows.size(); ++j)
@@ -83,18 +82,28 @@ void edit(Json& project, const Json& delta, Job& job) {
         shot = &project;
     if (!shot || shot->type != Json::Object)
         throw runtime_error("Supply edit.id of an existing shot");
-    if (job.mode == "compare") {
-        job.prior = *shot;
-        job.only = id;
-    }
+    return *shot;
+}
+void change(Json& shot, const Json& delta) {
     for (auto& pair : delta.fields) {
         if (pair.first == "id")
             continue;
         if (pair.second.type == Json::Null)
-            shot->fields.erase(pair.first);
+            shot.fields.erase(pair.first);
         else
-            (*shot)[pair.first] = pair.second;
+            shot[pair.first] = pair.second;
     }
+}
+void edit(Json& project, const Json& delta, Job& job) {
+    if (delta.type != Json::Object)
+        throw runtime_error("edit must be a shot patch");
+    string id = delta.get("id", "");
+    auto& shot = selectShot(project, id);
+    if (job.mode == "compare") {
+        job.prior = shot;
+        job.only = id;
+    }
+    change(shot, delta);
 }
 // Edit a short excerpt without resending the timeline or resampling the source clock.
 // Keep stable names even if the request edits and reorders unnamed shots together.
@@ -194,8 +203,62 @@ struct Session {
     Job config;
     Json project, backup;
     int state = 0;
+    std::vector<Json> choices;
+    Json audition(const Json& args) {
+        choices.clear();
+        args.only("alternatives", {"try","only","frame"});
+        const auto& group = args.at("try");
+        if (group.type != Json::List || group.list.size() < 2 || group.list.size() > 6)
+            throw runtime_error("Use try with 2 to 6 shot patches");
+        if (project.type != Json::Object)
+            throw runtime_error("Supply project first");
+        const auto id = args.get("only","");
+        const auto& base = selectShot(project,id);
+        Job job = config;
+        job.mode = "preview";
+        job.alternatives = true;
+        job.at = args.getInt("frame",-1,0,215999);
+        job.audio.clear();
+        job.bounded = true;
+        job.charge = [this](U64 n) { config.budget -= n; };
+        Json preview = Json::object();
+        if (project.has("shots"))
+            for (const auto& field : project.fields)
+                if (field.first != "shots")
+                    preview[field.first] = field.second;
+        preview["shots"] = Json::array();
+        std::vector<Json> offered;
+        for (auto patch : group.list) {
+            if (patch.type != Json::Object || patch.has("id"))
+                throw runtime_error("Use only to choose the shot. Supply alternatives without id");
+            if (!id.empty())
+                patch["id"] = id;
+            Json variant = base;
+            change(variant,patch);
+            offered.push_back(std::move(patch));
+            variant["id"] = std::to_string(offered.size());
+            preview["shots"].list.push_back(std::move(variant));
+        }
+        Json result = execute(preview,job);
+        result["remaining"] = config.budget;
+        if (result.at("ok").str == "true")
+            choices = std::move(offered);
+        return result;
+    }
+
     explicit Session(Job options) : config(std::move(options)) {}
     Json call(const Json& args) {
+        if (args.has("try"))
+            return audition(args);
+        if (args.has("pick")) {
+            args.only("selection", {"pick","action","only","range","draft"});
+            if (choices.empty())
+                throw runtime_error("Use try first. A new edit clears previous choices");
+            Json next = args;
+            next.fields.erase("pick");
+            next["edit"] = choices[args.at("pick").integer("pick",1,int(choices.size()))-1];
+            return call(next);
+        }
         if (args.has("meter")) {
             args.only("request", {"meter"});
             return meter(args.at("meter"), config.root);
@@ -269,6 +332,7 @@ struct Session {
         if (persist)
             result["file"] = saveProject(next, job.root);
         if (update || undo) {
+            choices.clear();
             backup = std::move(project);
             if (job.mode == "compare" && args.has("project"))
                 backup = std::move(baseline);
@@ -349,8 +413,9 @@ struct Session {
             result["isError"] = answer.at("ok").str != "true";
             result["content"] = Json::array();
             result["content"].list.push_back(std::move(text));
-            if (input.has("action") && (input.at("action").str == "preview" ||
-                                        input.at("action").str == "compare") && answer.has("file") &&
+            const bool image = input.has("try") || (input.has("action") &&
+                              (input.at("action").str == "preview" || input.at("action").str == "compare"));
+            if (image && answer.has("file") &&
                 answer.at("bytes").real("bytes", 0, 100000000) <= (2 << 20)) {
                 Json img = Json::object();
                 img["type"] = "image";

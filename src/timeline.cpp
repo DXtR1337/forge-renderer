@@ -282,7 +282,7 @@ Timeline::Timeline(const Json& input, const Job& job) {
                     throw runtime_error("reverse must be boolean");
                 s.reverse = item.at("reverse").str == "true";
             }
-            if (frames + s.count > 216000)
+            if (frames + s.count > 216000 && !job.alternatives)
                 throw runtime_error("Expected at least one frame per shot, at most 216000 in total");
             s.first = frames;
             frames += s.count;

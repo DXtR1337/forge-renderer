@@ -52,7 +52,8 @@ struct Job {
     Json prior;
     U64 budget = 0;
     std::function<void(U64)> charge;
-    int begin = 0, end = -1;
+    int begin = 0, end = -1, at = -1;
+    bool alternatives = false;
     bool draft = false, chunks = false, bounded = false;
 };
 struct Timeline {

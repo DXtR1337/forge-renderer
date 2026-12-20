@@ -403,6 +403,50 @@ def recover(path, negative=None, recipe=None, scene=None):
                 scene=hashlib.sha256(stage_raw).hexdigest() if stage_raw else None)
 
 
+def compact_print(source, target):
+    """Shrink the existing proxy in place in the stream. Never re-log an exposure."""
+    import numpy as np
+    check(target.suffix.lower() == ".png" and not target.exists(), "Use a new PNG path")
+    checksum = digest(source)
+    info = recover(source)
+    check(not info["compact"], "Already compact")
+    n, w, h = info["phases"], info["width"], info["height"]
+    compact_indices(n)
+    with tempfile.TemporaryDirectory(prefix="tmp-compact-", dir=target.parent) as temp:
+        dest = Path(temp)/"small.png"
+        with source.open("rb") as src, dest.open("xb") as out:
+            out.write(PNG)
+            stream = chunks(src)
+            for tag, body in stream:
+                if tag == b"fgHD":
+                    break
+                put(out,tag,body)
+            else:
+                raise ValueError("Missing header")
+            magic, flags, original, old_hash = CONTROL.unpack_from(body)
+            check(magic == b"FGP1" and old_hash.hex() == info["preview"], "Unexpected source")
+            proxy = np.empty((h,w,n,4,3), "u1")
+            packets = []
+            for group in range(4):
+                tag, packet = next(stream, (None,b""))
+                check(tag == b"fgPV" and packet and packet[0] == group, "Expected Live group")
+                data = compact(unpack(packet[1:],w,h,n))
+                packets.append(bytes([group])+data)
+                proxy[:, :, :, group] = unpack_compact(data,w,h,n)
+            size = HEADER.size + PHASE.size*n
+            head = CONTROL.pack(b"FGP2", flags & 2, original, hashlib.sha256(proxy).digest())
+            put(out, b"fgHD", head+body[CONTROL.size:CONTROL.size+size])
+            for packet in packets:
+                put(out, b"fgPQ", packet)
+            for tag, payload in stream:
+                if tag in (b"fgSC",b"fgED"):
+                    put(out,tag,payload)
+            put(out, b"IEND", b"")
+        check(checksum == digest(source), "Source changed during conversion")
+        copy_new(dest, target)
+    print(target.name, target.stat().st_size, digest(target))
+
+
 def viewer(path, image=None):
     """Emit the same offline reader with or without a built-in Live print."""
     check(path.suffix.lower() == ".html" and not path.exists(), "Use a new .html filename")
@@ -432,6 +476,9 @@ def main():
     quality.add_argument("--compact", action="store_true", help="keep first, middle and last preview taps. Approximate the others")
     quality.add_argument("--master", action="store_true", help="preserve every original float bit")
     pack.add_argument("--recipe", type=Path, help="include an existing grade and apply it to the cover")
+    shrink = modes.add_parser("compact", help="make a smaller copy of a Live or Master PNG without full precision")
+    shrink.add_argument("source", type=Path)
+    shrink.add_argument("target", type=Path)
     read = modes.add_parser("recover", help="check the print and optionally recover its contents")
     read.add_argument("png", type=Path)
     read.add_argument("--scene", type=Path, help="restore the .forge scene if present")
@@ -445,6 +492,8 @@ def main():
         if args.embed:
             recover(args.embed)
         viewer(args.html, args.embed)
+    elif args.action == "compact":
+        compact_print(args.source, args.target)
     elif args.action == "pack":
         plate = Negative(args.negative)
         grade = None

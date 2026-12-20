@@ -126,6 +126,24 @@ class Portable(unittest.TestCase):
         self.assertLessEqual(np.abs(samples.astype(int)-out).max(), 5)
         np.testing.assert_array_equal(samples[:,:,[0,4,8]],out[:,:,[0,4,8]])
 
+    def test_convert(self):
+        for master in (False, True):
+            self.png = self.root / ("source%d.png" % master)
+            self.pack(master, self.grade())
+            out = self.root / ("compact%d.png" % master)
+            grade = out.with_suffix(".json")
+            original = self.png.read_bytes()
+            with contextlib.redirect_stdout(io.StringIO()):
+                lp.compact_print(self.png, out)
+            info = lp.recover(out, recipe=grade)
+            self.assertTrue(info["compact"] and not info["master_verified"])
+            self.assertEqual(self.png.read_bytes(),original)
+            self.assertEqual(json.loads(grade.read_bytes()), self.grade())
+            with out.open("rb") as src:
+                self.assertEqual(list(lp.chunks(src))[:2], self.records()[:2])
+            with self.assertRaises(ValueError):
+                lp.compact_print(out, self.root/"again.png")
+
     def test_exact(self):
         grade = self.grade()
         self.pack(True, grade)

@@ -64,6 +64,26 @@ class Protocol(unittest.TestCase):
         self.assertEqual(r[16], r[0])
         self.assertEqual(len(list(self.root.iterdir())), 2)
 
+    def test_replay(self):
+        first = {"id":"dial","seconds":2,"orbit":[0,80],"light":{"to":0.2,"last":12}}
+        copy = {"from":"dial","id":"back","trim":[108,120],"reverse":True}
+        a,b,c,d,e,f,g,h,i = self.send({"add":first}, {"add":copy}, {"action":"show"},
+                                        {"drop":"missing"}, {"action":"show"},
+                                        {"drop":"dial"}, {"action":"show"},
+                                        {"drop":"back"}, {"action":"undo"})
+        self.assertEqual(a["frames"],120)
+        self.assertEqual([b["new"],b["reuse"]],[120,12])
+        self.assertEqual(c["project"]["shots"][1],dict(first,id="back",trim=[108,120],reverse=True))
+        self.assertFalse(d["ok"])
+        self.assertEqual(e,c)
+        self.assertEqual(f["frames"],12)
+        self.assertEqual(g["project"]["shots"],[c["project"]["shots"][1]])
+        self.assertFalse(h["ok"])
+        self.assertEqual(i,b)
+        single = self.send({"project":first}, {"add":copy,"order":["back","dial"]}, {"action":"show"})
+        self.assertEqual(single[2]["project"]["shots"],list(reversed(c["project"]["shots"])))
+        self.assertEqual(list(self.root.iterdir()), [])
+
     def test_sandbox(self):
         cases = [{"project": "../test.json"}, {"project": "D:/demo.json"}, {"project":{"scene":"../file.obj"}},
                  {"project":{"scene":"test.png\0invalid"}}, {"root":"x"}, {"project":SCENE, "shader":"other"},

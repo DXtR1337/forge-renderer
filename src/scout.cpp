@@ -83,7 +83,7 @@ Json scout(const Timeline& movie, const Shot& shot, int first, int end) {
         pose.stage = {};
         pose.moving.faces.clear();
         pose.moving.vertices.clear();
-        world.animate(pose, f / double(movie.fps));
+        world.animate(pose, shot.tick(f) / double(movie.fps));
         views.push_back({f, pose.stage});
         int pct = blocked(pose.stage, tree, world, aspect);
         if (pct > worst) {
@@ -104,7 +104,7 @@ Json scout(const Timeline& movie, const Shot& shot, int first, int end) {
                 int peak = 0;
                 for (auto v : views) {
                     auto& r = v.camera.rows;
-                    if (shot.zoom.at(v.frame) * factor > 32) {
+                    if (shot.zoom.at(shot.tick(v.frame)) * factor > 32) {
                         peak = 100;
                         break;
                     }

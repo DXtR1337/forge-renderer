@@ -32,6 +32,10 @@ struct Source {
 struct Shot {
     string name;
     int count = 0, first = 0, lamp = -1, track = -1;
+    // The edit selects source ticks without rescaling curves or changing noise seeds.
+    int in = 0;
+    bool reverse = false;
+    int tick(int frame) const { return in + (reverse ? count - 1 - frame : frame); }
     double start = 0, speed = 1;
     Curve orbit, zoom, roll, ev, light, focus;
     std::shared_ptr<Source> src;
@@ -62,7 +66,9 @@ struct Frame {
 struct Encoder {
     struct Impl;
     std::unique_ptr<Impl> p;
-    Encoder(const fs::path&, int width, int height, int fps, const fs::path& audio = {});
+    Encoder(const fs::path&, int width, int height, int fps, const fs::path& audio = {},
+            int start = 0, int frames = 0);
+    static void preflight();
     ~Encoder();
     void push(const Bytes&);
     void close();

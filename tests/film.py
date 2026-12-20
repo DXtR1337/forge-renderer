@@ -11,6 +11,7 @@ import subprocess as sp
 import sys
 import tempfile
 import unittest
+import wave
 
 EXE = Path(sys.argv[1]).resolve()
 GPU = "--gpu" in sys.argv[2:]
@@ -76,6 +77,19 @@ class Film(unittest.TestCase):
             saved = copy.deepcopy(self.film)
             saved["shots"][0][key] = value
             self.call(saved, code=1)
+
+    def test_trim(self):
+        other = dict(self.shot,id="replay",trim=[16,24],reverse=True)
+        self.film["shots"].append(other)
+        r = self.call(self.film)
+        self.assertEqual((r["frames"],r["reuse"]),(32,8))
+        r = self.call(self.film,"--range","0:28")
+        self.assertEqual((r["new"],r["reuse"]),(24,4))
+        for bad in ([2,1], [1,1], [-1,24], [0,25], [0.5,2], 3, []):
+            other["trim"] = bad
+            self.call(self.film,code=1)
+        other.update(trim=[0,24],reverse=1)
+        self.call(self.film,code=1)
 
     def test_inputs(self):
         shutil.copyfile(ROOT / "examples/beacon.obj", self.cwd / "źródło.obj")
@@ -145,6 +159,32 @@ class Film(unittest.TestCase):
         reordered, c = video(self.film, "--max-samples", 0)
         self.assertEqual(reordered["new"], 0)
         self.assertEqual(c, a+b)
+        self.shot.update(trim=[1,6],reverse=True)
+        trimmed, d = video(self.film, "--max-samples", 0)
+        self.assertEqual(trimmed["reuse"],11)
+        self.assertEqual(d, a+b[1:6][::-1])
+        segment, e = video(self.film, "--range","7:10","--max-samples",0)
+        self.assertEqual(e,d[7:10])
+        # Audio starts on the selected timeline frame. The first 0.5 s of this
+        # soundtrack is silent and the final quarter-second is padded by Forge.
+        with wave.open(str(self.cwd/"mix.wav"),"wb") as track:
+            track.setparams((1,2,48000,0,"NONE",""))
+            track.writeframes(bytes(48000)+struct.pack("<4h",10000,0,-10000,0)*3000)
+        mixed, m = video(self.film, "--audio","mix.wav","--only","ring","--max-samples",0)
+        self.assertEqual(m,d[6:])
+        name = self.cwd / mixed["file"]
+        meta = sp.check_output(["ffprobe","-v","error","-select_streams","a",
+                                "-show_entries","stream=duration","-of","csv=p=0",name])
+        self.assertAlmostEqual(float(meta.strip()),5/12,delta=.002)
+        sound = sp.check_output(["ffmpeg","-v","error","-i",name,"-vn","-f","s16le","-"])
+        self.assertGreater(max(struct.unpack_from("<4000h",sound,4000)),5000)
+        self.assertLess(max(map(abs,struct.unpack_from("<4000h",sound,30000))),100)
+        # Rebuild the shortened, reversed shot independently to check the clock and seed.
+        direct = dict(self.film,shots=[self.shot])
+        (self.cwd/".forge-cache").rename(self.cwd/"first-cache")
+        fresh, m = video(direct)
+        self.assertEqual(fresh["new"],5)
+        self.assertEqual(m,d[6:])
 
 
 if __name__ == "__main__":

@@ -168,7 +168,11 @@ struct Encoder::Impl {
     ~Impl() { finish(); }
 };
 
-Encoder::Encoder(const fs::path& out, int w, int h, int fps, const fs::path& audio) {
+void Encoder::preflight() {
+    (void)ffmpeg();
+}
+
+Encoder::Encoder(const fs::path& out, int w, int h, int fps, const fs::path& audio, int start, int frames) {
     std::vector<string> args{"-hide_banner", "-loglevel", "error", "-nostdin", "-n"};
     string rate = std::to_string(fps);
     if (w != 0) {
@@ -215,10 +219,17 @@ Encoder::Encoder(const fs::path& out, int w, int h, int fps, const fs::path& aud
                                  "h264"});
     } else {
         args.insert(args.end(), {"-f", "h264", "-r", rate, "-i", "pipe:0"});
-        if (!audio.empty())
+        if (!audio.empty()) {
+            // Derive both endpoints from the global clock so adjacent excerpts also line up at 29 fps.
+            auto tick = [&](int i) { return (U64(i) * 48000 + fps / 2) / fps; };
+            auto begin = tick(start), end = tick(start + frames);
+            auto filter = "aresample=48000,atrim=start_sample=" + std::to_string(begin) +
+                          ":end_sample=" + std::to_string(end) + ",apad=whole_len=" +
+                          std::to_string(end - begin) + ",asetpts=N/SR/TB";
             args.insert(args.end(), {"-protocol_whitelist", "file", "-i", fs::absolute(audio).u8string(),
-                                     "-map", "0:v:0", "-map", "1:a:0", "-af", "apad", "-shortest", "-c:a",
+                                     "-map", "0:v:0", "-map", "1:a:0", "-af", filter, "-c:a",
                                      "aac", "-b:a", "256k", "-ar", "48000"});
+        }
         args.insert(args.end(),
                     {"-map_metadata", "-1", "-c:v", "copy", "-movflags", "+faststart", "-f", "mp4"});
     }

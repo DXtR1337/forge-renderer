@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "film.hpp"
+#include <algorithm>
 #include <fstream>
 #include <iostream>
 #include <set>
@@ -17,6 +18,8 @@ constexpr char tool[] = R"tool({
 "action":{"type":"string","enum":["plan","scout","preview","film","save","show","undo"],"default":"plan"},
 "project":{"oneOf":[{"type":"object"},{"type":"string","description":"Project JSON file"}]},
 "edit":{"type":"object","description":"Example {id:'dial',light:{to:0.2,last:12}}"},
+"add":{"type":"object","description":"Append a shot or reuse e.g. {from:'dial',id:'replay',trim:[108,120],reverse:true}"},
+"drop":{"type":"string","description":"Shot id"},
 "order":{"type":"array","items":{"type":"string"}},
 "only":{"type":"string"},"draft":{"type":"boolean"},
 "range":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"integer"}}
@@ -87,6 +90,68 @@ void edit(Json& project, const Json& delta) {
             (*shot)[pair.first] = pair.second;
     }
 }
+// Edit a short excerpt without resending the timeline or resampling the source clock.
+// Keep stable names even if the request edits and reorders unnamed shots together.
+void splice(Json& project, const Json& args) {
+    bool fresh = project.type == Json::Null;
+    if (fresh)
+        project = Json::object();
+    if (project.type != Json::Object)
+        throw runtime_error("Expected a shot or project");
+    if (!project.has("shots")) {
+        Json first = std::move(project);
+        project = Json::object();
+        project["shots"] = Json::array();
+        if (!fresh)
+            project["shots"].list.push_back(std::move(first));
+    }
+    if (project.at("shots").type != Json::List)
+        throw runtime_error("shots must be an array");
+    auto& shots = project["shots"].list;
+    std::set<string> names;
+    for (size_t j = 0; j < shots.size(); ++j) {
+        auto id = shots[j].get("id", std::to_string(j + 1));
+        if (!names.insert(id).second)
+            throw runtime_error("Duplicate shot id");
+        shots[j]["id"] = id;
+    }
+    auto find = [&](const string& id) {
+        auto it = std::find_if(shots.begin(), shots.end(),
+                               [&](const Json& s) { return s.at("id").str == id; });
+        if (it == shots.end())
+            throw runtime_error("Unknown shot id " + id.substr(0, 64));
+        return it;
+    };
+    if (args.has("add")) {
+        const auto& delta = args.at("add");
+        if (delta.type != Json::Object)
+            throw runtime_error("add must be a shot");
+        Json shot = delta.has("from") ? *find(delta.at("from").text("from")) : Json::object();
+        string id = delta.get("id", "");
+        if (!delta.has("id")) {
+            for (size_t i = shots.size()+1; ; ++i)
+                if (!names.count(std::to_string(i))) {
+                    id = std::to_string(i);
+                    break;
+                }
+        }
+        if (id.empty() || !names.insert(id).second)
+            throw runtime_error("Give the new shot a unique id");
+        shot["id"] = id;
+        for (auto& pair : delta.fields) {
+            if (pair.first == "id" || pair.first == "from")
+                continue;
+            if (pair.second.type == Json::Null)
+                shot.fields.erase(pair.first);
+            else
+                shot[pair.first] = pair.second;
+        }
+        shots.push_back(std::move(shot));
+    }
+    if (args.has("drop"))
+        shots.erase(find(args.at("drop").text("drop")));
+}
+
 void order(Json& project, const Json& ids) {
     if (ids.type != Json::List || !project.has("shots") || ids.list.size() != project.at("shots").list.size())
         throw runtime_error("order must list all shot ids once");
@@ -114,19 +179,22 @@ struct Session {
     int state = 0;
     explicit Session(Job options) : config(std::move(options)) {}
     Json call(const Json& args) {
-        args.only("request", {"action", "project", "edit", "order", "only", "draft", "range"});
+        args.only("request", {"action", "project", "edit", "add", "drop", "order", "only", "draft", "range"});
         Job job = config;
         job.mode = args.get("action", "plan");
         if (job.mode != "plan" && job.mode != "preview" && job.mode != "film" && job.mode != "scout" &&
             job.mode != "save" && job.mode != "show" && job.mode != "undo")
             throw runtime_error("Unknown film action");
-        bool update = args.has("project") || args.has("edit") || args.has("order");
+        bool splicing = args.has("add") || args.has("drop");
+        bool update = splicing || args.has("project") || args.has("edit") || args.has("order");
         if ((job.mode == "undo" || job.mode == "show") && args.fields.size() != 1)
             throw runtime_error("Use show and undo on their own");
         bool undo = job.mode == "undo";
         Json next = undo ? backup : args.has("project") ? loadProject(args.at("project"), job.root) : project;
-        if (next.type == Json::Null)
+        if (next.type == Json::Null && !args.has("add"))
             throw runtime_error(undo ? "No previous shot edit" : "Supply project first");
+        if (splicing)
+            splice(next, args);
         if (args.has("edit"))
             edit(next, args.at("edit"));
         if (args.has("order"))
@@ -144,6 +212,8 @@ struct Session {
         bool persist = job.mode == "save";
         if (persist)
             job.mode = "plan";
+        if (job.mode != "film")
+            job.audio.clear();
         job.only = args.get("only", "");
         job.draft = flag(args, "draft");
         if (args.has("range")) {

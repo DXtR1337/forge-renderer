@@ -133,9 +133,9 @@ std::vector<int> choose(const Shot& shot, const Job& job) {
             picks.insert(first + int(std::round((end - first - 1) * (j / 4.))));
         int tail = 0;
         for (auto& c : {shot.zoom, shot.light, shot.orbit, shot.roll, shot.ev, shot.focus})
-            if (c.from != c.to && c.first > first && c.first < end)
-                tail = std::max(tail, c.first);
-        if (tail && end - first >= 5) {
+            if (c.from != c.to && c.first - shot.in > first && c.first - shot.in < end)
+                tail = std::max(tail, c.first - shot.in);
+        if (!shot.reverse && tail && end - first >= 5) {
             picks = {first, (first + tail - 1) / 2, tail - 1, (tail + end - 1) / 2, end - 1};
             for (int k = first; picks.size() < 5 && k < end; ++k)
                 picks.insert(k);
@@ -189,7 +189,7 @@ void renderShot(const Timeline& movie, const Work& work, const Job& job, const S
         o.oidn = job.oidn;
     }
     for (size_t idx : work.pending)
-        o.frameIndices.push_back(work.frames[idx].index);
+        o.frameIndices.push_back(work.shot->tick(work.frames[idx].index));
     o.frames = int(o.frameIndices.size());
     const bool preview = job.mode == "preview";
     const auto block = files.dir / "frames.h264";
@@ -201,7 +201,7 @@ void renderShot(const Timeline& movie, const Work& work, const Job& job, const S
         trace += r.rayMs;
         post += r.postMs;
         const auto& f = work.frames[work.pending.at(at)];
-        if (f.index != r.index)
+        if (work.shot->tick(f.index) != r.index)
             throw runtime_error("Frame order changed");
         ++at;
         if (preview) {
@@ -387,6 +387,8 @@ Json execute(const Json& request, Job job) {
         if (!fs::is_directory(fs::absolute(job.output).parent_path()))
             throw runtime_error("Missing output directory");
     }
+    if (!preview && (!job.chunks || pending))
+        Encoder::preflight();
     fs::create_directory(job.cache);
     Staging files(job.cache);
     if (job.charge)
@@ -399,7 +401,8 @@ Json execute(const Json& request, Job job) {
         if (preview)
             sheet(work, t, file);
         else {
-            Encoder mux(file, 0, 0, t.fps, job.audio);
+            int start = work.front().shot->first + work.front().frames.front().index;
+            Encoder mux(file, 0, 0, t.fps, job.audio, start, selected);
             for (const auto& row : work)
                 for (const auto& f : row.frames) {
                     if (!read(f, &tmp))
@@ -445,7 +448,7 @@ constexpr char help[] =
   Use - for stdin. Example of a two-second shot
   {"scene":"meridian","orbit":[0,80],"zoom":[1,1.3],"light":{"to":0.2,"last":12}}
   Or {"fps":60,"size":[1920,1080],"shots":[{"id":"dial","seconds":2},{"scene":"eclipse"}]}
-  Shot fields: id scene seconds|frames start speed ease orbit zoom roll focus lamp light ev track
+  Shot fields: id scene seconds|frames start speed ease orbit zoom roll focus lamp light ev track trim reverse
   Tracks: number, [from,to] or {"from":1,"to":2,"last":12,"ease":"in"}
   Quality: --draft, --cuda ABSOLUTE_OIDN_LIBRARY. Film: --cache-only, --audio FILE.
   Optional controls: fps size spp shutter exposure. Use plan with identical render settings.
@@ -472,7 +475,7 @@ int command(const std::vector<string>& args) {
             for (size_t j = 2; j < args.size(); ++j) {
                 if (args[j] == "--help") {
                     std::cout
-                        << "forge agent|mcp [--root PROJECT] [--max-samples N] [--cuda "
+                        << "forge agent|mcp [--root PROJECT] [--max-samples N] [--audio FILE] [--cuda "
                            "ABSOLUTE_OIDN_LIBRARY]\n"
                            "agent: JSON lines. mcp: stdio tool forge_film. Default session limit: 2000000.\n"
                            R"({"project":{"scene":"meridian","seconds":2}})"
@@ -487,6 +490,8 @@ int command(const std::vector<string>& args) {
                     config.root = fs::canonical(fs::u8path(args[j]));
                 else if (opt == "--max-samples")
                     config.budget = natural(args[j], UINT64_MAX);
+                else if (opt == "--audio")
+                    config.audio = fs::u8path(args[j]);
                 else if (opt == "--cuda")
                     config.oidn = fs::u8path(args[j]);
                 else

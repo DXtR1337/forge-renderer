@@ -218,7 +218,7 @@ Timeline::Timeline(const Json& input, const Job& job) {
         const string row = "shots[" + std::to_string(shots.size()) + "]";
         try {
             item.only(row, {"id", "scene", "seconds", "frames", "start", "speed", "ease", "orbit", "zoom",
-                            "roll", "light", "lamp", "ev", "focus", "track"});
+                            "roll", "light", "lamp", "ev", "focus", "track", "trim", "reverse"});
             s.name = item.get("id", std::to_string(shots.size() + 1));
             if (s.name.empty() || s.name.size() > 64 || !names.insert(s.name).second)
                 throw runtime_error("Give each shot a unique id of 1 to 64 bytes");
@@ -227,7 +227,23 @@ Timeline::Timeline(const Json& input, const Job& job) {
             s.count = item.has("seconds")
                           ? int(std::llround(item.at("seconds").real("seconds", 0, 3600) * fps))
                           : item.getInt("frames", 2 * fps, 1, 216000);
-            if (s.count < 1 || frames + s.count > 216000)
+            const int duration = s.count;
+            if (s.count < 1 || s.count > 216000)
+                throw runtime_error("Use 1 to 216000 frames per source");
+            if (item.has("trim")) {
+                auto& trim = item.at("trim");
+                if (trim.type != Json::List || trim.list.size() != 2)
+                    throw runtime_error("Use trim [begin,end] in source frames");
+                s.in = trim.list[0].integer("trim begin", 0, duration - 1);
+                int end = trim.list[1].integer("trim end", s.in + 1, duration);
+                s.count = end - s.in;
+            }
+            if (item.has("reverse")) {
+                if (item.at("reverse").type != Json::Bool)
+                    throw runtime_error("reverse must be boolean");
+                s.reverse = item.at("reverse").str == "true";
+            }
+            if (frames + s.count > 216000)
                 throw runtime_error("Expected at least one frame per shot, at most 216000 in total");
             s.first = frames;
             frames += s.count;
@@ -241,7 +257,7 @@ Timeline::Timeline(const Json& input, const Job& job) {
                 s.speed = item.at("speed").real("speed", -100, 100);
             if (!s.src->poses.empty()) {
                 for (int j : {0, s.count - 1}) {
-                    int p = clipIndex(s, j / double(fps), fps);
+                    int p = clipIndex(s, s.tick(j) / double(fps), fps);
                     if (p < 0 || p >= int(s.src->poses.size()))
                         throw runtime_error("Shot extends beyond the .forge poses");
                 }
@@ -265,12 +281,12 @@ Timeline::Timeline(const Json& input, const Job& job) {
                     throw runtime_error("Use track core on either demo, beacon in Eclipse or a light index");
             }
             auto shape = easing(item.get("ease", "smooth"));
-            s.orbit = curve(item, "orbit", 0., -3600., 3600., s.count, shape);
-            s.zoom = curve(item, "zoom", 1., .05, 32., s.count, shape);
-            s.roll = curve(item, "roll", 0., -3600., 3600., s.count, shape);
-            s.ev = curve(item, "ev", 0., -16., 16., s.count, shape);
-            s.light = curve(item, "light", 1., 0., 128., s.count, shape);
-            s.focus = curve(item, "focus", 1., .05, 32., s.count, shape);
+            s.orbit = curve(item, "orbit", 0., -3600., 3600., duration, shape);
+            s.zoom = curve(item, "zoom", 1., .05, 32., duration, shape);
+            s.roll = curve(item, "roll", 0., -3600., 3600., duration, shape);
+            s.ev = curve(item, "ev", 0., -16., 16., duration, shape);
+            s.light = curve(item, "light", 1., 0., 128., duration, shape);
+            s.focus = curve(item, "focus", 1., .05, 32., duration, shape);
             shots.push_back(s);
         } catch (const std::exception& e) {
             throw runtime_error(row + " " + e.what());
@@ -329,6 +345,7 @@ void Sample::apply(Stage& stage) const {
 string Timeline::key(const Shot& shot, int frame, const string& profile) const {
     string b = profile + "|" + shot.src->id + "|";
     auto add = [&](const auto& v) { b.append(reinterpret_cast<const char*>(&v), sizeof(v)); };
+    frame = shot.tick(frame);
     add(frame);
     if (!shot.src->poses.empty())
         add(shot.src->poses.at(clipIndex(shot, frame / double(fps), fps)));

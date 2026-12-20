@@ -107,6 +107,38 @@ Curve curve(const Json& item, const string& key, double base, double lo, double 
     return c;
 }
 
+// A static [x,y], a move between two points, or the same tail syntax
+// as a scalar track. The coordinates refer to the displayed frame.
+void placement(Shot& s, const Json& item, int duration, Curve::Shape shape) {
+    Json split = Json::object();
+    if (item.has("at")) {
+        if (s.track == -1)
+            throw runtime_error("Use at with a tracked subject");
+        const auto& at = item.at("at");
+        auto xy = [](const Json& value, size_t i) -> const Json& {
+            if (value.type != Json::List || value.list.size() != 2)
+                throw runtime_error("Use at [x,y] from the top left or a pair of points");
+            value.list[i].real("at", 0, 1);
+            return value.list[i];
+        };
+        for (size_t i = 0; i < 2; ++i) {
+            auto& field = split[i ? "y" : "x"];
+            if (at.type == Json::Object) {
+                field = at;
+                field["to"] = xy(at.at("to"),i);
+                if (at.has("from"))
+                    field["from"] = xy(at.at("from"),i);
+            } else if (at.type == Json::List && at.list.size() == 2 && at.list[0].type == Json::List) {
+                field = Json::array();
+                field.list = {xy(at.list[0],i),xy(at.list[1],i)};
+            } else
+                field = xy(at,i);
+        }
+    }
+    s.u = curve(split, "x", .5, 0, 1, duration, shape);
+    s.v = curve(split, "y", .5, 0, 1, duration, shape);
+}
+
 string stageId(const Exposure& shot) {
     string id = "stage-";
     for (auto v : shot.sceneDigest) {
@@ -225,7 +257,7 @@ Timeline::Timeline(const Json& input, const Job& job) {
         const string row = "shots[" + std::to_string(shots.size()) + "]";
         try {
             item.only(row, {"id", "scene", "seconds", "frames", "start", "speed", "ease", "orbit", "zoom",
-                            "roll", "light", "lamp", "ev", "focus", "track", "trim", "reverse"});
+                            "roll", "light", "lamp", "ev", "focus", "track", "at", "trim", "reverse"});
             s.name = item.get("id", std::to_string(shots.size() + 1));
             if (s.name.empty() || s.name.size() > 64 || !names.insert(s.name).second)
                 throw runtime_error("Give each shot a unique id of 1 to 64 bytes");
@@ -284,10 +316,15 @@ Timeline::Timeline(const Json& input, const Job& job) {
                     s.track = 5;
                 else if (target.type == Json::Number && s.src->lights)
                     s.track = target.integer("track", 0, s.src->lights - 1);
-                else
-                    throw runtime_error("Use track core on either demo, beacon in Eclipse or a light index");
+                else if (target.type == Json::List && target.list.size() == 3) {
+                    s.track = -3;
+                    for (int j = 0; j < 3; ++j)
+                        s.point[j] = float(target.list[j].real("track", -1.e7, 1.e7));
+                } else
+                    throw runtime_error("Use track core, Eclipse beacon, a light index or a 3D point");
             }
             auto shape = easing(item.get("ease", "smooth"));
+            placement(s, item, duration, shape);
             s.orbit = curve(item, "orbit", 0., -3600., 3600., duration, shape);
             s.zoom = curve(item, "zoom", 1., .05, 32., duration, shape);
             s.roll = curve(item, "roll", 0., -3600., 3600., duration, shape);
@@ -320,9 +357,19 @@ Sample Shot::sample(double frame, int fps) const {
             power,
             focus.at(frame),
             power == 1.f ? -1 : lamp,
-            track};
+            track, point, u.at(frame), v.at(frame)};
 }
-void Sample::apply(Stage& stage) const {
+V Sample::subject(const Stage& stage) const {
+    auto& r = stage.rows;
+    if (track == -3)
+        return point;
+    if (track == -2)
+        return r[13].xyz;
+    if (track < 0 || track >= int(r[8].xyz.z))
+        throw runtime_error("Missing tracking target in this pose");
+    return r[16 + track * 4].xyz;
+}
+void Sample::apply(Stage& stage, float heightOverWidth) const {
     auto& r = stage.rows;
     if (orbit != 0 || zoom != 1) {
         V target = r[0].xyz + r[3].xyz * r[1].w;
@@ -332,9 +379,7 @@ void Sample::apply(Stage& stage) const {
         r[0].xyz = target - r[3].xyz * r[1].w;
     }
     if (track != -1) {
-        if (track >= int(r[8].xyz.z))
-            throw runtime_error("Missing tracking target in this pose");
-        auto aim = track == -2 ? r[13].xyz : r[16 + track * 4].xyz;
+        auto aim = subject(stage);
         auto forward = unit(aim - r[0].xyz);
         // Keep the source camera roll while tracking in world space, even at a pole.
         V right = cross(forward, r[2].xyz);
@@ -348,6 +393,21 @@ void Sample::apply(Stage& stage) const {
     if (roll != 0)
         for (int j = 1; j <= 2; ++j)
             r[j].xyz = rotate(r[j].xyz, r[3].xyz, roll * pi / 180.f);
+    // After roll, rotate the requested sensor ray onto the subject. Scaling
+    // the forward vector by focal length avoids huge slopes on wide lenses.
+    // The thin lens needs the axial depth, not the slant range.
+    if (u != .5f || v != .5f) {
+        V forward = r[3].xyz;
+        V offset = r[1].xyz * (36.f*(u-.5f)) + r[2].xyz * (36.f*(.5f-v)*heightOverWidth);
+        float radius = length(offset);
+        if (radius > 1.e-10f) {
+            V axis = unit(cross(offset,forward));
+            float angle = std::atan2(radius, r[0].w);
+            for (int j = 1; j <= 3; ++j)
+                r[j].xyz = rotate(r[j].xyz, axis, angle);
+            r[1].w = dot(subject(stage) - r[0].xyz, r[3].xyz);
+        }
+    }
     r[1].w *= focus;
     r[7].xyz.z *= std::exp2(ev);
     for (int j = 0; j < int(r[8].xyz.z); ++j)
@@ -377,6 +437,12 @@ string Timeline::key(const Shot& shot, int frame, const string& profile) const {
         add(s.focus);
         add(s.lamp);
         add(s.track);
+        if (s.track != -1) {
+            add(s.u);
+            add(s.v);
+            if (s.track == -3)
+                add(s.point);
+        }
     }
     return b;
 }
@@ -423,7 +489,7 @@ World Timeline::open(const Shot& shot, std::shared_ptr<std::istream>& keep) cons
                 throw runtime_error("Cannot seek to pose");
         }
         source(pose, sample.time);
-        sample.apply(pose.stage);
+        sample.apply(pose.stage, float(height)/float(width));
     };
     return w;
 }

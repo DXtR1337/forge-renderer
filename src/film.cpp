@@ -132,7 +132,7 @@ std::vector<int> choose(const Shot& shot, const Job& job) {
         for (int j = 0; j < 5; ++j)
             picks.insert(first + int(std::round((end - first - 1) * (j / 4.))));
         int tail = 0;
-        for (auto& c : {shot.zoom, shot.light, shot.orbit, shot.roll, shot.ev, shot.focus})
+        for (auto& c : {shot.zoom, shot.light, shot.orbit, shot.roll, shot.ev, shot.focus, shot.u, shot.v})
             if (c.from != c.to && c.first - shot.in > first && c.first - shot.in < end)
                 tail = std::max(tail, c.first - shot.in);
         if (!shot.reverse && tail && end - first >= 5) {
@@ -326,6 +326,7 @@ Json execute(const Json& request, Job job) {
     if (job.mode == "scout") {
         Json report = Json::object(), hints = Json::array();
         int inspected = 0, examined = 0;
+        double maxError = -1;
         for (const auto& shot : t.shots) {
             if (!job.only.empty() && job.only != shot.name)
                 continue;
@@ -336,6 +337,10 @@ Json execute(const Json& request, Job job) {
                 throw runtime_error("Scout up to 32 shots. Narrow with --only or --range");
             auto q = scout(t, shot, first, end);
             inspected += q.at("views").integer("views", 1, 65);
+            if (q.has("error")) {
+                maxError = std::max(maxError, q.at("error").real("error", 0, 1.e12));
+                q.fields.erase("error");
+            }
             if (q.has("frame"))
                 hints.list.push_back(std::move(q));
         }
@@ -343,6 +348,8 @@ Json execute(const Json& request, Job job) {
             throw runtime_error("No views selected");
         report["ok"] = true;
         report["views"] = inspected;
+        if (maxError >= 0)
+            report["aim_px"] = std::ceil(maxError*10000.)/10000.;
         report["foreground"] = std::move(hints);
         return report;
     }

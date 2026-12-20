@@ -135,8 +135,28 @@ def full_hd():
           "primary samples saved",before["samples"]-after["samples"])
 
 
+def review():
+    info = load("replay")
+    initial, first, undo, repeat = info["preview"]
+    require(initial["remaining"] == first["samples"] == 6*320*180*3, "comparison reservation")
+    require(undo["remaining"] == repeat["samples"] == 0, "cached sheet")
+    require(first["bytes"] == repeat["bytes"] == 1147672, "contact bytes")
+    for row in (first, repeat):
+        require(row["picks"] == {"before":[108,113,119],"after":[108,113,119]}, "comparison picks")
+        require(row["changed"] == 12 and row["frames"] == 6, "comparison length")
+    source, plan, second, third = info["replay"]
+    a,b,c = info["frames"]
+    require(len(a) == len(set(a)) == 20 and all(re.fullmatch("[0-9a-f]{32}",x) for x in a), "source")
+    require(b == a+a[8:][::-1] and c == a[8:][::-1]+a, "replay decoded order")
+    require(source["samples"] == 20*512*288*6 and source["new"] == 20, "replay draft")
+    for item,n in zip((plan,second,third),(20,32,32)):
+        require(item["new"] == item["samples"] == 0 and item["reuse"] == n, "replay reuse")
+    print("compare ms",first["ms"],repeat["ms"],"replay and reorder ms",second["ms"],third["ms"])
+
+
 if __name__=="__main__":
     visibility()
     rays()
     edit()
     full_hd()
+    review()

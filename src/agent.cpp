@@ -13,7 +13,7 @@ using std::runtime_error;
 // Project paths, runtime limits, shaders, libraries and codec flags are not model-controlled.
 constexpr char tool[] = R"tool({
 "name":"forge_film",
-"description":"Make a 3D film. First send project, then omit it. Example {\"project\":{\"scene\":\"meridian\",\"seconds\":2,\"orbit\":[0,80],\"track\":\"core\"}}. Or use {fps,size:[w,h],spp,shutter,shots:[{id,scene,seconds}]}. Scenes: meridian, eclipse, local .obj/.forge/Stage .png. Animate zoom/orbit/roll/focus/ev/light with a value, [from,to] or {to,last:frames}. Edit one shot by id. Null clears a property. plan estimates, scout checks obstructions, preview returns frames, compare + edit shows changed frames before/after, film reuses cache. Ranges are half-open.",
+"description":"Make a 3D film. First send project, then omit it. Example {\"project\":{\"scene\":\"meridian\",\"seconds\":2,\"orbit\":[0,80],\"track\":\"core\"}}. Or use {fps,size:[w,h],spp,shutter,shots:[{id,scene,seconds}]}. Scenes: meridian, eclipse, local .obj/.forge/Stage .png. Animate zoom/orbit/roll/focus/ev/light with a value, [from,to] or {to,last:frames}. For framing use track:core, a light index or [X,Y,Z] and at:[x,y] in 0..1 from top left. Edit one shot by id. Null clears a property. plan estimates, scout checks obstructions, preview returns frames, compare + edit shows changed frames before/after, film reuses cache. Ranges are half-open.",
 "inputSchema":{"type":"object","additionalProperties":false,"properties":{
 "meter":{"type":"object","description":"CPU only. {file:'frame.fneg',box:[x,y,w,h],ev:0.4} finds light gains. Or specify a,b. Optional shutter step, 0=center."},
 "action":{"type":"string","enum":["plan","scout","preview","compare","film","save","show","undo"],"default":"plan"},

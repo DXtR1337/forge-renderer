@@ -78,6 +78,25 @@ class Film(unittest.TestCase):
             saved["shots"][0][key] = value
             self.call(saved, code=1)
 
+    def test_off_center_tracking(self):
+        for size in ([3840,2160], [1080,1920], [1280,1280]):
+            shots = [dict(id="arc", frames=8, track="core", at=[[.1,.05],[.8,.7]],
+                          roll=[-45,135], zoom=[1.6,.6], orbit=[90,-40]),
+                     dict(id="reverse", scene="eclipse", frames=9, trim=[1,8], reverse=True,
+                          track="beacon", at={"to":[.67,.33],"last":5}),
+                     dict(id="point", frames=4, track=[0,0,1.2], at=[0,1], orbit=[-100,100])]
+            data = self.call(dict(size=size, shots=shots), action="scout")
+            self.assertEqual(data["views"],19)
+            self.assertLess(data["aim_px"],.01)
+        a = dict(self.shot, track="core")
+        b = dict(a, id="B", at=[.5,.5])
+        self.assertEqual(self.call({"shots":[a,b]})["new"],120)
+        b.update(at={"to":[.3,.5],"last":12})
+        self.assertEqual(self.call({"shots":[a,b]})["ranges"]["B"],[[108,120]])
+        for bad in ([1.2,.1], [1], [1,2,3], [[.2,.1],1], {"from":[1,1]}, {"to":[.4,-1]}, "center"):
+            self.call(dict(a,at=bad), code=1)
+        self.call(dict(self.shot,at=[.3,.5]), code=1)
+
     def test_trim(self):
         other = dict(self.shot,id="replay",trim=[16,24],reverse=True)
         self.film["shots"].append(other)

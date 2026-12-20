@@ -20,7 +20,10 @@ struct Sample {
     double time;
     float orbit, zoom, roll, ev, light, focus;
     int lamp, track;
-    void apply(Stage&) const;
+    V point;
+    float u, v;
+    V subject(const Stage&) const;
+    void apply(Stage&, float heightOverWidth) const;
 };
 struct Source {
     fs::path file;
@@ -37,7 +40,8 @@ struct Shot {
     bool reverse = false;
     int tick(int frame) const { return in + (reverse ? count - 1 - frame : frame); }
     double start = 0, speed = 1;
-    Curve orbit, zoom, roll, ev, light, focus;
+    Curve orbit, zoom, roll, ev, light, focus, u, v;
+    V point{};
     std::shared_ptr<Source> src;
     Sample sample(double frame, int fps) const;
 };

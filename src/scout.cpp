@@ -78,12 +78,27 @@ Json scout(const Timeline& movie, const Shot& shot, int first, int end) {
     };
     std::vector<View> views;
     Pose pose;
+    float worstPixels = 0;
     for (int j = 0; j < count; ++j) {
         int f = first + int(std::round((end - first - 1) * double(j) / std::max(1, count - 1)));
         pose.stage = {};
         pose.moving.faces.clear();
         pose.moving.vertices.clear();
         world.animate(pose, shot.tick(f) / double(movie.fps));
+        // Measure the actual pose with the inverse pinhole projection. This
+        // checks screen position independently of the rotation used to aim.
+        if (shot.track != -1) {
+            Sample s = shot.sample(shot.tick(f), movie.fps);
+            auto& r = pose.stage.rows;
+            V rel = s.subject(pose.stage) - r[0].xyz;
+            float depth = dot(rel, r[3].xyz);
+            if (!(depth > 0))
+                throw std::runtime_error("Tracked point behind camera");
+            float scale = r[0].w * movie.width / (36.f * depth);
+            float dx = dot(rel,r[1].xyz) * scale - (s.u - .5f) * movie.width;
+            float dy = dot(rel,r[2].xyz) * scale - (.5f - s.v) * movie.height;
+            worstPixels = std::max(worstPixels, std::hypot(dx,dy));
+        }
         views.push_back({f, pose.stage});
         int pct = blocked(pose.stage, tree, world, aspect);
         if (pct > worst) {
@@ -93,6 +108,8 @@ Json scout(const Timeline& movie, const Shot& shot, int first, int end) {
     }
     Json q = Json::object();
     q["views"] = count;
+    if (shot.track != -1)
+        q["error"] = double(worstPixels);
     if (worst >= 33) {
         q["shot"] = shot.name;
         q["frame"] = index;

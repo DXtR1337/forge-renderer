@@ -12,7 +12,7 @@ How long does a moving shot take to **save to disk**? Here is frame 95 from a si
 
 ## What a short export costs
 
-Windows 11, Ryzen 7 9800X3D, GeForce GTX 1080, driver 582.66. Blender 5.2.1 used CUDA for Cycles and Vulkan for EEVEE. Chrome used ANGLE with Direct3D 11, Three.js r187 and [three-gpu-pathtracer 0.0.28](https://github.com/gkjohnson/three-gpu-pathtracer/tree/v0.0.28). The test ran frames 95–100 at **512 × 288, 12 samples, one shutter phase** with no final denoiser. The single-pass reference always draws once.
+Windows 11, Ryzen 7 9800X3D, GeForce GTX 1080, driver 582.66. Blender 5.2.1 used CUDA for Cycles and Vulkan for EEVEE. Chrome 159.0.8154.112 used ANGLE with Direct3D 11, Three.js r187 and [three-gpu-pathtracer 0.0.28](https://github.com/gkjohnson/three-gpu-pathtracer/tree/v0.0.28). The test ran frames 95–100 at **512 × 288, 12 samples, one shutter phase** with no final denoiser. The single-pass reference always draws once.
 
 | Renderer | First saved frame | Next saved frame | Six frames and exit |
 | --- | ---: | ---: | ---: |

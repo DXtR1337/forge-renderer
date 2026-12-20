@@ -109,12 +109,57 @@ def check(report, base=None):
     return summary
 
 
+def check_slabs(data, report):
+    """Check the separate two-kernel campaign against matched frame digests in the suite."""
+    files = report["settings"]["files"]
+    require(data["scene_sha256"] == files["meridian.forge"], "slab test scene")
+    require(data["executable_sha256"] == files["forge.exe"], "slab test executable")
+    before, after = data["before"], data["after"]
+    require(set(before["shaders"]) == set(after["shaders"]) == {"common.glsl", "intersect.glsl"},
+            "slab test shaders")
+    for name in after["shaders"]:
+        require(before["shaders"][name] != after["shaders"][name] == files[name], name)
+    require(before["revision"] != after["revision"], "slab test revisions")
+    plan = {"warm": (12, 1), **{tag: (12, 6) for tag in MAIN + ["postcheck"]},
+            **{tag: (n, 6) for n, tag in SWEEP.items()},
+            **{f"check{n}": (n, 3) for n in (32, 64, 128)}, "hq2": (256, 3)}
+    keys = {tag + "-forge" for tag in plan}
+    count = 0
+    for series in (before, after):
+        require(set(series["runs"]) == keys, "slab test schedule")
+        for tag, (n, length) in plan.items():
+            key = tag + "-forge"
+            run = series["runs"][key]
+            require((run["tag"], run["spp"], run["input_frames"]) == (tag, n, length), key)
+            require((run["engine"], run["width"], run["height"]) == ("forge", 512, 288), key)
+            require(run["scene_sha256"] == data["scene_sha256"], key)
+            markers = run["finish_ms"]
+            require(len(markers) == length and run["first_ms"] == markers[0] > 0, key)
+            require(math.isfinite(run["total_ms"]) and run["total_ms"] >= markers[-1], key)
+            require(all(b > a for a, b in zip(markers, markers[1:])), key)
+            require([round(b-a, 4) for a, b in zip(markers, markers[1:])] == run["next_ms"], key)
+            reference = report["runs"][TAGS[n][0] + "-forge"]["outputs"]
+            require(len(run["outputs"]) == length, key)
+            expected = {f"rgb-{i:06d}.pfm": reference[f"rgb-{i:06d}.pfm"]
+                        for i in range(95, 95+length)}
+            if length == 1:
+                expected = {"rgb.pfm": reference["rgb-000095.pfm"]}
+            require(run["outputs"] == expected, key)
+            if series is after:
+                count += length
+    return count, [median(s["runs"]["hq-forge"]["next_ms"]) for s in (before, after)]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("report", type=Path, nargs="?", default=ROOT / "results" / "meridian.json")
+    parser.add_argument("--slabs", type=Path, help="Paired before/after slab timing records for this report")
     args = parser.parse_args()
     data = json.loads(args.report.read_text(encoding="utf-8"))
     results = check(data, args.report.parent)
+    if args.slabs:
+        count, times = check_slabs(json.loads(args.slabs.read_text(encoding="utf-8")), data)
+        print(f"{count} matching file digest pairs. Median at 256 spp, {times[0]:.2f} to {times[1]:.2f} ms")
     if "interrupted" in data:
         print("Stopped before the first image of", data["interrupted"]["job"])
     print("Engine       spp    first ms     next ms   total ms   intervals")

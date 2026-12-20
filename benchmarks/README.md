@@ -7,7 +7,7 @@ One moving mechanism, six frames, one graphics card. [Forge](../README.md), Blen
 To verify the published files or generate a new offline comparison, use only Python 3.9 or newer.
 
 ```sh
-python benchmarks/verify.py
+python benchmarks/verify.py --slabs benchmarks/results/slabs.json
 python benchmarks/publish.py compare.html
 ```
 

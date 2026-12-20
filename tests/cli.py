@@ -13,6 +13,9 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / "tools"))
 from inspect_scene import inspect_scene  # noqa: E402
 
+sys.path.insert(0, str(ROOT / "examples"))
+from reel import fill, segments  # noqa: E402
+
 
 def invoke(*args, expected=0):
     p = subprocess.run([EXE, *map(str, args)], cwd=cwd, stdin=subprocess.DEVNULL,
@@ -49,6 +52,27 @@ with tempfile.TemporaryDirectory(prefix="tmp-forge-cli-") as work:
         require(abs(report["first_camera"]["time_s"] - 95/24) < 1e-6, "first time")
         require(abs(report["last_center_camera"]["time_s"] - 96/24) < 1e-6, "central time")
         require(report["last_camera"]["pose"] == 2*phases-1, "wrong final pose")
+
+    # A range that straddles both cuts must preserve each source mesh and every shutter phase.
+    ranges = list(segments(24, 47, 145))
+    require([r[2] for r in ranges] == [1, 96, 1], "reel cut counts")
+    for shot, start, _, cut, scene, _ in ranges:
+        index = start if scene == "meridian" else start-cut
+        offset = cut/24 if scene == "meridian" else 0
+        data = invoke("export", "--scene", scene, "--start", index, "--shutter", 3, "--out", "-")
+        output = io.BytesIO()
+        fill(io.BytesIO(data), output, shot, offset, 1, 3)
+        changed = output.getvalue()
+        require(len(changed) == len(data) and changed != data, "camera replacement")
+        report = inspect_scene(io.BytesIO(changed), shutter=3, frames=1)
+        require(abs(report["first_camera"]["time_s"] - index/24) < 1e-6, "reel clock")
+        require(report["last_camera"]["pose"] == 2, "reel lost a shutter phase")
+        try:
+            fill(io.BytesIO(data[:-1]), io.BytesIO(), shot, offset, 1, 3)
+        except EOFError:
+            pass
+        else:
+            raise AssertionError("truncated scene passed the camera editor")
 
     invoke("export", "--obj", obj, "--out", obj, "--force", expected=1)
     require(obj.read_bytes() == original, "overwrote the input model")

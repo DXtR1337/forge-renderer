@@ -85,27 +85,106 @@ struct Plate {
     }
 };
 
-// Project the neutral setting (1,1) onto the target line. If the nearest
-// point is outside the available gain box, fix the saturated axis first.
-void solve(double target, double a, double b, double& x, double& y) {
-    constexpr double limit = 16.;
-    if (a == 0 && b == 0)
-        return;
-    double desired = std::clamp(target, 0., limit * (a + b));
-    double d = (desired - a - b) / (a*a + b*b);
-    x = 1 + a*d;
-    y = 1 + b*d;
-    if (x < 0 || x > limit) {
-        x = std::clamp(x, 0., limit);
-        if (b > 0)
-            y = (desired - a*x) / b;
-    } else if (y < 0 || y > limit) {
-        y = std::clamp(y, 0., limit);
-        if (a > 0)
-            x = (desired - b*y) / a;
+struct Field {
+    double base, a, b;
+    double delta(double x, double y) const { return a*x + b*y; }
+    double stops(double shift) const { return std::log2(1 + shift/base); }
+};
+
+Field measure(Plate& p, const Json* box, bool single, u32 index) {
+    int x = 0, y = 0, w = int(p.h.width), h = int(p.h.height);
+    if (box) {
+        require(box->type == Json::List && box->list.size() == 4, "Use box [x,y,width,height]");
+        x = box->list[0].integer("x", 0, w - 1);
+        y = box->list[1].integer("y", 0, h - 1);
+        w = box->list[2].integer("width", 1, w - x);
+        h = box->list[3].integer("height", 1, h - y);
     }
-    x = std::clamp(x, 0., limit);
-    y = std::clamp(y, 0., limit);
+    auto read = [&](u32 i, u32 layer) { return p.mean(i, layer, x, y, w, h); };
+    u32 samples = single ? p.phases[index].samples : p.h.spp;
+    double base = read(index,0);
+    if (single && index)
+        base -= read(index-1,0);
+    require(base >= 0, "Negative phase luminance");
+    Field f{base / samples, 0, 0};
+    for (u32 i = single ? index : 0; i <= index; ++i) {
+        f.a += read(i,1) / samples;
+        f.b += read(i,2) / samples;
+    }
+    return f;
+}
+
+// In two lamp gains, every protected mean defines a strip. Clip the legal
+// gain rectangle once, then find the smallest move along the target line.
+// The neutral point is always feasible. Deltas keep tiny shifts near zero.
+struct Move {
+    double x, y;
+    double cost() const { return x*x + y*y; }
+};
+Move crossing(Move a, Move b, double da, double db) {
+    double t = da / (da - db);
+    return {a.x + t*(b.x - a.x), a.y + t*(b.y - a.y)};
+}
+Move solve(Field subject, double target, const std::vector<Field>& protect,
+           double tolerance, double& low, double& high) {
+    std::vector<Move> poly{{-1,-1},{15,-1},{15,15},{-1,15}};
+    double floor = std::exp2(-tolerance)-1, ceiling = std::exp2(tolerance)-1;
+    auto clip = [&](Field f, double sign, double bound) {
+        std::vector<Move> out;
+        Move prev = poly.back();
+        double dp = sign * (f.delta(prev.x,prev.y) - f.base*bound);
+        for (auto v : poly) {
+            double d = sign * (f.delta(v.x,v.y) - f.base*bound);
+            if ((dp > 0) != (d > 0))
+                out.push_back(crossing(prev,v,dp,d));
+            if (d <= 0)
+                out.push_back(v);
+            prev = v;
+            dp = d;
+        }
+        require(!out.empty(), "Unstable protected light constraints");
+        poly.swap(out);
+    };
+    for (auto f : protect) {
+        clip(f, 1, ceiling);
+        clip(f,-1, floor);
+    }
+    auto delta = [&](Move p) { return subject.delta(p.x,p.y); };
+    low = high = 0;
+    for (auto p : poly) {
+        low = std::min(low,delta(p));
+        high = std::max(high,delta(p));
+    }
+    double goal = std::clamp(target,low,high);
+    if (goal == 0)
+        return {0,0};
+    double amount = goal / (subject.a*subject.a + subject.b*subject.b);
+    Move closest{subject.a*amount, subject.b*amount};
+    auto safe = [&](Field f) {
+        double shift = f.delta(closest.x,closest.y);
+        return f.base*floor <= shift && shift <= f.base*ceiling;
+    };
+    if (closest.x >= -1 && closest.x <= 15 && closest.y >= -1 && closest.y <= 15 &&
+        std::all_of(protect.begin(),protect.end(),safe))
+        return closest;
+
+    // Otherwise the optimum is where the line meets a polygon edge or vertex.
+    Move best{}, prev = poly.back();
+    double cost = 1e6, dp = delta(prev) - goal;
+    for (auto v : poly) {
+        double d = delta(v) - goal;
+        if (d == 0 || (dp > 0) != (d > 0)) {
+            auto hit = d == 0 ? v : crossing(prev,v,dp,d);
+            if (hit.cost() < cost) {
+                best = hit;
+                cost = hit.cost();
+            }
+        }
+        prev = v;
+        dp = d;
+    }
+    require(cost < 1e6, "Unstable light target");
+    return best;
 }
 Json number(double n) {
     // Limit presentation precision. Keep six significant digits even in shadow.
@@ -170,35 +249,18 @@ Json recipe(Plate& p, double a, double b, bool single, int step) {
 } // namespace
 
 Json meter(const Json& request, const fs::path& root) {
-    request.only("meter", {"file","box","step","a","b","ev","save"});
+    request.only("meter", {"file","box","step","a","b","ev","save","protect","tolerance"});
+    require(!request.has("protect") || request.has("ev"), "protect requires a target ev");
+    require(!request.has("tolerance") || request.has("protect"), "tolerance requires protect");
     require(!request.has("save") || request.at("save").type == Json::Bool, "save must be boolean");
     const bool save = request.has("save") && request.at("save").str == "true";
     Plate p(localAsset(root, request.at("file").text("file")));
-    int x = 0, y = 0, w = int(p.h.width), h = int(p.h.height);
-    if (request.has("box")) {
-        const auto& box = request.at("box");
-        require(box.type == Json::List && box.list.size() == 4, "Use box [x,y,width,height]");
-        x = box.list[0].integer("x", 0, w - 1);
-        y = box.list[1].integer("y", 0, h - 1);
-        w = box.list[2].integer("width", 1, w - x);
-        h = box.list[3].integer("height", 1, h - y);
-    }
     bool single = request.has("step");
     int half = int(p.h.count / 2);
     int step = request.getInt("step", 0, -half, half);
     u32 index = single ? u32(2 * std::abs(step) - (step < 0)) : p.h.count - 1;
-    auto read = [&](u32 i, u32 layer) { return p.mean(i, layer, x, y, w, h); };
-    u32 samples = single ? p.phases[index].samples : p.h.spp;
-    double base = read(index,0);
-    if (single && index)
-        base -= read(index-1,0);
-    base /= samples;
-    require(base >= 0, "Negative phase luminance");
-    double a = 0, b = 0;
-    for (u32 i = single ? index : 0; i <= index; ++i) {
-        a += read(i,1) / samples;
-        b += read(i,2) / samples;
-    }
+    auto subject = measure(p,request.has("box") ? &request.at("box") : nullptr,single,index);
+    auto [base,a,b] = subject;
     Json result = Json::object();
     result["ok"] = true;
     result["base"] = number(base);
@@ -207,8 +269,35 @@ Json meter(const Json& request, const fs::path& root) {
         require(!request.has("a") && !request.has("b"), "Use a target ev or explicit a and b");
         require(base > 0, "Cannot target relative exposure from black");
         double target = base * std::exp2(request.at("ev").real("ev", -16, 16));
-        solve(target - base + a + b, a, b, ga, gb);
-        result["reachable"] = std::abs(base+(ga-1)*a+(gb-1)*b-target) <= 1e-8 * base;
+        std::vector<Field> protect;
+        double tolerance = request.has("tolerance") ? request.at("tolerance").real("tolerance",0,16) : .05;
+        if (request.has("protect")) {
+            const auto& boxes = request.at("protect");
+            require(boxes.type == Json::List && !boxes.list.empty() && boxes.list.size() <= 8,
+                    "Use protect with 1 to 8 boxes");
+            for (const auto& box : boxes.list) {
+                auto field = measure(p,&box,single,index);
+                require(field.base > 0, "Protected exposure must be above black");
+                protect.push_back(field);
+            }
+        }
+        double low, high;
+        auto move = solve(subject,target-base,protect,tolerance,low,high);
+        ga = std::clamp(1 + move.x, 0., 16.);
+        gb = std::clamp(1 + move.y, 0., 16.);
+        result["reachable"] = std::abs(base + subject.delta(ga-1,gb-1) - target) <= 1e-8 * base;
+        if (!protect.empty()) {
+            auto values = Json::array(), range = Json::array();
+            for (auto f : protect) {
+                auto shift = f.delta(ga-1,gb-1);
+                require(std::abs(f.stops(shift)) <= tolerance + 1e-8, "Unstable protected exposure");
+                values.list.push_back(number(f.stops(shift)));
+            }
+            range.list.push_back(low <= -base ? Json() : number(subject.stops(low)));
+            range.list.push_back(number(subject.stops(high)));
+            result["range_ev"] = std::move(range);
+            result["held_ev"] = std::move(values);
+        }
     } else {
         if (request.has("a"))
             ga = request.at("a").real("a",0,128);

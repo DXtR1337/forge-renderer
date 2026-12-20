@@ -241,6 +241,38 @@ class Protocol(unittest.TestCase):
             self.assertAlmostEqual(float(pixels[0,0,1]),record["y"],places=5)
             self.assertAlmostEqual(float(pixels[0,1,2]),1.)
 
+    def test_protect(self):
+        # Linear means [a+b, b, a, a+b, 1, 0]. The second and third
+        # regions constrain one axis each. The fourth is a parallel strip.
+        path = self.root / "key.fneg"
+        header = struct.pack("<8s8I4f2I", b"FGENEG1\n", 6, 1, 1, 1, 10, 60, 1, 2, .5,1,1,0,3,4)
+        buf = bytearray(header + struct.pack("<If",1,.5))
+        for plane in [[2,1,1,2,1,0],[1,0,1,1,0,0],[1,1,0,1,0,0],[0]*6]:
+            buf += struct.pack("<18f",*[v for v in plane for _ in range(3)])
+        path.write_bytes(buf+b"FGENEND\n")
+        def req(*pixels,ev=1,**extra):
+            return {"meter":dict(file="key.fneg",box=[0,0,1,1],ev=ev,
+                                 protect=[[p,0,1,1] for p in pixels],**extra)}
+        a,b,c,d,e,f,g,h = self.send(req(1,tolerance=0),req(1,2,save=True),req(3),
+            req(4),req(1,ev=-2,tolerance=0),req(1,2,tolerance=0),req(1,ev=0),req(1,1,ev=-.5))
+        for r in [a,b,c,d,e,f,g,h]:
+            self.assertTrue(r["ok"],r)
+        self.assertEqual((a["a"],a["b"],a["held_ev"]),(3,1,[0]))
+        self.assertEqual((b["reachable"],b["range_ev"]),(False,[-.05,.05]))
+        self.assertEqual(b["held_ev"],[.05,.05])
+        self.assertNotIn("file",b)
+        self.assertAlmostEqual(c["ev"],.05)
+        self.assertEqual((d["a"],d["b"],d["held_ev"]),(2,2,[0]))
+        self.assertEqual((e["a"],e["b"],e["ev"]),(0,1,-1))
+        self.assertEqual(f["range_ev"],[0,0])
+        self.assertTrue(g["reachable"] and h["reachable"])
+        self.assertEqual(h["held_ev"],[-.05,-.05])
+        self.assertEqual(list(self.root.iterdir()),[path])
+        for bad in (req(),req(1,tolerance=-.2),req(5),req(1,2,3,4,0,1,2,3,4),
+                    {"meter":{"file":"key.fneg","protect":[[0,0,1,1]]}},
+                    {"meter":{"file":"key.fneg","tolerance":.5}}):
+            self.assertFalse(self.send(bad)[0]["ok"])
+
     def test_batch(self):
         ops = [{"edit":{"id":"ring","light":.5}},
                {"add":{"from":"ring","id":"echo","reverse":True,"trim":[10,20]}},

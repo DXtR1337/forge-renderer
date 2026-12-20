@@ -26,7 +26,7 @@ constexpr char tool[] = R"tool({
 "pick":{"type":"integer"},"frame":{"type":"integer"},
 "only":{"type":"string"},"draft":{"type":"boolean"},
 "range":{"type":"array","items":{"type":"integer"},"description":"[start,end)"},
-"meter":{"type":"object","description":"CPU {file:'frame.fneg',box:[x,y,w,h],ev:0.4} finds light gains. Or set a,b. Optional step, save:true writes grade JSON."}
+"meter":{"type":"object","description":"CPU {file:'frame.fneg',box:[x,y,w,h],ev:0.4} finds light gains. Or set a,b. With ev, protect:[box,...] within tolerance (0.05 EV). Optional step, save:true writes grade JSON."}
 }}})tool";
 
 string imageData(const fs::path& path) {

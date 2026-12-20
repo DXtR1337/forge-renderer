@@ -166,7 +166,19 @@ void main() {
     ivec2 sz = imageSize(accum);
     if (any(greaterThanEqual(ip, sz)))
         return;
-    uint id = uint(ip.x + ip.y * sz.x);
+    ivec2 pixel = ip;
+#ifdef FORGE_PROBE_ATLAS
+    // See examples/hybrid/bake.py. Keep direction order, local sample ID, aperture
+    // and pixel cone width identical to independent square pinhole renders.
+    sz = ivec2(sz.x / 27);
+    pixel = ip % sz;
+    ivec2 tile = ip / sz;
+    int face = tile.x + 27 * tile.y, probe = face / 6, laneIndex = probe % 4;
+    Light axes = light[4 + face % 6], centres = light[10 + probe / 4];
+    vec3 ori = vec3(centres.pos[laneIndex], centres.flux[laneIndex], centres.r[laneIndex]);
+    vec3 X = axes.flux.xyz, Y = axes.r.xyz, Z = axes.u.xyz;
+#endif
+    uint id = uint(pixel.x + pixel.y * sz.x);
     vec4 sum = firstSample == 0 ? vec4(0) : imageLoad(accum, ip);
 #ifdef GUIDE_FILTER
     vec4 gn = firstSample == 0 ? vec4(0) : imageLoad(ndBuffer, ip);
@@ -188,10 +200,12 @@ void main() {
         seqMat = fract(square() + si * vec2(.324717957244746, .4655712318768));
 #endif
         seed = hash(seed + uint(sampleIndex) * 98377u);
-        vec2 q = (vec2(ip) + jitter - .5 * vec2(sz)) / float(sz.x);
+        vec2 q = (vec2(pixel) + jitter - .5 * vec2(sz)) / float(sz.x);
         q.y = -q.y;
         float px = 36. / lens[0].w / float(sz.x);
+#ifndef FORGE_PROBE_ATLAS
         vec3 ori = lens[0].xyz, X = lens[1].xyz, Y = lens[2].xyz, Z = lens[3].xyz;
+#endif
         vec3 rd = Z + (X * q.x + Y * q.y) * (36. / lens[0].w);
         vec3 dp = lens[2].w * (X * ap.x + Y * ap.y * .8);
         vec4 nd, alb;

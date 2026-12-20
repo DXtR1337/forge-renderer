@@ -20,6 +20,10 @@ cd ../..
 python examples/hybrid/pack.py ./forge meridian.forge tmp-lights Forge-Studio.html
 ```
 
+For the optional atlas experiment, add `--atlas` to the bake command. The probe cameras share five 648 × 432 images, each containing 81 probes × six faces. In a separate copy of the shaders the baker enables `FORGE_PROBE_ATLAS`. Unused stage rows carry six camera bases and up to 81 origins after the four active lamps. Pixel indexing and the random sequence restart inside every 24 × 24 view. PFM is bottom-up, so unpacking reverses the order of tile rows and preserves the pixels within a tile. The full-size reflection pass stays separate.
+
+To time the two paths and compare all the RGB32F pixels before harmonic projection and cache packing, run `python benchmarks/probes.py --run --forge ./forge --scene meridian.forge --output probes.json`. Remove `--run` to verify the report offline.
+
 Open `Forge-Studio.html` locally in a modern browser with WebGL 2, floating-point targets and DecompressionStream. The first pose is paused. Drag to orbit, use the wheel to dolly and press space to play or pause. The horizontal orbit stays clear of the columns. **G** controls precomputed lighting, **R** controls the live floor reflection. Scrubbing selects a pose in the eight-second loop. The standalone file includes all assets and the MIT notices. No server is required.
 
 Click **↓ .forge** to save one pose, then use the pixel dimensions printed in the viewer or the same aspect ratio at another size. The following example assumes a 16:9 export renamed to `orbit.forge`.

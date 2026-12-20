@@ -1,0 +1,81 @@
+# Forge · C++ / OpenGL
+
+**A cinematic GPU path tracer written in C++17 and GLSL.** Forge renders camera moves, motion blur and reflections with OpenGL 4.5 compute shaders. It grew out of the tools used to make *Borrowed Time*.
+
+[![Build and verify](https://github.com/DXtR1337/forge-renderer/actions/workflows/ci.yml/badge.svg)](https://github.com/DXtR1337/forge-renderer/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/license-MIT-43766b)](LICENSE)
+
+![Meridian, a brass orrery rendered on a dark optical bench](docs/images/meridian.jpg)
+
+*Meridian* &nbsp; / &nbsp; brass, enamel and a caged incandescent pearl. The [instrument and its animation](src/scene.cpp) are built entirely from code.
+
+[Download a release](https://github.com/DXtR1337/forge-renderer/releases/latest) · [Benchmark](docs/performance.md) · [Scene format](docs/scene-stream.md) · [Polski](docs/pl.md)
+
+## Your first frame
+
+Forge runs on **Windows x64** with WGL or **Linux** with headless EGL. Both paths use OpenGL 4.5 core compute shaders. A dedicated GPU is recommended. Mesa software rendering also works for small tests.
+
+Extract the release, keep the `shaders` directory beside the binary and open a terminal in the extracted folder. On Windows PowerShell, use `.\forge.exe` in place of `./forge`.
+
+```sh
+./forge info
+./forge render --scene meridian --out first.png
+./forge render --scene eclipse --width 1280 --height 720 --spp 32 --out eclipse.png
+```
+
+The first command prints the device and driver limits. Allow time for the driver to compile the shaders on first use. The first render defaults to 960 × 540 and 16 samples per pixel. Existing files are protected unless you pass `--force`.
+
+![Eclipse, an accretion disk above a basalt causeway](docs/images/eclipse.jpg)
+
+*Eclipse* &nbsp; / &nbsp; a moving beacon, a basalt causeway and a luminous disk. The [lensing shader](shaders/effects.glsl) integrates a bent ray through a rotating disk. See [gallery settings](docs/gallery.md) to reproduce both frames.
+
+## Render a model
+
+```sh
+./forge render --obj examples/beacon.obj --out beacon.png
+./forge render --obj model.obj --up z --spp 60 --shutter 5 --out frame.png --pfm light.pfm
+```
+
+The studio scales a Wavefront OBJ to the turntable, lights it and animates a camera orbit. Y is up by default. Positions, UVs, normals, negative indices and convex polygons are supported. Triangulate concave faces first. The importer recognizes `usemtl` names `gold`, `ceramic`, `onyx`, `silver`, `glass`, `light` and `copper`. Other names use brushed blue-grey metal. The loader reads only the OBJ. For textured materials, use the [binary scene interface](docs/scene-stream.md).
+
+## Animate
+
+```sh
+./forge render --frames 24 --fps 24 --spp 15 --shutter 3 --out take.png
+python tools/film.py ./forge take.mp4 --frames 192 --fps 24 --spp 24 --shutter 3
+```
+
+The first command writes numbered PNGs. The second sends RGBA frames directly to FFmpeg and renders one eight-second cycle of Meridian. Use `--obj examples/beacon.obj` for a studio orbit or `--input shot.forge` for a [custom animation](docs/scene-stream.md). Use `--nvenc` with a compatible NVIDIA encoder. The Python helpers require Python 3.9 or newer and use only the standard library. The movie helper also requires FFmpeg on PATH.
+
+Each shutter phase gets its own camera, geometry, lights and acceleration structure. Use an odd phase count from 1 to 9 and choose an spp count divisible by it. `--start 95` resumes a procedural animation at frame 95 with the same absolute time and film grain. No previous frames are needed.
+
+## Build from source
+
+Use a C++17 compiler and CMake 3.20 or newer. A system OpenGL driver supplies the API. On Ubuntu, install `build-essential cmake libegl1 libegl-mesa0 libgl1-mesa-dri` for the Mesa path. On Windows, install the Visual Studio C++ desktop tools with the Windows SDK.
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release
+ctest --test-dir build -C Release --output-on-failure
+cmake --install build --config Release --prefix package
+```
+
+Run `./package/forge check` to compile the shader variants on the current driver. To include GPU and end-to-end tests in CTest, add `-DFORGE_GPU_TESTS=ON` at configure time. For a small Linux CI test, use `LIBGL_ALWAYS_SOFTWARE=1` with Mesa.
+
+## Inside a frame
+
+- [Acceleration](src/bvh.cpp) builds separate 12-bin SAH hierarchies for the fixed set and each moving pose. Two 32-byte child records sit together. Packed leaf addresses keep an escape path for coincident faces.
+- [Light transport](shaders/trace.glsl) traces a jittered thin-lens camera, direct lighting, glossy and diffuse bounces, alpha cutouts and tinted shadows. Rough reflections use visible GGX normals. Paths are deliberately shallow, with fill lighting and a radiance clamp for stable film work.
+- [Reconstruction](shaders/reconstruct.glsl) uses normal, depth and albedo guides. `--filter off` bypasses this filter. With an existing Open Image Denoise 2 installation, set `--filter oidn` or `--filter cuda` and pass `--oidn-lib` with the full path to its library. No OIDN files are distributed.
+- [Development](shaders/develop.glsl) applies bloom, a display curve and grain. `--pfm` gives you linear RGB before the denoiser and the film curve. `--sums` exposes the full accumulation buffer for comparison.
+- [C++ scene API](src/scene.hpp) and [Python example](examples/scene.py) provide two ways to build a custom shot. For render farms the shader search path is relative to the binary, with an explicit `--shaders` override.
+
+## What ships
+
+The release includes the command-line renderer, readable GLSL, source, examples and tests. Both demo scenes are original procedural models. There are no game assets, recordings, cloud services or third-party runtimes in the archives. Forge is an offline renderer. The display curve and lighting are designed for art direction. See [the rendering notes](docs/techniques.md) for limits and references.
+
+## Contributing
+
+Start with [the checks and comparison protocol](CONTRIBUTING.md). Please include the scene, driver, command and numerical differences with any performance claim. The [CPU inspector](tools/inspect_scene.py) can check a scene stream without a graphics driver.
+
+Created by **Michał Wiencek** · [DXtR1337](https://github.com/DXtR1337) · [MIT](LICENSE)

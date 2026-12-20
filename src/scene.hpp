@@ -1,0 +1,112 @@
+#pragma once
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <istream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace forge {
+using u32 = std::uint32_t;
+using u8 = std::uint8_t;
+constexpr float pi = 3.14159265358979323846f;
+constexpr float tau = 2 * pi;
+struct V {
+    float x = 0, y = 0, z = 0;
+    float operator[](int a) const { return a == 0 ? x : a == 1 ? y : z; }
+    float& operator[](int a) { return a == 0 ? x : a == 1 ? y : z; }
+    V operator+(V v) const { return {x + v.x, y + v.y, z + v.z}; }
+    V operator-(V v) const { return {x - v.x, y - v.y, z - v.z}; }
+    V operator-() const { return {-x, -y, -z}; }
+    V operator*(float v) const { return {x * v, y * v, z * v}; }
+    V operator/(float v) const { return {x / v, y / v, z / v}; }
+};
+inline float dot(V a, V b) {
+    return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+inline float square(V a) {
+    return dot(a, a);
+}
+inline float length(V a) {
+    return std::sqrt(square(a));
+}
+inline V cross(V a, V b) {
+    return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+}
+inline V unit(V a) {
+    float n = length(a);
+    if (!(n > 1.e-12f))
+        throw std::runtime_error("Degenerate direction");
+    return a / n;
+}
+inline V smaller(V a, V b) {
+    return {std::min(a.x, b.x), std::min(a.y, b.y), std::min(a.z, b.z)};
+}
+inline V larger(V a, V b) {
+    return {std::max(a.x, b.x), std::max(a.y, b.y), std::max(a.z, b.z)};
+}
+inline V rotate(V p, V axis, float angle) {
+    float c = std::cos(angle), s = std::sin(angle);
+    return p * c + cross(axis, p) * s + axis * (dot(p, axis) * (1 - c));
+}
+struct Row {
+    V xyz{};
+    float w = 0;
+};
+struct Vertex {
+    V p, n;
+    float u = 0, v = 0;
+};
+struct Face {
+    u32 a, b, c, m;
+};
+struct Mesh {
+    std::vector<Vertex> vertices;
+    std::vector<Face> faces;
+};
+struct Material {
+    Row base{{.7f, .7f, .7f}, 0}, glow{{}, .43f};
+    std::array<float, 4> maps{{-1, -1, -1, -1}};
+    float kind = 0, cutoff = 0, normalScale = .49f, lightScale = 1;
+};
+struct Stage {
+    std::array<Row, 16 + 4 * 32> rows{};
+    void camera(V eye, V target, float focalLength, float aperture, float focalDistance = 0, float roll = 0);
+    void environment(V zenith, V horizon, V mist, float density, float exposure, float bloom, V up, V down);
+    void light(V point, V tint, float energy, float radius, V right = {}, V up = {});
+    void softbox(V point, V aim, V tint, float power, float width, float height);
+};
+struct Pose {
+    Stage stage;
+    Mesh moving;
+};
+struct World {
+    std::array<std::vector<std::vector<u8>>, 6> textures;
+    std::vector<Material> materials;
+    Mesh fixed;
+    std::function<void(Pose&, double)> animate;
+    u32 material(V color, float metal = 0, float rough = .44f, int type = 0, V emission = {});
+    u32 emitter(V color) { return material({}, 0, .35f, 1, color); }
+};
+static_assert(sizeof(Vertex) == 32 && sizeof(Face) == 16 && sizeof(Material) == 64 && sizeof(Stage) == 2304,
+              "Forge uses 32-bit components and tightly packed records");
+struct Effect {
+    enum Kind { None, Horizon, Embers, Jet };
+};
+World meridian();
+World eclipse();
+World studio(Mesh model);
+Mesh readObj(std::istream& in, bool yUp = true);
+World readStream(std::istream& in);
+void writeWorld(std::ostream&, const World&);
+void writePose(std::ostream&, const Pose&);
+void validateMesh(const Mesh&, std::size_t materialCount);
+void validateAssets(const World&);
+void validateStage(const Stage&);
+int shutterSamples(int phase, int count, int spp);
+double shutterTime(int phase, int count, double frame, double fraction);
+} // namespace forge

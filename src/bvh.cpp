@@ -1,0 +1,153 @@
+#include "bvh.hpp"
+namespace forge {
+using std::max;
+using std::min;
+using std::partition;
+namespace {
+u32 packn(V v) {
+    auto k = [](float x) { return u32(min(1023.f, max(0.f, x * 511.f + 511.5f))); };
+    return k(v.x) | (k(v.y) << 10) | (k(v.z) << 20);
+}
+
+} // namespace
+void Hierarchy::split(int node, int begin, int end, int level) {
+    maxDepth = max(maxDepth, level);
+    Bounds b, cent;
+    for (int i = begin; i < end; i++) {
+        auto& r = refs[i];
+        b.add(r.bb);
+        cent.add(r.ctr);
+    }
+    int n = end - begin;
+    nodes[node] = {b.lo, begin, b.hi, n};
+    if (n <= 3 || level >= 43)
+        return;
+    constexpr int B = 12;
+    struct Bin {
+        Bounds hull;
+        int n = 0;
+    };
+    Bin bins[3][B];
+    V inv = cent.hi - cent.lo;
+    for (int i = 0; i < 3; i++)
+        inv[i] = inv[i] > 1e-8f ? (B - .002f) / inv[i] : 0.f;
+    for (int i = begin; i < end; i++) {
+        auto& r = refs[i];
+        auto c = r.ctr - cent.lo;
+        for (int a = 0; a < 3; a++) {
+            Bin& k = bins[a][std::clamp(int(c[a] * inv[a]), 0, B - 1)];
+            k.hull.add(r.bb);
+            k.n++;
+        }
+    }
+    float best = 1e30f;
+    int axis = -1, cut = -1;
+    for (int a = 0; a < 3; a++) {
+        if (!inv[a])
+            continue;
+        Bounds p, q;
+        int pn = 0, qn = 0;
+        float pc[B];
+        for (int j = 0; j < B - 1; j++) {
+            auto& l = bins[a][j];
+            p.add(l.hull);
+            pn += l.n;
+            pc[j] = pn ? p.area() * float(pn) : 1e30f;
+        }
+        for (int j = B - 1; j > 0; j--) {
+            auto& r = bins[a][j];
+            q.add(r.hull);
+            qn += r.n;
+            if (qn && pc[j - 1] + q.area() * float(qn) < best) {
+                best = pc[j - 1] + q.area() * float(qn);
+                axis = a;
+                cut = j;
+            }
+        }
+    }
+    if (axis < 0 || ((best > b.area() * (float(n) - 1.f)) && n <= 9))
+        return;
+    int mid = int(partition(refs.begin() + begin, refs.begin() + end,
+                            [&](const Ref& r) { return (r.ctr[axis] - cent.lo[axis]) * inv[axis] < cut; }) -
+                  refs.begin());
+    if (mid <= begin || mid >= end)
+        return;
+    int k = int(nodes.size());
+    nodes[node].offset = k;
+    nodes[node].count = -axis - 1;
+    nodes.resize(k + 2);
+    split(k, begin, mid, level + 1);
+    split(k + 1, mid, end, level + 1);
+}
+
+void Hierarchy::releaseScratch() {
+    std::vector<Ref>().swap(refs);
+}
+void Hierarchy::build(const Mesh& mesh, const std::vector<Material>& materials, bool packed) {
+    validateMesh(mesh, materials.size());
+    const auto& vertices = mesh.vertices;
+    const auto& faces = mesh.faces;
+    const int nf = int(faces.size());
+    // Keep masked and tinted shadow flags in the spare two bits of the first normal.
+    std::array<u32, 8192> visibility{};
+    for (size_t i = 0; i < materials.size(); ++i) {
+        auto& m = materials[i];
+        if (m.maps[0] >= 0 && m.cutoff > .001f)
+            visibility[i] |= 0x80000000u;
+        if (m.kind == 3 || m.kind == 7)
+            visibility[i] |= 0x40000000u;
+    }
+    refs.resize(nf);
+    nodes.clear();
+    nodes.reserve(nf);
+    for (int i = 0; i < nf; i++) {
+        auto& f = faces[i];
+        V a = vertices[f.a].p, b = vertices[f.b].p, c = vertices[f.c].p;
+        Bounds box;
+        box.add(a);
+        box.add(b);
+        box.add(c);
+        refs[i] = {box, (box.lo + box.hi) * .5f, i};
+    }
+    nodes.resize(1);
+    maxDepth = 0;
+    if (nf)
+        split(0, 0, nf, 0);
+    else
+        nodes[0] = {{1e8f, 1e8f, 1e8f}, 0, {1e8f, 1e8f, 1e8f}, 0};
+    triangles.resize(nf);
+    attrib.resize(nf);
+    for (int i = 0; i < nf; i++) {
+        auto& f = faces[refs[i].idx];
+        auto& a = vertices[f.a];
+        auto& b = vertices[f.b];
+        auto& c = vertices[f.c];
+        V e = b.p - a.p, d = c.p - a.p;
+        triangles[i] = {a.p, packn(a.n) | visibility[f.m & 8191u], b.p, packn(b.n), c.p, packn(c.n)};
+        float du = b.u - a.u, dv = b.v - a.v, su = c.u - a.u, sv = c.v - a.v;
+        float ratio = sqrtf((du * du + dv * dv + su * su + sv * sv) / max(1e-12f, square(e) + square(d)));
+        attrib[i] = {a.u, a.v, b.u, b.v, c.u, c.v, f.m, ratio};
+    }
+    if (packed) {
+        // Pre-encode the original child descriptors. Never rearrange faces.
+        // Preserve the rare escape for a leaf that needs >6 length bits.
+        if (nf > 0xffffff)
+            throw std::runtime_error("Leaf address overflow");
+        const size_t count = nodes.size();
+        for (size_t k = 0; k < count; k++) {
+            const Node leaf = nodes[k];
+            if (leaf.count < 0)
+                continue;
+            if (leaf.count < 64) {
+                nodes[k].offset = int(0x80000000u | (u32(leaf.count) << 24u) | u32(leaf.offset));
+            } else {
+                auto escape = nodes.size();
+                if (escape >= 0x40000000u)
+                    throw std::runtime_error("Leaf escape overflow");
+                nodes.push_back(leaf);
+                nodes[k].offset = int(0xc0000000u | u32(escape));
+            }
+        }
+    }
+}
+} // namespace forge

@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""Pipe a Forge animation to FFmpeg without writing an intermediate frame sequence."""
+
+import argparse
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("executable", type=Path)
+    parser.add_argument("output", type=Path, help="new .mp4 file")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--scene", choices=["meridian", "eclipse"])
+    source.add_argument("--obj", type=Path)
+    source.add_argument("--input", type=Path, help="Forge file or - for stdin, starting at its first pose")
+    parser.add_argument("--up", choices=("y", "z"), help="vertical axis for an OBJ")
+    parser.add_argument("--effect", choices=("none", "horizon", "embers", "jet"), help="stream effect")
+    parser.add_argument("--exposure", type=float, default=.5, help="fraction of frame for procedural motion")
+    parser.add_argument("--tile", type=int, choices=(2, 4, 8))
+    parser.add_argument("--stats", type=Path, help="new .csv file with per-frame timings")
+    parser.add_argument("--fps", type=int, default=24)
+    parser.add_argument("--frames", type=int, default=192)
+    parser.add_argument("--start", type=int, default=0)
+    parser.add_argument("--width", type=int, default=1280)
+    parser.add_argument("--height", type=int, default=720)
+    parser.add_argument("--spp", type=int, default=24)
+    parser.add_argument("--shutter", type=int, choices=(1, 3, 5, 7, 9), default=3)
+    parser.add_argument("--path", choices=["reference", "packed", "tiles"], default="packed")
+    parser.add_argument("--batch", type=int, default=1)
+    parser.add_argument("--nvenc", action="store_true", help="use h264_nvenc instead of libx264")
+    parser.add_argument("--filter", choices=["guided", "off", "oidn", "cuda"], default="guided")
+    parser.add_argument("--oidn-lib", type=Path)
+    args = parser.parse_args()
+    if args.width % 2 or args.height % 2 or min(args.width, args.height, args.fps, args.frames) <= 0:
+        parser.error("Use positive fps and frame count, plus even positive dimensions")
+    if not args.shutter <= args.spp <= 4096 or not 1 <= args.batch <= 16:
+        parser.error("Use shutter <= spp <= 4096 and 1 <= batch <= 16")
+    if args.width * args.height > 33554432 or max(args.width, args.height) > 16384:
+        parser.error("Frame exceeds the renderer limits")
+    if not 0 <= args.start <= 1000000000 or args.frames > 1000000 or args.fps > 1000:
+        parser.error("Invalid start, frame count or frame rate")
+    if not 0. <= args.exposure <= 1.:
+        parser.error("Exposure must be between zero and one")
+    if args.up and not args.obj:
+        parser.error("--up requires --obj")
+    if args.effect and not args.input:
+        parser.error("--effect requires --input")
+    if args.tile and args.path != "tiles":
+        parser.error("--tile requires --path tiles")
+    if (args.filter in ("cuda", "oidn")) != bool(args.oidn_lib):
+        parser.error("Supply --oidn-lib exactly when using --filter oidn or cuda")
+    if args.stats and (args.stats.exists() or args.stats.suffix != ".csv"):
+        parser.error("--stats requires a new .csv file")
+    if args.output.exists() or args.output.suffix.lower() != ".mp4":
+        parser.error("Choose a new .mp4 file")
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        parser.error("Install FFmpeg or add it to PATH")
+    if args.input:
+        source_args = ["--input", args.input]
+    elif args.obj:
+        source_args = ["--obj", args.obj]
+    else:
+        source_args = ["--scene", args.scene or "meridian"]
+    renderer = [args.executable.resolve(strict=True), "render", *source_args, "--out", "-",
+                "--frames", args.frames, "--start", args.start, "--fps", args.fps,
+                "--spp", args.spp, "--shutter", args.shutter, "--width", args.width,
+                "--height", args.height, "--path", args.path, "--batch", args.batch,
+                "--filter", args.filter, "--exposure", args.exposure]
+    for key in ("tile", "up", "effect", "stats"):
+        value = getattr(args, key)
+        if value is not None:
+            renderer.extend(["--" + key, value])
+    if args.oidn_lib:
+        renderer.extend(["--oidn-lib", args.oidn_lib.resolve(strict=True)])
+    encoder = (["-c:v", "h264_nvenc", "-preset", "p6", "-rc", "vbr", "-cq", "15", "-b:v", "0"]
+               if args.nvenc else ["-c:v", "libx264", "-threads", "4", "-crf", "16", "-preset", "medium"])
+    partial = args.output.absolute().with_name(args.output.stem + ".partial.mp4")
+    if partial.exists():
+        parser.error(f"An earlier partial export exists at {partial}")
+    command = [ffmpeg, "-nostdin", "-v", "error", "-n", "-f", "rawvideo", "-pixel_format", "rgba",
+               "-video_size", f"{args.width}x{args.height}", "-framerate", str(args.fps), "-i", "pipe:0",
+               "-an", "-vf", "scale=in_range=full:out_range=tv:out_color_matrix=bt709,format=yuv420p",
+               "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+               *encoder, "-movflags", "+faststart", str(partial)]
+    with subprocess.Popen(list(map(str, renderer)), stdout=subprocess.PIPE) as render:
+        try:
+            proc = subprocess.Popen(command, stdin=render.stdout)
+            render.stdout.close()
+            with proc:
+                encoded = proc.wait()
+            status = render.wait()
+        finally:
+            render.stdout.close()
+    if status or encoded:
+        raise SystemExit(f"Render exit {status}, FFmpeg exit {encoded}. Check {partial} before retrying.")
+    if not partial.is_file() or partial.stat().st_size < 128 or args.output.exists():
+        raise SystemExit("Cannot install the completed movie")
+    os.rename(partial, args.output)
+    print(args.output)
+
+
+if __name__ == "__main__":
+    main()

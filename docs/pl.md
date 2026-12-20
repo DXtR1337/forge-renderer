@@ -1,0 +1,59 @@
+# Forge · C++ / OpenGL
+
+**Silnik do renderowania krótkich filmów i ujęć produktowych.** W Forge każda faza ruchu ma własne światła, geometrię i kamerę. Obraz liczą shadery OpenGL 4.5 na GPU. Kod pochodzi z narzędzi, które powstały przy filmie *Borrowed Time*.
+
+[Wydania](https://github.com/DXtR1337/forge-renderer/releases/latest) · [Pomiary](performance.md) · [Format sceny](scene-stream.md) · [English](../README.md)
+
+![Meridian, mosiężny instrument z ruchomymi pierścieniami](images/meridian.jpg)
+
+## Pierwszy kadr na Windowsie
+
+Pobierz archiwum Windows x64, wypakuj je i otwórz PowerShell w katalogu z `forge.exe`. Zostaw obok niego folder `shaders`.
+
+```powershell
+.\forge.exe info
+.\forge.exe render --scene meridian --out pierwszy.png
+.\forge.exe render --scene eclipse --width 1280 --height 720 --spp 32 --out orbita.png
+```
+
+Pierwsze polecenie wypisze nazwę karty, wersję sterownika i limity pamięci. Przy pierwszym uruchomieniu sterownik może przez chwilę kompilować shadery. Dwie następne komendy zapiszą pliki PNG. Do nadpisania istniejącego pliku trzeba dodać `--force`.
+
+Na Linuksie użyj `./forge` zamiast `.\forge.exe`. Backend EGL działa też bez monitora. Pełne instrukcje kompilacji są w [README](../README.md#build-from-source).
+
+## Własny model i animacja
+
+```powershell
+.\forge.exe render --obj examples\beacon.obj --out model.png
+python tools\film.py .\forge.exe obrot.mp4 --obj examples\beacon.obj --frames 192 --fps 24 --spp 24 --shutter 3
+```
+
+Podmień plik OBJ na własny model. Forge ustawi go w studiu i wykona ośmiosekundowy oblot. Domyślna oś pionowa to Y. Dla modelu z pionową osią Z dodaj `--up z` w poleceniu `render` lub w skrypcie `film.py`. Nazwy obsługiwanych materiałów znajdziesz w [opisie importu OBJ](../README.md#render-a-model).
+
+Narzędzie do zapisu MP4 wymaga Pythona 3.9 lub nowszego i programu FFmpeg dostępnego w PATH. Klatki trafiają bezpośrednio do kodera. Opcja `--nvenc` korzysta ze sprzętowego kodowania H.264 na zgodnej karcie NVIDIA.
+
+## Ruch i jakość
+
+| Parametr | Wpływ na obraz |
+| --- | --- |
+| `--spp 24` | 24 ścieżki światła na piksel. Wyższa wartość ogranicza szum. |
+| `--shutter 3` | Trzy chwile w czasie ekspozycji. Dla równych wag wybierz wielokrotność tej liczby w `--spp`. |
+| `--exposure 0.5` | Migawka jest otwarta przez połowę czasu klatki. Przy 24 kl./s odpowiada to 1/48 s. |
+| `--start 95` | Początek od klatki 95, z zachowaniem czasu animacji i ziarna. Numeracja zaczyna się od zera. |
+| `--pfm swiatlo.pfm` | Dodatkowy zapis liniowego RGB przed odszumianiem i krzywą tonalną. |
+| `--stats czasy.csv` | Czasy przygotowania pozy, śledzenia promieni, końcowej obróbki i zapisu. |
+
+![Eclipse, zakrzywione promienie nad bazaltowym pomostem](images/eclipse.jpg)
+
+## Własna scena z Pythona
+
+```powershell
+python examples\scene.py karta.forge --frames 12 --shutter 3
+python tools\inspect_scene.py karta.forge --frames 12 --shutter 3 --json
+.\forge.exe render --input karta.forge --frames 12 --shutter 3 --spp 24 --out karta.png
+```
+
+[Przykład](../examples/scene.py) generuje teksturę z wycięciami i ruchomy element. Inspektor sprawdza cały plik bez użycia GPU. Przy błędnym rekordzie podaje pozycję w bajtach. Dla danych ruchu wskazuje też numer pozy, klatki i fazy migawki.
+
+## Licencja
+
+[MIT](../LICENSE) pozwala również na użycie komercyjne z zachowaniem informacji o prawach autorskich i treści licencji w kopiach lub istotnych częściach oprogramowania. Obie sceny demonstracyjne powstały specjalnie do tego wydania.

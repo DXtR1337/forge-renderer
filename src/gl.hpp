@@ -1,0 +1,193 @@
+#pragma once
+#include "scene.hpp"
+#include <cstddef>
+#include <initializer_list>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#else
+#define APIENTRY
+#endif
+namespace forge::gl {
+using GLint = int;
+using GLsizei = int;
+using GLuint = unsigned;
+using GLenum = unsigned;
+using GLboolean = unsigned char;
+#define GL_RENDERER 0x1f01
+#define GL_VERSION 0x1f02
+#define GL_PACK_ALIGNMENT 0x0d05
+#define GL_UNPACK_ALIGNMENT 0x0cf5
+#define GL_TEXTURE_2D 0x0de1
+#define GL_TEXTURE_MAG_FILTER 0x2800
+#define GL_TEXTURE_MIN_FILTER 0x2801
+#define GL_TEXTURE_WRAP_S 0x2802
+#define GL_TEXTURE_WRAP_T 0x2803
+#define GL_REPEAT 0x2901
+#define GL_LINEAR 0x2601
+#define GL_LINEAR_MIPMAP_LINEAR 0x2703
+#define GL_RGBA 0x1908
+#define GL_UNSIGNED_BYTE 0x1401
+#define GL_FLOAT 0x1406
+#define GL_TIMESTAMP 0x8E28
+#define GL_QUERY_RESULT 0x8866
+#define GL_COMPUTE_SHADER 0x91B9
+#define GL_LINK_STATUS 0x8B82
+#define GL_COMPILE_STATUS 0x8B81
+#define GL_READ_ONLY 0x88B8
+#define GL_WRITE_ONLY 0x88B9
+#define GL_READ_WRITE 0x88BA
+#define GL_TEXTURE0 0x84C0
+#define GL_CLAMP_TO_EDGE 0x812F
+#define GL_SHADER_STORAGE_BUFFER 0x90D2
+#define GL_DYNAMIC_DRAW 0x88E8
+#define GL_STATIC_DRAW 0x88E4
+#define GL_RGBA8 0x8058
+#define GL_RGBA16F 0x881A
+#define GL_RGBA32F 0x8814
+#define GL_RGB10_A2 0x8059
+#define GL_TEXTURE_2D_ARRAY 0x8C1A
+#define GL_BGRA 0x80E1
+#define GL_HALF_FLOAT 0x140B
+#define GL_ALL_BARRIER_BITS 0xFFFFFFFF
+#define GL_SHADER_IMAGE_ACCESS_BARRIER_BIT 0x20
+#define GL_TEXTURE_FETCH_BARRIER_BIT 0x8
+#define GL_TEXTURE_UPDATE_BARRIER_BIT 0x100
+
+#define GL_MAX_TEXTURE_SIZE 0x0D33
+#define GL_MAX_ARRAY_TEXTURE_LAYERS 0x88FF
+#define GL_MAX_SHADER_STORAGE_BLOCK_SIZE 0x90DE
+#define GL_MAX_COMPUTE_SHADER_STORAGE_BLOCKS 0x90DB
+#define GL_MAX_COMPUTE_IMAGE_UNIFORMS 0x91BD
+#define GL_MAX_COMPUTE_TEXTURE_IMAGE_UNITS 0x91BC
+#define GL_MAJOR_VERSION 0x821B
+#define GL_MINOR_VERSION 0x821C
+#define GL_NEAREST 0x2600
+#define GL_R32I 0x8235
+#define GL_R32UI 0x8236
+#define GL_RED_INTEGER 0x8D94
+#define GL_UNSIGNED_INT 0x1405
+#define LEGACY(X)                                                                                            \
+    X(GLenum, GetError, void)                                                                                \
+    X(const unsigned char*, GetString, GLenum) X(void, PixelStorei, GLenum, GLint)                           \
+        X(void, GenTextures, GLsizei, GLuint*) X(void, BindTexture, GLenum, GLuint)                          \
+            X(void, TexParameteri, GLenum, GLenum, GLint)                                                    \
+                X(void, GetTexImage, GLenum, GLint, GLenum, GLenum, void*)                                   \
+                    X(void, TexSubImage2D, GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLenum,    \
+                      const void*) X(void, Flush, void) X(void, Finish, void)
+#define FN_LIST(X)                                                                                           \
+    X(void, GenQueries, GLsizei, GLuint*)                                                                    \
+    X(void, DeleteQueries, GLsizei, const GLuint*) X(void, QueryCounter, GLuint, GLenum)                     \
+        X(void, GetQueryObjectui64v, GLuint, GLenum, unsigned long long*) X(GLuint, CreateShader, GLenum)    \
+            X(GLuint, CreateProgram, void) X(void, ShaderSource, GLuint, GLsizei, const char* const*,        \
+                                             const GLint*) X(void, CompileShader, GLuint)                    \
+                X(void, GetShaderiv, GLuint, GLenum, GLint*) X(void, GetShaderInfoLog, GLuint, GLsizei,      \
+                                                               GLsizei*,                                     \
+                                                               char*) X(void, AttachShader, GLuint, GLuint)  \
+                    X(void, LinkProgram, GLuint) X(void, GetProgramiv, GLuint, GLenum, GLint*)               \
+                        X(void, GetProgramInfoLog, GLuint, GLsizei, GLsizei*,                                \
+                          char*) X(void, DeleteShader, GLuint) X(void, UseProgram, GLuint)                   \
+                            X(void, GenBuffers, GLsizei, GLuint*) X(void, BindBuffer, GLenum, GLuint)        \
+                                X(void, BufferData, GLenum, ptrdiff_t, const void*,                          \
+                                  GLenum) X(void, BufferSubData, GLenum, ptrdiff_t, ptrdiff_t,               \
+                                            const void*) X(void, BindBufferBase, GLenum, GLuint,             \
+                                                           GLuint) X(void, DispatchCompute, GLuint, GLuint,  \
+                                                                     GLuint) X(void, MemoryBarrier, GLuint)  \
+                                    X(void, BindImageTexture, GLuint, GLuint, GLint, GLboolean,              \
+                                      GLint, GLenum, GLenum) X(void, ActiveTexture, GLenum)                  \
+                                        X(void, TexStorage2D, GLenum, GLsizei, GLenum, GLsizei, GLsizei)     \
+                                            X(void, TexStorage3D, GLenum, GLsizei, GLenum, GLsizei, GLsizei, \
+                                              GLsizei) X(void, TexSubImage3D, GLenum, GLint, GLint, GLint,   \
+                                                         GLint, GLsizei, GLsizei, GLsizei, GLenum, GLenum,   \
+                                                         const void*) X(void, GenerateMipmap, GLenum)        \
+                                                X(GLint, GetUniformLocation, GLuint,                         \
+                                                  const char*) X(void, Uniform1i, GLint, GLint)              \
+                                                    X(void, GetIntegerv, GLenum,                             \
+                                                      GLint*) X(void, GetInteger64v, GLenum, std::int64_t*)  \
+                                                        X(void, DeleteTextures, GLsizei, const GLuint*)      \
+                                                            X(void, DeleteBuffers, GLsizei, const GLuint*)   \
+                                                                X(void, DeleteProgram, GLuint)               \
+                                                                    X(void, ClearTexImage, GLuint, GLint,    \
+                                                                      GLenum, GLenum, const void*)
+#define DECL(R, N, ...)                                                                                      \
+    using N##Type = R(APIENTRY*)(__VA_ARGS__);                                                               \
+    inline N##Type gl##N = nullptr;
+LEGACY(DECL)
+FN_LIST(DECL)
+#undef DECL
+
+struct Unique {
+    Unique() = default;
+    Unique(const Unique&) = delete;
+    Unique& operator=(const Unique&) = delete;
+};
+class Context : Unique {
+#ifdef _WIN32
+    HWND window = nullptr;
+    HDC dc = nullptr;
+    HGLRC handle = nullptr;
+#else
+    void* display = nullptr;
+    void* handle = nullptr;
+#endif
+    void open();
+
+  public:
+    Context() = default;
+    void initialize();
+    ~Context();
+    std::string renderer, version;
+    int maxTexture = 0, maxLayers = 0;
+};
+std::filesystem::path binaryRoot();
+void check(const std::string& stage);
+struct Program : Unique {
+    GLuint id = 0;
+    void compile(const std::filesystem::path& dir, std::initializer_list<const char*> names,
+                 const std::string& defines = "");
+    void use() const { glUseProgram(id); }
+    ~Program() {
+        if (id)
+            glDeleteProgram(id);
+    }
+};
+struct Buffer : Unique {
+    GLuint id = 0;
+    size_t capacity = 0;
+    void put(int slot, const void* data, size_t n, bool orphan = false);
+    template <class T> void upload(int slot, const std::vector<T>& data, bool orphan = false) {
+        put(slot, data.data(), data.size() * sizeof(T), orphan);
+    }
+    ~Buffer() {
+        if (id)
+            glDeleteBuffers(1, &id);
+    }
+};
+struct Texture : Unique {
+    GLuint id = 0;
+    int w = 0, h = 0;
+    GLenum format = GL_RGBA8, target = GL_TEXTURE_2D;
+    void unit(int i) const {
+        glActiveTexture(GL_TEXTURE0 + i);
+        glBindTexture(target, id);
+    }
+    void make(int i, int w, int h, GLenum format, int layers = 0, bool mipmaps = false);
+    void image(int slot, GLenum access = GL_WRITE_ONLY) const {
+        glBindImageTexture(slot, id, 0, false, 0, access, format);
+    }
+    void read(void* pixels, GLenum fmt = GL_RGBA, GLenum type = GL_UNSIGNED_BYTE) const {
+        unit(15);
+        glGetTexImage(target, 0, fmt, type, pixels);
+    }
+    ~Texture() {
+        if (id)
+            glDeleteTextures(1, &id);
+    }
+};
+inline void dispatch(int w, int h) {
+    glDispatchCompute((w + 7) / 8, (h + 7) / 8, 1);
+    glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT |
+                    GL_TEXTURE_UPDATE_BARRIER_BIT);
+}
+} // namespace forge::gl

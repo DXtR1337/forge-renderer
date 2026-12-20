@@ -1,0 +1,35 @@
+# A tiny Y-up studio example. No external material library.
+o Beacon
+v 0 1.4 0
+v 1 0 0
+v 0 0 1
+v -1 0 0
+v 0 0 -1
+v 0 -0.75 0
+v 0 1.73 0
+v 0.13 1.55 0
+v 0 1.55 0.13
+v -0.13 1.55 0
+v 0 1.55 -0.13
+v 0 1.42 0
+usemtl gold
+f 1 3 2
+f 1 5 4
+usemtl onyx
+f 1 2 5
+f 1 4 3
+usemtl silver
+f 6 2 3
+f 6 4 5
+usemtl copper
+f 6 5 2
+f 6 3 4
+usemtl light
+f 7 9 8
+f 7 10 9
+f 7 11 10
+f 7 8 11
+f 12 8 9
+f 12 9 10
+f 12 10 11
+f 12 11 8

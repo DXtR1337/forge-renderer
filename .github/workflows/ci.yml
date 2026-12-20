@@ -1,0 +1,48 @@
+name: Build and verify
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            gpu_tests: "ON"
+          - os: windows-2022
+            gpu_tests: "OFF"
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 18
+    env:
+      LIBGL_ALWAYS_SOFTWARE: "1"
+      LP_NUM_THREADS: "2"
+      EGL_PLATFORM: surfaceless
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install software OpenGL
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libegl1 libegl-mesa0 libgl1-mesa-dri
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DFORGE_GPU_TESTS=${{ matrix.gpu_tests }}
+      - name: Compile
+        run: cmake --build build --config Release --parallel 2
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
+      - name: Install into a clean directory
+        run: cmake --install build --config Release --prefix package
+      - name: Verify the relocated binary and shader search path
+        if: runner.os == 'Linux'
+        run: package/forge render --scene meridian --width 97 --height 61 --spp 2 --audit --out smoke.png
+      - name: Verify Windows CLI
+        if: runner.os == 'Windows'
+        run: ./package/forge.exe --help

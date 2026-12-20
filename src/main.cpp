@@ -1,0 +1,392 @@
+#include "renderer.hpp"
+#include "gl.hpp"
+#include "image.hpp"
+#include <charconv>
+#include <chrono>
+#include <fstream>
+#include <iostream>
+#include <sstream>
+#include <iomanip>
+#include <set>
+#include <limits>
+#ifdef _WIN32
+#include <io.h>
+#include <fcntl.h>
+#endif
+
+namespace forge {
+namespace fs = std::filesystem;
+using std::runtime_error;
+using std::string;
+namespace {
+const char* usage = R"(Forge 0.1.0   |   C++ / OpenGL cinematic renderer
+
+  forge info
+  forge check [--shaders DIR]
+  forge render [--scene meridian|eclipse | --obj FILE | --input FILE] [options]
+  forge export [--scene meridian|eclipse | --obj FILE] --out FILE [options]
+
+Scene and motion
+  --width N --height N    Pixel dimensions (default 960 by 540)
+  --spp N                  Paths per pixel, 1..4096 (default 16)
+  --shutter N              Temporal phases, odd 1..9, at most spp (default 1)
+  --exposure N             Fraction of one frame, 0..1 (default 0.5)
+  --frames N --start N     Frame count and first frame index (default 1 and 0)
+  --fps N                  Time base of procedural animation (default 24)
+  --up y|z                 Input OBJ up axis (default y)
+  --effect none|horizon|embers|jet  Volume or lens effect for a scene stream
+
+Rendering
+  --path reference|packed|tiles    Traversal mode (default packed)
+  --tile 2|4|8             Primary-ray tile edge, for tiles only (default 4)
+  --batch N                Samples per compute dispatch, 1..16 (default 1)
+  --local-stack            Profile the older per-call BVH stack in packed modes
+  --rows N                 Dispatch height, multiple of 8 or 0 for automatic
+  --filter guided|off|oidn|cuda    Denoising pass (default guided)
+  --oidn-lib FILE          Absolute path to a trusted OIDN 2 library
+  --sequence               Stratify the first material choice
+  --no-detail              Disable optional wet surface and textile detail
+  --quick-edges            Skip the slower edge retest (may miss seams)
+  --shaders DIR            Read all shaders from this directory
+  --audit                  Also read back and validate HDR signal on CPU
+
+Output
+  --out FILE               PNG or raw .rgba, '-' for packed RGBA8 stdout
+  --pfm FILE               Scene-linear RGB before denoising and the film curve
+  --sums FILE              Raw RGBA32F sums for regression tests
+  --stats FILE             Per-frame CSV timings
+  --discard                Render and read back pixels without saving an image
+  --force                  Allow overwriting existing output files
+
+The default image is forge.png. A sequence appends -000000 before the extension.
+Use --input - to stream binary scene records from stdin. Diagnostics go to stderr.
+)";
+int integer(const string& s, int lo, int hi, const string& name) {
+    int n = 0;
+    auto parsed = std::from_chars(s.data(), s.data() + s.size(), n);
+    if (parsed.ec != std::errc{} || parsed.ptr != s.data() + s.size() || n < lo || n > hi)
+        throw runtime_error("Expected " + name + " in [" + std::to_string(lo) + ", " + std::to_string(hi) +
+                            "]");
+    return n;
+}
+struct Command {
+    Options o;
+    string action, scene = "meridian", filter = "guided", mode = "packed", up = "y", effect;
+    fs::path out, input, obj, pfm, stats, sums;
+    bool discard = false, force = false, sceneFlag = false;
+};
+Command parse(const std::vector<string>& args) {
+    Command c;
+    c.action = args.at(1);
+    if (c.action != "render" && c.action != "export" && c.action != "check" && c.action != "info")
+        throw runtime_error("Unknown command. Run forge --help");
+    auto& o = c.o;
+    o.shaders = gl::binaryRoot() / "shaders";
+    std::set<string> seen;
+    for (size_t i = 2; i < args.size(); ++i) {
+        string key = args[i];
+        if (!seen.insert(key).second)
+            throw runtime_error("Duplicate option " + key);
+        auto value = [&]() -> const string& {
+            if (++i == args.size() || args[i].empty() || args[i].rfind("--", 0) == 0)
+                throw runtime_error("Missing value for " + key);
+            return args[i];
+        };
+        auto number = [&](int a, int b) { return integer(value(), a, b, key); };
+        if (key == "--shaders" && c.action != "info")
+            o.shaders = fs::u8path(value());
+        else if (c.action == "info" || c.action == "check")
+            throw runtime_error("Unexpected option " + key);
+        else if (key == "--scene") {
+            c.scene = value();
+            c.sceneFlag = true;
+        } else if (key == "--obj")
+            c.obj = fs::u8path(value());
+        else if (key == "--up")
+            c.up = value();
+        else if (key == "--shutter")
+            o.shutter = number(1, 9);
+        else if (key == "--frames")
+            o.frames = number(1, 1000000);
+        else if (key == "--start")
+            o.start = number(0, 1000000000);
+        else if (key == "--fps")
+            o.fps = number(1, 1000);
+        else if (key == "--exposure") {
+            string s = value();
+            std::istringstream input(s);
+            if (!(input >> o.exposureTime) || !input.eof() || !std::isfinite(o.exposureTime) ||
+                o.exposureTime < 0 || o.exposureTime > 1)
+                throw runtime_error("Expected --exposure in [0, 1]");
+        } else if (key == "--out")
+            c.out = fs::u8path(value());
+        else if (key == "--force")
+            c.force = true;
+        else if (c.action == "export")
+            throw runtime_error("Unexpected export option " + key);
+        else if (key == "--width")
+            o.width = number(1, 16384);
+        else if (key == "--height")
+            o.height = number(1, 16384);
+        else if (key == "--spp")
+            o.spp = number(1, 4096);
+        else if (key == "--batch")
+            o.batch = number(1, 16);
+        else if (key == "--rows")
+            o.rows = number(0, 16384);
+        else if (key == "--tile")
+            o.tile = number(2, 8);
+        else if (key == "--input")
+            c.input = fs::u8path(value());
+        else if (key == "--effect")
+            c.effect = value();
+        else if (key == "--oidn-lib")
+            o.oidn = fs::u8path(value());
+        else if (key == "--filter")
+            c.filter = value();
+        else if (key == "--path")
+            c.mode = value();
+        else if (key == "--pfm")
+            c.pfm = fs::u8path(value());
+        else if (key == "--sums")
+            c.sums = fs::u8path(value());
+        else if (key == "--stats")
+            c.stats = fs::u8path(value());
+        else if (key == "--discard")
+            c.discard = true;
+        else if (key == "--sequence")
+            o.sequence = true;
+        else if (key == "--quick-edges")
+            o.quickEdges = true;
+        else if (key == "--no-detail")
+            o.detail = false;
+        else if (key == "--local-stack")
+            o.localStack = true;
+        else if (key == "--audit")
+            o.audit = true;
+        else
+            throw runtime_error("Unknown option " + key);
+    }
+    if (c.action == "check" || c.action == "info")
+        return c;
+    if (int(!c.input.empty()) + int(!c.obj.empty()) + int(c.sceneFlag) > 1)
+        throw runtime_error("Choose only one scene source");
+    if (c.scene != "meridian" && c.scene != "eclipse")
+        throw runtime_error("Unknown scene " + c.scene);
+    if (c.up != "y" && c.up != "z")
+        throw runtime_error("Expected y or z for --up");
+    if (c.obj.empty() && seen.count("--up"))
+        throw runtime_error("--up requires --obj");
+    if (o.rows % 8 != 0)
+        throw runtime_error("--rows must be a multiple of eight");
+    if (o.tile != 2 && o.tile != 4 && o.tile != 8)
+        throw runtime_error("Choose --tile 2, 4 or 8");
+    if (o.width * o.height > 33554432)
+        throw runtime_error("Maximum frame size is 33554432 pixels");
+    if (o.shutter % 2 == 0 || o.shutter > o.spp)
+        throw runtime_error("Use an odd shutter count no greater than spp");
+    if (c.mode == "reference")
+        o.path = Path::Reference;
+    else if (c.mode == "tiles")
+        o.path = Path::Tiles;
+    else if (c.mode != "packed")
+        throw runtime_error("Unknown path " + c.mode);
+    if (o.localStack && o.path == Path::Reference)
+        throw runtime_error("The reference path already uses a local stack");
+    if (o.path != Path::Tiles && seen.count("--tile"))
+        throw runtime_error("--tile requires --path tiles");
+    if (c.filter == "off")
+        o.denoise = Denoise::Off;
+    else if (c.filter == "oidn")
+        o.denoise = Denoise::OidnCpu;
+    else if (c.filter == "cuda")
+        o.denoise = Denoise::OidnCuda;
+    else if (c.filter != "guided")
+        throw runtime_error("Unknown filter " + c.filter);
+    bool oidn = c.filter == "oidn" || c.filter == "cuda";
+    if (oidn && (!o.oidn.is_absolute() || !fs::is_regular_file(o.oidn)))
+        throw runtime_error("Provide --oidn-lib with an absolute path to the OIDN 2 library");
+    if (!oidn && !o.oidn.empty())
+        throw runtime_error("Choose --filter oidn or --filter cuda to use OIDN");
+    if (!c.effect.empty() && c.input.empty())
+        throw runtime_error("--effect requires --input");
+    if (c.scene == "eclipse" || c.effect == "horizon")
+        o.effect = Effect::Horizon;
+    else if (c.effect == "embers")
+        o.effect = Effect::Embers;
+    else if (c.effect == "jet")
+        o.effect = Effect::Jet;
+    else if (!c.effect.empty() && c.effect != "none")
+        throw runtime_error("Unknown effect " + c.effect);
+    if (c.action == "export") {
+        if (c.out.empty())
+            throw runtime_error("Set --out scene.forge or --out -");
+    } else {
+        if (c.discard && !c.out.empty())
+            throw runtime_error("Choose --discard or --out");
+        if (!c.discard && c.out.empty())
+            c.out = "forge.png";
+        if (!c.discard && c.out != "-" && c.out.extension() != ".png" && c.out.extension() != ".rgba")
+            throw runtime_error("Use --out file.png, file.rgba or -");
+        if (!c.pfm.empty() && c.pfm.extension() != ".pfm")
+            throw runtime_error("Expected .pfm extension");
+        if (!c.sums.empty() && c.sums.extension() != ".f32")
+            throw runtime_error("Expected .f32 extension");
+        if (!c.stats.empty() && c.stats.extension() != ".csv")
+            throw runtime_error("Expected .csv extension");
+    }
+    return c;
+}
+void checkDestination(const fs::path& path, const Command& c) {
+    if (path == "-" || path.empty())
+        return;
+    if (fs::exists(path)) {
+        if (!fs::is_regular_file(path) || !c.force)
+            throw runtime_error("Refusing to overwrite " + path.u8string() +
+                                " (use --force for existing files)");
+        for (auto& input : {c.obj, c.input, c.o.oidn})
+            if (!input.empty() && input != "-" && fs::equivalent(path, input))
+                throw runtime_error("Output is also an input");
+    }
+    if (path.has_parent_path() && !fs::is_directory(path.parent_path()))
+        throw runtime_error("Missing directory " + path.parent_path().u8string());
+}
+template <class F> void save(const fs::path& path, F write) {
+    if (path.empty())
+        return;
+    if (path == "-") {
+        write(std::cout);
+        std::cout.flush();
+        if (!std::cout)
+            throw runtime_error("Output stream closed");
+        return;
+    }
+    std::ofstream file(path, std::ios::binary);
+    if (!file)
+        throw runtime_error("Cannot open " + path.u8string());
+    write(file);
+    file.close();
+    if (!file)
+        throw runtime_error("Write failed for " + path.u8string());
+}
+int run(const std::vector<string>& args) {
+    if (args.size() < 2 || args[1] == "help" || args[1] == "--help" || args[1] == "-h") {
+        std::cout << usage;
+        return 0;
+    }
+    if (args[1] == "--version") {
+        std::cout << "Forge 0.1.0\n";
+        return 0;
+    }
+    const Command c = parse(args);
+    const auto& o = c.o;
+    if (c.action == "info") {
+        gl::Context ctx;
+        ctx.initialize();
+        return 0;
+    }
+    if (c.action == "check") {
+        checkShaders(o.shaders);
+        return 0;
+    }
+#ifdef _WIN32
+    if (c.input == "-")
+        _setmode(_fileno(stdin), _O_BINARY);
+    if (c.out == "-")
+        _setmode(_fileno(stdout), _O_BINARY);
+#endif
+    if (c.action == "export")
+        checkDestination(c.out, c);
+    else {
+        checkDestination(c.stats, c);
+        for (int j = 0; j < o.frames; j++) {
+            for (auto& path : {c.out, c.pfm, c.sums})
+                checkDestination(framePath(path, o.start + j, o.frames), c);
+        }
+    }
+    std::ifstream input;
+    World world;
+    if (!c.input.empty()) {
+        if (c.input != "-") {
+            input.open(c.input, std::ios::binary);
+            if (!input)
+                throw runtime_error("Cannot open scene stream");
+        }
+        world = readStream(c.input == "-" ? std::cin : input);
+    } else if (!c.obj.empty()) {
+        input.open(c.obj);
+        if (!input)
+            throw runtime_error("Cannot open OBJ");
+        world = studio(readObj(input, c.up == "y"));
+    } else
+        world = c.scene == "meridian" ? meridian() : eclipse();
+    if (c.action == "export") {
+        save(c.out, [&](std::ostream& out) {
+            writeWorld(out, world);
+            for (int j = 0; j < o.frames; ++j)
+                for (int sub = 0; sub < o.shutter; ++sub) {
+                    Pose p;
+                    world.animate(p, shutterTime(sub, o.shutter, o.start + j, o.exposureTime) / o.fps);
+                    validateMesh(p.moving, world.materials.size());
+                    writePose(out, p);
+                }
+        });
+        return 0;
+    }
+    std::ofstream stats;
+    if (!c.stats.empty()) {
+        stats.open(c.stats);
+        if (!stats)
+            throw runtime_error("Cannot open metrics file");
+        stats << "frame,width,height,spp,shutter,path,tile,batch,rows,filter,cpu_pose_ms,gpu_trace_ms,gpu_"
+                 "post_ms,frame_ms,write_ms,stack\n";
+    }
+    if (o.spp % o.shutter != 0)
+        std::cerr << "Note: shutter phases get unequal sample counts. For equal weights, use a multiple of "
+                  << o.shutter << " spp.\n";
+    render(world, o, !c.pfm.empty() || !c.sums.empty() || o.audit, [&](const Result& r) {
+        auto t = std::chrono::steady_clock::now();
+        save(framePath(c.out, r.index, o.frames), [&](std::ostream& out) {
+            if (c.out.extension() == ".png")
+                writePng(out, o.width, o.height, r.rgba);
+            else
+                writeRgba(out, r.rgba);
+        });
+        save(framePath(c.pfm, r.index, o.frames),
+             [&](std::ostream& out) { writePfm(out, o.width, o.height, r.accum, o.spp); });
+        save(framePath(c.sums, r.index, o.frames), [&](std::ostream& out) { writeFloat(out, r.accum); });
+        double writeMs =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
+        if (stats.is_open()) {
+            stats << std::fixed << std::setprecision(6) << r.index << ',' << o.width << ',' << o.height << ','
+                  << o.spp << ',' << o.shutter << ',' << c.mode << ',' << (o.path == Path::Tiles ? o.tile : 0)
+                  << ',' << o.batch << ',' << o.rows << ',' << c.filter << ',' << r.cpuMs << ',' << r.rayMs
+                  << ',' << r.postMs << ',' << r.elapsedMs << ',' << writeMs << ','
+                  << (o.localStack || o.path == Path::Reference ? "call" : "invocation") << '\n';
+            stats.flush();
+            if (!stats)
+                throw runtime_error("Metrics write failed");
+        }
+        std::cerr << std::fixed << std::setprecision(2) << "Frame " << r.index << " | GPU trace " << r.rayMs
+                  << " ms | post " << r.postMs << " ms | ready " << r.elapsedMs << " ms | write " << writeMs
+                  << " ms\n";
+    });
+    return 0;
+}
+} // namespace
+} // namespace forge
+#ifdef _WIN32
+int wmain(int argc, wchar_t** argv) {
+#else
+int main(int argc, char** argv) {
+#endif
+    try {
+        std::vector<std::string> args;
+        for (int j = 0; j < argc; ++j)
+            args.push_back(std::filesystem::path(argv[j]).u8string());
+        return forge::run(args);
+    } catch (const std::exception& e) {
+        std::cerr << "Forge: " << e.what() << '\n';
+        return 1;
+    }
+}

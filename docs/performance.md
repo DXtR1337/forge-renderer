@@ -56,6 +56,8 @@ To isolate the stack change, compare `packed-local` to `packed`. To isolate the 
 
 ## Tuning another scene
 
+The [per-frame JSON counters](telemetry.md) separate moving BVH preparation, uploads, fence waits, dispatch counts and blocking readback.
+
 Keep the same samples, shutter and filter. Try `--modes reference,packed,tiles2,tiles4,tiles8`. A tile that covers many small triangles can require a second traversal. Larger tiles can cost more on geometry with fine detail or a large defocus blur. Append `:2` or `:4` to a mode to test multiple sequential samples per dispatch. For example, `packed:4` runs four paths per invocation when a shutter phase has enough samples left.
 
 For a custom scene use `forge render --stats times.csv`. First render a short range with `--sums` and `--out` to check raw and display outputs on the same driver. Then use `--discard` for the timing pass. To include disk or encoder overhead, time the actual export command separately.

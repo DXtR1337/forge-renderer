@@ -39,7 +39,9 @@ Scene and motion
 Rendering
   --path reference|packed|tiles    Traversal mode (default packed)
   --tile 2|4|8             Primary-ray tile edge, for tiles only (default 4)
-  --batch N                Samples per compute dispatch, 1..16 (default 1)
+  --batch N|auto           Samples per compute dispatch, 1..16 or bounded auto (default 1)
+  --upload driver|ring     Dynamic buffers or three persistent slots (default driver)
+  --flush phase            Flush once per phase instead of after every strip
   --local-stack            Profile the older per-call BVH stack in packed modes
   --rows N                 Dispatch height, multiple of 8 or 0 for automatic
   --filter guided|off|oidn|cuda    Denoising pass (default guided)
@@ -55,6 +57,7 @@ Output
   --pfm FILE               Scene-linear RGB before denoising and the film curve
   --sums FILE              Raw RGBA32F sums for regression tests
   --stats FILE             Per-frame CSV timings
+  --stats-json FILE        JSON timings, pose bytes and dispatch counters
   --discard                Render and read back pixels without saving an image
   --force                  Allow overwriting existing output files
 
@@ -72,7 +75,7 @@ int integer(const string& s, int lo, int hi, const string& name) {
 struct Command {
     Options o;
     string action, scene = "meridian", filter = "guided", mode = "packed", up = "y", effect;
-    fs::path out, input, obj, pfm, stats, sums;
+    fs::path out, input, obj, pfm, stats, sums, json;
     bool discard = false, force = false, sceneFlag = false;
 };
 Command parse(const std::vector<string>& args) {
@@ -81,6 +84,7 @@ Command parse(const std::vector<string>& args) {
     if (c.action != "render" && c.action != "export" && c.action != "check" && c.action != "info")
         throw runtime_error("Unknown command. Run forge --help");
     auto& o = c.o;
+    o.consumeAssets = true;
     o.shaders = gl::binaryRoot() / "shaders";
     std::set<string> seen;
     for (size_t i = 2; i < args.size(); ++i) {
@@ -130,9 +134,21 @@ Command parse(const std::vector<string>& args) {
             o.height = number(1, 16384);
         else if (key == "--spp")
             o.spp = number(1, 4096);
-        else if (key == "--batch")
-            o.batch = number(1, 16);
-        else if (key == "--rows")
+        else if (key == "--batch") {
+            const string& batch = value();
+            o.autoBatch = batch == "auto";
+            if (!o.autoBatch)
+                o.batch = integer(batch, 1, 16, key);
+        } else if (key == "--upload") {
+            const string& upload = value();
+            if (upload != "driver" && upload != "ring")
+                throw runtime_error("Expected --upload driver or ring");
+            o.ring = upload == "ring";
+        } else if (key == "--flush") {
+            if (value() != "phase")
+                throw runtime_error("Expected --flush phase");
+            o.phaseFlush = true;
+        } else if (key == "--rows")
             o.rows = number(0, 16384);
         else if (key == "--tile")
             o.tile = number(2, 8);
@@ -152,6 +168,8 @@ Command parse(const std::vector<string>& args) {
             c.sums = fs::u8path(value());
         else if (key == "--stats")
             c.stats = fs::u8path(value());
+        else if (key == "--stats-json")
+            c.json = fs::u8path(value());
         else if (key == "--discard")
             c.discard = true;
         else if (key == "--sequence")
@@ -234,6 +252,8 @@ Command parse(const std::vector<string>& args) {
             throw runtime_error("Expected .f32 extension");
         if (!c.stats.empty() && c.stats.extension() != ".csv")
             throw runtime_error("Expected .csv extension");
+        if (!c.json.empty() && c.json.extension() != ".json")
+            throw runtime_error("Expected .json extension");
     }
     return c;
 }
@@ -269,6 +289,74 @@ template <class F> void save(const fs::path& path, F write) {
     if (!file)
         throw runtime_error("Write failed for " + path.u8string());
 }
+// The only driver-controlled strings in the report are the device and GL version.
+// Keep the document valid even when a driver supplies quotes or non-ASCII bytes.
+string jsonText(const string& s) {
+    std::ostringstream q;
+    q << '"';
+    for (unsigned char ch : s) {
+        if (ch == '"' || ch == '\\')
+            q << '\\' << char(ch);
+        else if (ch >= 32 && ch < 127)
+            q << char(ch);
+        else
+            q << "\\u00" << std::hex << std::setfill('0') << std::setw(2) << int(ch);
+    }
+    q << '"';
+    return q.str();
+}
+class Report {
+    std::ofstream out;
+    int count = 0;
+    bool closed = false;
+    void finish(bool complete) {
+        if (!out.is_open() || closed)
+            return;
+        out << "\n],\"written\":" << count << ",\"complete\":" << (complete ? "true" : "false") << "}\n";
+        closed = true;
+        out.close();
+    }
+
+  public:
+    explicit Report(const Command& c) {
+        if (c.json.empty())
+            return;
+        out.open(c.json);
+        if (!out)
+            throw runtime_error("Cannot open JSON report");
+        const auto& o = c.o;
+        out << std::fixed << std::setprecision(6) << "{\"format\":1,\"width\":" << o.width
+            << ",\"height\":" << o.height << ",\"spp\":" << o.spp << ",\"shutter\":" << o.shutter
+            << ",\"start\":" << o.start << ",\"requested\":" << o.frames << ",\"path\":" << jsonText(c.mode)
+            << ",\"tile\":" << (o.path == Path::Tiles ? o.tile : 0) << ",\"filter\":" << jsonText(c.filter)
+            << ",\"upload\":\"" << (o.ring ? "ring" : "driver") << "\",\"flush\":\""
+            << (o.phaseFlush ? "phase" : "default") << "\",\"frames\":[";
+    }
+    void frame(const Result& r, double writeMs) {
+        if (!out.is_open())
+            return;
+        out << (count ? ",\n" : "\n") << "{\"frame\":" << r.index << ",\"renderer\":" << jsonText(r.renderer)
+            << ",\"driver\":" << jsonText(r.driver) << ",\"batch\":" << r.batch << ",\"rows\":" << r.rows
+            << ",\"dispatches\":" << r.launches << ",\"flushes\":" << r.flushes
+            << ",\"pose_triangles\":" << r.triangles << ",\"pose_nodes\":" << r.nodes
+            << ",\"pose_bytes\":" << r.uploaded << ",\"buffer_bytes\":" << r.reserved
+            << ",\"cpu_pose_ms\":" << r.cpuMs << ",\"cpu_build_ms\":" << r.buildMs
+            << ",\"upload_ms\":" << r.uploadMs << ",\"waits\":" << r.waits
+            << ",\"fence_wait_ms\":" << r.fenceMs << ",\"gpu_trace_ms\":" << r.rayMs
+            << ",\"gpu_post_ms\":" << r.postMs << ",\"readback_ms\":" << r.readMs
+            << ",\"frame_ms\":" << r.elapsedMs << ",\"write_ms\":" << writeMs << '}';
+        ++count;
+        out.flush();
+        if (!out)
+            throw runtime_error("JSON report write failed");
+    }
+    void close() {
+        finish(true);
+        if (out.fail())
+            throw runtime_error("Could not finalize JSON report");
+    }
+    ~Report() { finish(false); }
+};
 int run(const std::vector<string>& args) {
     if (args.size() < 2 || args[1] == "help" || args[1] == "--help" || args[1] == "-h") {
         std::cout << usage;
@@ -299,6 +387,7 @@ int run(const std::vector<string>& args) {
         checkDestination(c.out, c);
     else {
         checkDestination(c.stats, c);
+        checkDestination(c.json, c);
         for (int j = 0; j < o.frames; j++) {
             for (auto& path : {c.out, c.pfm, c.sums})
                 checkDestination(framePath(path, o.start + j, o.frames), c);
@@ -333,6 +422,7 @@ int run(const std::vector<string>& args) {
         });
         return 0;
     }
+    Report report(c);
     std::ofstream stats;
     if (!c.stats.empty()) {
         stats.open(c.stats);
@@ -357,12 +447,13 @@ int run(const std::vector<string>& args) {
         save(framePath(c.sums, r.index, o.frames), [&](std::ostream& out) { writeFloat(out, r.accum); });
         double writeMs =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
+        report.frame(r, writeMs);
         if (stats.is_open()) {
             stats << std::fixed << std::setprecision(6) << r.index << ',' << o.width << ',' << o.height << ','
                   << o.spp << ',' << o.shutter << ',' << c.mode << ',' << (o.path == Path::Tiles ? o.tile : 0)
-                  << ',' << o.batch << ',' << o.rows << ',' << c.filter << ',' << r.cpuMs << ',' << r.rayMs
-                  << ',' << r.postMs << ',' << r.elapsedMs << ',' << writeMs << ','
-                  << (o.localStack || o.path == Path::Reference ? "call" : "invocation") << '\n';
+                  << ',' << (o.autoBatch ? r.batch : o.batch) << ',' << o.rows << ',' << c.filter << ','
+                  << r.cpuMs << ',' << r.rayMs << ',' << r.postMs << ',' << r.elapsedMs << ',' << writeMs
+                  << ',' << (o.localStack || o.path == Path::Reference ? "call" : "invocation") << '\n';
             stats.flush();
             if (!stats)
                 throw runtime_error("Metrics write failed");
@@ -371,6 +462,7 @@ int run(const std::vector<string>& args) {
                   << " ms | post " << r.postMs << " ms | ready " << r.elapsedMs << " ms | write " << writeMs
                   << " ms\n";
     });
+    report.close();
     return 0;
 }
 } // namespace

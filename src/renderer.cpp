@@ -22,6 +22,20 @@ struct GpuMesh {
         check("BVH upload");
     }
 };
+struct UploadSlot : Unique {
+    MappedBuffer nodes, triangles, attributes, stage;
+    Fence ready;
+    size_t reserved() const {
+        return nodes.capacity + triangles.capacity + attributes.capacity + stage.capacity;
+    }
+    void publish(const Hierarchy& h, const Stage& s) {
+        nodes.upload(3, h.nodes);
+        triangles.upload(4, h.triangles);
+        attributes.upload(5, h.attrib);
+        stage.publish(7, &s, sizeof(Stage));
+        check("mapped pose upload");
+    }
+};
 struct Timestamps : Unique {
     GLuint q[20]{};
     Timestamps() { glGenQueries(20, q); }
@@ -73,7 +87,7 @@ struct Programs {
         develop.compile(o.shaders, {"develop.glsl"});
     }
 };
-void uploadTextures(const Context& context, World& world, Texture* banks) {
+void uploadTextures(const Context& context, World& world, Texture* banks, bool consume) {
     for (int i = 0; i < 6; i++) {
         auto& v = world.textures[i];
         const int count = int(v.size());
@@ -89,6 +103,8 @@ void uploadTextures(const Context& context, World& world, Texture* banks) {
         if (count)
             glGenerateMipmap(GL_TEXTURE_2D_ARRAY);
         check("texture bank " + std::to_string(i));
+        if (consume)
+            std::vector<std::vector<u8>>().swap(v);
     }
 }
 void uniform(GLuint program, const char* name, int value) {
@@ -143,13 +159,16 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
     if (external)
         denoiser = std::make_unique<Denoiser>(o);
     Texture banks[6];
-    uploadTextures(context, world, banks);
+    uploadTextures(context, world, banks, o.consumeAssets);
     Buffer materials, stage;
     materials.upload(6, world.materials);
     GpuMesh fixed, moving;
     {
         Hierarchy h0;
         h0.build(world.fixed, world.materials, packed);
+        h0.releaseScratch();
+        if (o.consumeAssets)
+            world.fixed = Mesh{};
         fixed.upload(h0, 0, false);
         std::cerr << "Static triangles " << h0.triangles.size() << " | nodes " << h0.nodes.size()
                   << " | depth " << h0.maxDepth << "\n";
@@ -167,8 +186,16 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
     faults.make(14, 1, 1, GL_R32UI);
     faults.image(4, GL_READ_WRITE);
     const int rows = o.rows ? o.rows : (w > 1152 ? 272 : h);
+    // Restrict work per dispatch on large frames. Auto never combines different shutter poses.
+    const int batch = o.autoBatch ? std::clamp(2097152 / (w * std::min(h, rows)), 1, 8) : o.batch;
+    std::array<UploadSlot, 3> slots;
+    size_t cursor = 0;
     Timestamps timer;
     Result r;
+    r.renderer = context.renderer;
+    r.driver = context.version;
+    r.rows = std::min(h, rows);
+    r.batch = std::min(batch, (o.spp + o.shutter - 1) / o.shutter);
     r.rgba.resize(size_t(w) * h * 4);
     if (retainHdr)
         r.accum.resize(r.rgba.size());
@@ -178,7 +205,9 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
     for (int frame = 0; frame < o.frames; ++frame) {
         auto t = Clock::now();
         r.index = o.start + frame;
-        r.cpuMs = 0;
+        r.cpuMs = r.buildMs = r.uploadMs = r.fenceMs = r.readMs = 0;
+        r.uploaded = r.reserved = r.triangles = r.nodes = 0;
+        r.launches = r.flushes = r.waits = 0;
         glClearTexImage(faults.id, 0, GL_RED_INTEGER, GL_UNSIGNED_INT, nullptr);
         accum.image(0, GL_READ_WRITE);
         info.image(1, external ? GL_READ_WRITE : GL_WRITE_ONLY);
@@ -194,10 +223,27 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
             validateStage(pose.stage);
             if (sub == 0)
                 center = pose.stage;
+            auto build = Clock::now();
             live.build(pose.moving, world.materials, packed);
+            r.buildMs += elapsed(build);
             r.cpuMs += elapsed(prep);
-            moving.upload(live, 3, packed);
-            stage.put(7, &pose.stage, sizeof(Stage), packed);
+            r.triangles += live.triangles.size();
+            r.nodes += live.nodes.size();
+            r.uploaded += live.nodes.size() * sizeof(Node) +
+                          live.triangles.size() * (sizeof(Tri) + sizeof(Data)) + sizeof(Stage);
+            auto transfer = Clock::now();
+            auto& current = slots[cursor];
+            if (o.ring) {
+                if (current.ready.acquire()) {
+                    r.fenceMs += elapsed(transfer);
+                    ++r.waits;
+                }
+                current.publish(live, pose.stage);
+            } else {
+                moving.upload(live, 3, packed);
+                stage.put(7, &pose.stage, sizeof(Stage), packed);
+            }
+            r.uploadMs += elapsed(transfer);
             timer.stamp(2 * sub);
             if (programs.beam.id) {
                 programs.beam.use();
@@ -212,20 +258,29 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
             const int begin = nextSample;
             const int end = begin + shutterSamples(sub, o.shutter, o.spp);
             nextSample = end;
-            for (int j = begin; j < end; j += o.batch) {
+            for (int j = begin; j < end; j += batch) {
                 glUniform1i(0, j);
-                glUniform1i(5, std::min(j + o.batch, end));
+                glUniform1i(5, std::min(j + batch, end));
                 for (int y = 0; y < h; y += rows) {
                     glUniform1i(4, y);
                     glDispatchCompute((w + 7) / 8, (std::min(rows, h - y) + 7) / 8, 1);
-                    if (rows < h)
+                    ++r.launches;
+                    if (rows < h && !o.phaseFlush) {
+                        ++r.flushes;
                         glFlush();
+                    }
                 }
                 glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
             }
             timer.stamp(2 * sub + 1);
-            if (o.shutter > 1)
+            if (o.ring) {
+                current.ready.signal();
+                cursor = (cursor + 1) % slots.size();
+            }
+            if (o.shutter > 1 || o.phaseFlush) {
+                ++r.flushes;
                 glFlush();
+            }
         }
         glMemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT | GL_TEXTURE_UPDATE_BARRIER_BIT |
                         GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
@@ -259,13 +314,22 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
         dispatch(w, h);
         timer.stamp(19);
         // Blocking readback is the frame fence. Fetch timestamps only once the work has retired.
+        auto read = Clock::now();
         result.read(r.rgba.data());
         unsigned repaired = 0;
         faults.read(&repaired, GL_RED_INTEGER, GL_UNSIGNED_INT);
         if (repaired)
             throw std::runtime_error("Non-finite samples detected: " + std::to_string(repaired));
         check("frame readback");
+        r.readMs = elapsed(read);
         r.elapsedMs = elapsed(t);
+        if (o.ring) {
+            for (const auto& slot : slots)
+                r.reserved += slot.reserved();
+        } else {
+            r.reserved = moving.nodes.capacity + moving.triangles.capacity + moving.attributes.capacity +
+                         stage.capacity;
+        }
         r.rayMs = 0;
         for (int sub = 0; sub < o.shutter; ++sub)
             r.rayMs += timer.pair(sub * 2);

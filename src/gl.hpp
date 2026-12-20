@@ -15,6 +15,16 @@ using GLsizei = int;
 using GLuint = unsigned;
 using GLenum = unsigned;
 using GLboolean = unsigned char;
+using GLsync = struct SyncHandle*;
+#define GL_MAP_WRITE_BIT 0x0002
+#define GL_MAP_PERSISTENT_BIT 0x0040
+#define GL_MAP_COHERENT_BIT 0x0080
+#define GL_SYNC_GPU_COMMANDS_COMPLETE 0x9117
+#define GL_SYNC_FLUSH_COMMANDS_BIT 0x00000001
+#define GL_ALREADY_SIGNALED 0x911A
+#define GL_TIMEOUT_EXPIRED 0x911B
+#define GL_CONDITION_SATISFIED 0x911C
+#define GL_WAIT_FAILED 0x911D
 #define GL_RENDERER 0x1f01
 #define GL_VERSION 0x1f02
 #define GL_PACK_ALIGNMENT 0x0d05
@@ -70,24 +80,29 @@ using GLboolean = unsigned char;
 #define GL_UNSIGNED_INT 0x1405
 #define LEGACY(X)                                                                                            \
     X(GLenum, GetError, void)                                                                                \
-    X(const unsigned char*, GetString, GLenum) X(void, PixelStorei, GLenum, GLint)                           \
-        X(void, GenTextures, GLsizei, GLuint*) X(void, BindTexture, GLenum, GLuint)                          \
-            X(void, TexParameteri, GLenum, GLenum, GLint)                                                    \
-                X(void, GetTexImage, GLenum, GLint, GLenum, GLenum, void*)                                   \
-                    X(void, TexSubImage2D, GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLenum,    \
-                      const void*) X(void, Flush, void) X(void, Finish, void)
+    X(const unsigned char*, GetString, GLenum)                                                               \
+    X(void, PixelStorei, GLenum, GLint) X(void, GenTextures, GLsizei, GLuint*)                               \
+        X(void, BindTexture, GLenum, GLuint) X(void, TexParameteri, GLenum, GLenum, GLint)                   \
+            X(void, GetTexImage, GLenum, GLint, GLenum, GLenum, void*)                                       \
+                X(void, TexSubImage2D, GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLenum,        \
+                  const void*) X(void, Flush, void) X(void, Finish, void)
 #define FN_LIST(X)                                                                                           \
+    X(void, BufferStorage, GLenum, ptrdiff_t, const void*, unsigned)                                         \
+    X(void*, MapBufferRange, GLenum, ptrdiff_t, ptrdiff_t, unsigned)                                         \
+    X(GLsync, FenceSync, GLenum, unsigned)                                                                   \
+    X(GLenum, ClientWaitSync, GLsync, unsigned, std::uint64_t)                                               \
+    X(void, DeleteSync, GLsync)                                                                              \
     X(void, GenQueries, GLsizei, GLuint*)                                                                    \
-    X(void, DeleteQueries, GLsizei, const GLuint*) X(void, QueryCounter, GLuint, GLenum)                     \
-        X(void, GetQueryObjectui64v, GLuint, GLenum, unsigned long long*) X(GLuint, CreateShader, GLenum)    \
-            X(GLuint, CreateProgram, void) X(void, ShaderSource, GLuint, GLsizei, const char* const*,        \
-                                             const GLint*) X(void, CompileShader, GLuint)                    \
-                X(void, GetShaderiv, GLuint, GLenum, GLint*) X(void, GetShaderInfoLog, GLuint, GLsizei,      \
-                                                               GLsizei*,                                     \
-                                                               char*) X(void, AttachShader, GLuint, GLuint)  \
-                    X(void, LinkProgram, GLuint) X(void, GetProgramiv, GLuint, GLenum, GLint*)               \
-                        X(void, GetProgramInfoLog, GLuint, GLsizei, GLsizei*,                                \
-                          char*) X(void, DeleteShader, GLuint) X(void, UseProgram, GLuint)                   \
+    X(void, DeleteQueries, GLsizei, const GLuint*)                                                           \
+    X(void, QueryCounter, GLuint, GLenum) X(void, GetQueryObjectui64v, GLuint, GLenum, unsigned long long*)  \
+        X(GLuint, CreateShader, GLenum) X(GLuint, CreateProgram, void)                                       \
+            X(void, ShaderSource, GLuint, GLsizei, const char* const*,                                       \
+              const GLint*) X(void, CompileShader, GLuint) X(void, GetShaderiv, GLuint, GLenum, GLint*)      \
+                X(void, GetShaderInfoLog, GLuint, GLsizei, GLsizei*,                                         \
+                  char*) X(void, AttachShader, GLuint, GLuint) X(void, LinkProgram, GLuint)                  \
+                    X(void, GetProgramiv, GLuint, GLenum, GLint*) X(void, GetProgramInfoLog, GLuint,         \
+                                                                    GLsizei, GLsizei*, char*)                \
+                        X(void, DeleteShader, GLuint) X(void, UseProgram, GLuint)                            \
                             X(void, GenBuffers, GLsizei, GLuint*) X(void, BindBuffer, GLenum, GLuint)        \
                                 X(void, BufferData, GLenum, ptrdiff_t, const void*,                          \
                                   GLenum) X(void, BufferSubData, GLenum, ptrdiff_t, ptrdiff_t,               \
@@ -162,6 +177,29 @@ struct Buffer : Unique {
     ~Buffer() {
         if (id)
             glDeleteBuffers(1, &id);
+    }
+};
+// Own one coherently mapped buffer. Its slot fence must retire before publish().
+struct MappedBuffer : Unique {
+    GLuint id = 0;
+    size_t capacity = 0;
+    void* address = nullptr;
+    void publish(int slot, const void* data, size_t n);
+    template <class T> void upload(int slot, const std::vector<T>& data) {
+        publish(slot, data.data(), data.size() * sizeof(T));
+    }
+    ~MappedBuffer() {
+        if (id)
+            glDeleteBuffers(1, &id);
+    }
+};
+struct Fence : Unique {
+    GLsync handle = nullptr;
+    void signal();
+    bool acquire();
+    ~Fence() {
+        if (handle)
+            glDeleteSync(handle);
     }
 };
 struct Texture : Unique {

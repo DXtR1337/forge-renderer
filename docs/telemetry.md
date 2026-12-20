@@ -1,0 +1,36 @@
+# Profiling a moving shot
+
+Use an isolated output directory. The ordinary driver-managed path and one-sample dispatches remain the defaults. The opt-in paths below are experiments.
+
+```sh
+./forge render --scene meridian --width 512 --height 288 --spp 25 --shutter 5 --start 95 --frames 6 --discard --stats-json driver.json
+./forge render --scene meridian --width 512 --height 288 --spp 25 --shutter 5 --start 95 --frames 6 --discard --upload ring --stats-json ring.json
+```
+
+- `--upload ring` keeps three sets of coherent, persistently mapped storage for the moving BVH, triangles, material attributes and camera block. Before reusing a slot, the CPU polls its OpenGL fence and waits only if needed. Growing a buffer retires the old allocation after its fence. A single-phase shot already has a blocking readback per frame, so it has little opportunity to overlap transfers. Three slots can use more memory.
+- `--batch auto` caps a dispatch at eight samples. The budget of 2,097,152 pixel samples per strip selects a batch, rounded down, with at least one sample. The final group of each shutter phase can be shorter. `--batch N` still selects an explicit count.
+- `--flush phase` issues one explicit flush at the end of each shutter phase. The default retains per-strip flushes and, when there is more than one phase, an extra flush at each boundary. Test this separately from batching. A device with a desktop workload may benefit from the smaller submissions.
+- `--stats-json run.json` writes a machine-readable record alongside the optional CSV. Both files have the same overwrite protection as rendered frames. Check `complete` and `written` before consuming a run. A caught render exception leaves a partial report with `complete` set to false. An abrupt process exit can leave incomplete JSON.
+
+## Reading a frame record
+
+The top-level fields cover dimensions, samples, shutter, first frame, requested frame count, traversal mode, tile size, filter, upload and submission settings. Each item in `frames` records the absolute frame index, driver, renderer and the following counters.
+
+| Field | Scope |
+| --- | --- |
+| `cpu_pose_ms` | Read or generate the poses, validate and build all moving hierarchies. |
+| `cpu_build_ms` | Part of `cpu_pose_ms` spent on mesh validation, BVH work and packing records. |
+| `upload_ms` | CPU time in the moving mesh and stage transfers, including explicit slot reuse waits. |
+| `waits`, `fence_wait_ms` | Number of unsignaled first polls and time waiting for those ring slots. The driver path can still block internally. |
+| `gpu_trace_ms`, `gpu_post_ms` | Elapsed GPU timestamp ranges. Other activity can extend them. |
+| `readback_ms` | Wall time from requesting RGBA until the fault counter and image have returned. Includes waiting for earlier GPU commands. |
+| `frame_ms` | Pose preparation through blocking display readback. This excludes optional extra HDR readback and file writing. |
+| `write_ms` | Image encoding and file output in the submission callback. |
+| `pose_triangles`, `pose_nodes`, `pose_bytes` | Moving records summed across shutter phases. The byte count includes one stage block per phase. |
+| `buffer_bytes` | Requested buffer capacities for the moving geometry and stage at the end of the frame. Excludes fixed assets, driver-internal allocations, textures and any separate central-stage restore in ring mode. |
+| `rows`, `batch` | Effective strip height and largest sample group for this frame. |
+| `dispatches`, `flushes` | Trace kernel launches and explicit `glFlush` calls during tracing. These exclude post-processing and driver-internal work. |
+
+Timing ranges can overlap. Adding the columns will double count work. Compare the same camera and shutter phases and verify raw and display buffers on the same device before drawing conclusions. A faster path on one adapter might be slower on another.
+
+See the OpenGL references for [persistent buffer storage](https://registry.khronos.org/OpenGL-Refpages/gl4/html/glBufferStorage.xhtml) and [client fence waits](https://registry.khronos.org/OpenGL-Refpages/gl4/html/glClientWaitSync.xhtml).

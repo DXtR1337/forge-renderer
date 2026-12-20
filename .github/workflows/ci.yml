@@ -1,7 +1,7 @@
 name: Build and verify
 on:
   push:
-    branches: [main]
+    branches: [main, perf/p0]
   pull_request:
 
 permissions:
@@ -52,3 +52,14 @@ jobs:
       - name: Verify Windows CLI
         if: runner.os == 'Windows'
         run: ./package/forge.exe --help
+      - name: Save tested release binary
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: forge-${{ matrix.os }}
+          path: |
+            package/forge
+            package/forge.exe
+            package/shaders
+          if-no-files-found: error
+          retention-days: 7

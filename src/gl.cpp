@@ -238,6 +238,48 @@ void Buffer::put(int slot, const void* data, size_t n, bool orphan) {
         glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, static_cast<ptrdiff_t>(n), data);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, slot, id);
 }
+void MappedBuffer::publish(int slot, const void* data, size_t n) {
+    if (n > static_cast<size_t>(blockLimit))
+        throw runtime_error("Ring buffer exceeds GL_MAX_SHADER_STORAGE_BLOCK_SIZE");
+    if (!id || n > capacity) {
+        if (id)
+            glDeleteBuffers(1, &id);
+        id = 0;
+        capacity = std::max(n, size_t(16));
+        glGenBuffers(1, &id);
+        glBindBuffer(GL_SHADER_STORAGE_BUFFER, id);
+        constexpr unsigned flags = GL_MAP_WRITE_BIT | GL_MAP_PERSISTENT_BIT | GL_MAP_COHERENT_BIT;
+        glBufferStorage(GL_SHADER_STORAGE_BUFFER, static_cast<ptrdiff_t>(capacity), nullptr, flags);
+        check("persistent storage");
+        address = glMapBufferRange(GL_SHADER_STORAGE_BUFFER, 0, static_cast<ptrdiff_t>(capacity), flags);
+        if (!address)
+            throw runtime_error("Persistent mapping failed");
+    }
+    if (n)
+        std::memcpy(address, data, n);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, slot, id);
+}
+void Fence::signal() {
+    if (handle)
+        throw runtime_error("The previous upload is still in use");
+    handle = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+    if (!handle)
+        throw runtime_error("Could not fence an upload");
+}
+bool Fence::acquire() {
+    if (!handle)
+        return false;
+    GLenum state = glClientWaitSync(handle, 0, 0);
+    const bool waited = state == GL_TIMEOUT_EXPIRED;
+    // Flush our own context when blocking. A lost device must not hang the client forever.
+    for (int attempt = 0; state == GL_TIMEOUT_EXPIRED && attempt < 120; ++attempt)
+        state = glClientWaitSync(handle, attempt == 0 ? GL_SYNC_FLUSH_COMMANDS_BIT : 0, 500000000ull);
+    if (state != GL_ALREADY_SIGNALED && state != GL_CONDITION_SATISFIED)
+        throw runtime_error(state == GL_WAIT_FAILED ? "Upload fence failed" : "Upload fence timed out");
+    glDeleteSync(handle);
+    handle = nullptr;
+    return waited;
+}
 void Texture::make(int i, int width, int height, GLenum fmt, int layers, bool mipmaps) {
     w = width;
     h = height;

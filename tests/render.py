@@ -4,6 +4,7 @@
 import array
 import csv
 import hashlib
+import json
 import io
 import math
 import struct
@@ -98,13 +99,43 @@ def check_parity():
     print("Moving camera, HDR and display", hashlib.sha256(ref).hexdigest())
 
 
+def check_uploads():
+    # Five phases force reuse within each frame. Keep phase count and sample order identical.
+    options = ("render", "--width", 97, "--height", 57, "--start", 95,
+               "--frames", 2, "--spp", 23, "--shutter", 5, "--audit", "--out", "-", "--rows", 16)
+    expected = run(*options, "--sums", "driver.f32", "--stats-json", "driver.json")
+    actual = run(*options, "--upload", "ring", "--flush", "phase", "--batch", "auto",
+                 "--stats", "ring.csv", "--stats-json", "ring.json", "--sums", "ring.f32")
+    require(actual == expected, "ring changed RGBA")
+    for frame in ("000095", "000096"):
+        require((work / f"driver-{frame}.f32").read_bytes() == (work / f"ring-{frame}.f32").read_bytes(),
+                "ring changed floating point sums")
+    for name in ("ring", "driver"):
+        info = json.loads((work / (name + ".json")).read_text())
+        require(info["upload"] == name and info["complete"] and info["written"] == 2, name)
+        require([r["frame"] for r in info["frames"]] == [95, 96], "frame indices")
+        for r in info["frames"]:
+            require(r["renderer"] and r["driver"] and r["rows"] == 16, name)
+            require(r["batch"] == (5 if name == "ring" else 1), "step size")
+            require(r["dispatches"] == (20 if name == "ring" else 92), "dispatch count")
+            require(r["flushes"] == (5 if name == "ring" else 97), "flush count")
+            require(r["cpu_pose_ms"] >= r["cpu_build_ms"] > 0, "pose timer")
+            require(r["upload_ms"] >= r["fence_wait_ms"] >= 0, "upload timer")
+            require(r["pose_bytes"] > 0 and r["buffer_bytes"] > 0 and r["pose_triangles"] > 0, "bytes")
+    with (work / "ring.csv").open(newline="") as src:
+        rows = list(csv.DictReader(src))
+    require(len(rows) == 2 and int(rows[1]["batch"]) == 5, "simultaneous CSV and JSON")
+
+
 def check_interchange():
     args = ("render", "--width", 81, "--height", 47, "--spp", 4, "--out", "-", "--audit")
     blob = run("export", "--out", "-", "--scene", "eclipse", "--start", 13)
     expected = run(*args, "--scene", "eclipse", "--start", 13)
     replayed = run(*args, "--input", "-", "--effect", "horizon", "--start", 13, data=blob)
     require(expected == replayed, "scene stream replay changed Eclipse")
-    run(*args, "--input", "-", data=blob[:-1], success=False)
+    run(*args, "--input", "-", "--stats-json", "cut.json", data=blob[:-1], success=False)
+    partial = json.loads((work / "cut.json").read_text())
+    require(not partial["complete"] and partial["written"] == 0, "missing partial report")
     run(*args, "--input", "-", data=b"bad", success=False)
     card = io.BytesIO()
     scene.scene(card, 2, 3)
@@ -114,7 +145,8 @@ def check_interchange():
     for tile in (2, 4, 8):
         result = run(*flags, "--path", "tiles", "--tile", tile, "--rows", 24, data=card.getvalue())
         require(ref == result, f"cutout/glass regression at tile {tile}")
-    test = run(*args, "--obj", ROOT / "examples/beacon.obj")
+    # A missing moving mesh still needs valid empty SSBO bindings.
+    test = run(*args, "--obj", ROOT / "examples/beacon.obj", "--upload", "ring")
     require(len(test) == 81*47*4 and len(set(test[::4])) > 32, "OBJ studio failed")
 
 
@@ -137,6 +169,7 @@ def check_center():
 with tempfile.TemporaryDirectory(prefix="tmp-forge-test-") as directory:
     work = Path(directory)
     check_parity()
+    check_uploads()
     check_interchange()
     check_center()
 print("Render checks passed")

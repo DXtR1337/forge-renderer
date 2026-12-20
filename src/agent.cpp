@@ -15,9 +15,11 @@ constexpr char tool[] = R"tool({
 "name":"forge_film",
 "description":"Make a 3D film. First send project, then omit it. Example {\"project\":{\"scene\":\"meridian\",\"seconds\":2,\"orbit\":[0,80],\"track\":\"core\"}}. Or use {fps,size:[w,h],spp,shutter,shots:[{id,scene,seconds}]}. Scenes: meridian, eclipse, local .obj/.forge/Stage .png. Animate zoom/orbit/roll/focus/ev/light with a value, [from,to] or {to,last:frames}. Edit one shot by id. Null clears a property. plan estimates, scout checks obstructions, preview returns frames, compare + edit shows changed frames before/after, film reuses cache. Ranges are half-open.",
 "inputSchema":{"type":"object","additionalProperties":false,"properties":{
+"meter":{"type":"object","description":"CPU only. {file:'frame.fneg',box:[x,y,w,h],ev:0.4} finds light gains. Or specify a,b. Optional shutter step, 0=center."},
 "action":{"type":"string","enum":["plan","scout","preview","compare","film","save","show","undo"],"default":"plan"},
 "project":{"oneOf":[{"type":"object"},{"type":"string","description":"Project JSON file"}]},
 "edit":{"type":"object","description":"Example {id:'dial',light:{to:0.2,last:12}}"},
+"batch":{"type":"array","maxItems":32,"items":{"type":"object"},"description":"Atomic list of edit/add/drop/order operations, one final action"},
 "add":{"type":"object","description":"Append a shot or reuse e.g. {from:'dial',id:'replay',trim:[108,120],reverse:true}"},
 "drop":{"type":"string","description":"Shot id"},
 "order":{"type":"array","items":{"type":"string"}},
@@ -177,13 +179,32 @@ void order(Json& project, const Json& ids) {
     shots = std::move(next);
 }
 
+void mutate(Json& next, const Json& op, Job& job) {
+    if (op.has("add") || op.has("drop"))
+        splice(next, op);
+    if (op.has("edit"))
+        edit(next, op.at("edit"), job);
+    if (op.has("order"))
+        order(next, op.at("order"));
+    if (next.dump().size() > 1048576u)
+        throw runtime_error("Project exceeds 1 MiB");
+}
+
 struct Session {
     Job config;
     Json project, backup;
     int state = 0;
     explicit Session(Job options) : config(std::move(options)) {}
     Json call(const Json& args) {
-        args.only("request", {"action", "project", "edit", "add", "drop", "order", "only", "draft", "range"});
+        if (args.has("meter")) {
+            args.only("request", {"meter"});
+            return meter(args.at("meter"), config.root);
+        }
+        bool batch = args.has("batch");
+        if (batch)
+            args.only("request", {"action", "project", "batch", "only", "draft", "range"});
+        else
+            args.only("request", {"action", "project", "edit", "add", "drop", "order", "only", "draft", "range"});
         Job job = config;
         job.mode = args.get("action", "plan");
         if (job.mode != "plan" && job.mode != "preview" && job.mode != "film" && job.mode != "scout" &&
@@ -194,25 +215,29 @@ struct Session {
             if (!args.has("edit"))
                 throw runtime_error("Use compare with a single shot edit");
         }
-        bool splicing = args.has("add") || args.has("drop");
-        bool update = splicing || args.has("project") || args.has("edit") || args.has("order");
+        bool update = batch || args.has("add") || args.has("drop") || args.has("project") ||
+                      args.has("edit") || args.has("order");
         if ((job.mode == "undo" || job.mode == "show") && args.fields.size() != 1)
             throw runtime_error("Use show and undo on their own");
         bool undo = job.mode == "undo";
         Json next = undo ? backup : args.has("project") ? loadProject(args.at("project"), job.root) : project;
-        if (next.type == Json::Null && !args.has("add"))
+        if (next.type == Json::Null && !args.has("add") && !batch)
             throw runtime_error(undo ? "No previous shot edit" : "Supply project first");
         Json baseline;
         if (job.mode == "compare" && args.has("project"))
             baseline = next;
-        if (splicing)
-            splice(next, args);
-        if (args.has("edit"))
-            edit(next, args.at("edit"), job);
-        if (args.has("order"))
-            order(next, args.at("order"));
-        if (next.dump().size() > 1048576u)
-            throw runtime_error("Project exceeds 1 MiB");
+        if (batch) {
+            const auto& group = args.at("batch");
+            if (group.type != Json::List || group.list.empty() || group.list.size() > 32)
+                throw runtime_error("Batch requires 1 to 32 changes");
+            for (const auto& op : group.list) {
+                op.only("batch", {"add","edit","order","drop"});
+                if (op.fields.empty())
+                    throw runtime_error("Expected a shot change");
+                mutate(next, op, job);
+            }
+        } else
+            mutate(next, args, job);
         if (job.mode == "show") {
             Json out = Json::object();
             out["ok"] = true;

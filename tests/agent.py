@@ -4,6 +4,7 @@
 
 import base64
 import json
+import struct
 from pathlib import Path
 import subprocess as sp
 import sys
@@ -117,6 +118,58 @@ class Protocol(unittest.TestCase):
         self.assertEqual(json.loads(second["text"])["reuse"],6)
         self.assertEqual(image,restored)
         self.assertEqual(image["type"],"image")
+
+    def test_meter(self):
+        path = self.root / "key.fneg"
+        header = struct.pack("<8s8I4f2I", b"FGENEG1\n", 2, 1, 6, 3, 10, 60, 1, 2, .5,1,1,0,3,4)
+        buf = bytearray(header)
+        # Capture order is centre, earlier, later. The first pixel has a fixed
+        # component of 1 in every phase. The second pixel has no lamp response.
+        total = count = 0
+        for n,a,b in [(1,2,1),(3,3,2),(2,0,1)]:
+            buf += struct.pack("<If", n, .5)
+            total += n*(1+a+b)
+            count += n
+            for v,w in [(total,count),(n*a,0),(n*b,0),(n, n)]:
+                buf += struct.pack("<6f", *([v]*3 + [w]*3))
+        buf += b"FGENEND\n"
+        path.write_bytes(buf)
+        def req(**kw):
+            return {"meter":{"file":"key.fneg","box":[0,0,1,1],**kw}}
+        a,b,c,d,e,f,g,h = self.send(req(step=0,a=8), req(step=-1,b=2), req(step=1,a=0),
+                                      req(), req(step=0,ev=1), req(step=0,ev=-4),
+                                      req(box=[1,0,1,1],ev=1),req(step=0,ev=0))
+        self.assertEqual((a["base"],a["y"],a["bytes"]),(4,18,96+3*12))
+        self.assertEqual((b["base"],b["y"],b["bytes"]),(6,8,96+4*12))
+        self.assertEqual((c["base"],c["y"]),(2,2))
+        self.assertAlmostEqual(d["base"],26/6,places=5)
+        self.assertTrue(e["reachable"])
+        self.assertEqual((e["a"],e["b"],e["y"]),(2.6,1.8,8))
+        self.assertFalse(f["reachable"] or g["reachable"])
+        self.assertEqual((f["y"],g["y"]),(1,1))
+        self.assertTrue(h["reachable"])
+        for bad in (req(step=2),req(a=-1),req(ev=.5,b=1),req(box=[2,0,1,1]),req(box=[0,0,1]),
+                    req(file="../key.fneg"),req(file="key.png"),dict(req(),action="film")):
+            self.assertFalse(self.send(bad)[0]["ok"])
+        path.write_bytes(buf[:-1])
+        self.assertFalse(self.send(req())[0]["ok"])
+        self.assertEqual(list(self.root.iterdir()),[path])
+
+    def test_batch(self):
+        ops = [{"edit":{"id":"ring","light":.5}},
+               {"add":{"from":"ring","id":"echo","reverse":True,"trim":[10,20]}},
+               {"drop":"gate"},{"order":["echo","ring"]}]
+        a,b,c,d,e,f,g = self.send({"project":SCENE}, {"batch":ops},
+                                   {"batch":[{"drop":"echo"},{"edit":{"id":"ring","speed":400}}]},
+                                   {"action":"show"}, {"action":"undo"},
+                                   {"batch":[{"action":"film"}]}, {"action":"show"})
+        self.assertEqual((b["frames"],b["new"],b["reuse"]),(130,120,10))
+        self.assertFalse(c["ok"])
+        self.assertEqual([item["id"] for item in d["project"]["shots"]],["echo","ring"])
+        self.assertEqual(e,a)
+        self.assertFalse(f["ok"])
+        self.assertEqual(g["project"],SCENE)
+        self.assertEqual(list(self.root.iterdir()),[])
 
     def test_sandbox(self):
         cases = [{"project": "../test.json"}, {"project": "D:/demo.json"}, {"project":{"scene":"../file.obj"}},

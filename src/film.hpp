@@ -83,6 +83,7 @@ fs::path localAsset(const fs::path&, const string&);
 string readJson(std::istream&);
 Json scout(const Timeline&, const Shot&, int first, int end);
 string saveProject(const Json&, const fs::path&);
+Json meter(const Json&, const fs::path&);
 Json execute(const Json&, Job);
 int stdioServer(const Job&);
 int command(const std::vector<string>&);

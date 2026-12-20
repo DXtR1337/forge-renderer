@@ -12,6 +12,8 @@ import struct
 import tempfile
 import zlib
 
+import stage
+
 from negative import (HEADER, LOG_RANGE, PHASE, PREVIEW_CAP, TRAILER, Negative, check, digest,
                       parse_header, print_curve, validate_recipe, write_png)
 
@@ -21,7 +23,7 @@ DETAIL = struct.Struct("<4I")
 TABLE_BYTES = 256*4
 MAX_CHUNK = 32 << 20
 STRIP = 64
-MARKS = (b"fgHD", b"fgPV", b"fgED", b"fgRX")
+MARKS = (b"fgHD", b"fgPV", b"fgSC", b"fgED", b"fgRX")
 
 
 def put(out, label, data):
@@ -130,7 +132,7 @@ def offset(w, h, i, layer, y):
     return HEADER.size + i*(PHASE.size+48*w*h)+PHASE.size+12*w*(layer*h+y)
 
 
-def make(plate, output, master, grade=None):
+def make(plate, output, master, grade=None, scene=None):
     import numpy as np
     check(output.suffix.lower() == ".png", "Use a .png filename")
     check(not output.exists(), "Use a new PNG path")
@@ -139,9 +141,16 @@ def make(plate, output, master, grade=None):
     if grade is not None:
         grade_bytes = json.dumps(grade, allow_nan=False, separators=(",", ":")).encode()
         check(len(grade_bytes) <= 1048576+2*w*h, "Grade too large")
+    stage_data = None
+    if scene:
+        check(0 < scene.stat().st_size <= stage.MAX_RAW, "Scene must fit in 64 MiB")
+        times = [p["time"] for p in sorted(plate.phases, key=lambda a: a["index"])]
+        with scene.open("rb") as src:
+            stage_data = stage.encode(src.read(stage.MAX_RAW + 1), times)
     proxy = plate.preview()
     neutral = plate.develop(grade)
-    head = CONTROL.pack(b"FGP1", int(master), bytes.fromhex(plate.identity), hashlib.sha256(proxy).digest())
+    flags = int(master) | (2 if scene else 0)
+    head = CONTROL.pack(b"FGP1", flags, bytes.fromhex(plate.identity), hashlib.sha256(proxy).digest())
     head += descriptors(plate)
     table = np.expm1(np.arange(256, dtype=np.float64) * (LOG_RANGE/255)).astype("<f4")/np.float32(1024)
     if master:
@@ -157,6 +166,8 @@ def make(plate, output, master, grade=None):
             put(out, b"fgHD", head)
             for group in range(4):
                 put(out, b"fgPV", bytes([group])+prepare(proxy[:, :, :, group]))
+            if stage_data is not None:
+                put(out, b"fgSC", stage_data)
             if grade_bytes is not None:
                 put(out, b"fgED", zlib.compress(grade_bytes))
             if master:
@@ -188,6 +199,7 @@ def cover(stream):
     check(0 < w <= 16384 and 0 < h <= 16384 and w*h*12 <= PREVIEW_CAP, "Invalid PNG dimensions")
     check(depth == 8 and color in (2, 6) and comp == filt == interlace == 0, "Unsupported PNG cover")
     pieces = bytearray()
+    started = closed = False
     for kind, blob in stream:
         if kind == b"fgHD":
             stride = (4 if color == 6 else 3)*w + 1
@@ -195,10 +207,14 @@ def cover(stream):
             check(max(pixels[::stride]) <= 4, "Invalid PNG filter")
             return w, h, blob
         if kind == b"IDAT":
+            check(not closed, "Nonconsecutive PNG data")
+            started = True
             check(len(pieces)+len(blob) <= MAX_CHUNK, "Oversized cover")
             pieces.extend(blob)
         else:
-            check(not pieces and kind not in MARKS and kind[0] & 32, "Unexpected PNG chunk order")
+            check(kind not in MARKS and kind[0] & 32 and kind.isalpha() and not kind[2] & 32,
+                  "Unexpected PNG chunk order")
+            closed = started
     raise ValueError("This PNG contains no editable Forge data")
 
 
@@ -227,7 +243,7 @@ def restore(stream, path, w, h, head, phases, table, proxy):
         output.write(TRAILER)
 
 
-def recover(path, negative=None, recipe=None):
+def recover(path, negative=None, recipe=None, scene=None):
     """Read each detail strip once. Check all payloads before creating any result."""
     import itertools
     import numpy as np
@@ -236,20 +252,23 @@ def recover(path, negative=None, recipe=None):
         check(negative.suffix.lower() == ".fneg" and not negative.exists(), "Use a new .fneg filename")
     if recipe:
         check(recipe.suffix.lower() == ".json" and not recipe.exists(), "Use a new .json filename")
+    if scene:
+        check(scene.suffix.lower() == ".forge" and not scene.exists(), "Use a new .forge filename")
     with path.open("rb") as src:
         stream = chunks(src)
         w, h, head = cover(stream)
         check(len(head) >= CONTROL.size+HEADER.size, "Missing Forge header")
         magic, flags, identity, proxy_sha = CONTROL.unpack_from(head)
-        check(magic == b"FGP1" and flags in (0, 1), "Unsupported light print")
-        master = flags == 1
+        check(magic == b"FGP1" and flags <= 3, "Unsupported light print")
+        master = bool(flags & 1)
+        check(not scene or flags & 2, "This PNG contains no scene")
         check(not negative or master, "Live prints only carry the editing proxy. Use a Master for full precision.")
         pos = CONTROL.size
         raw_header = head[pos:pos+HEADER.size]
         pw, ph, spp, n, *_ = parse_header(raw_header)
         check((w, h) == (pw, ph) and w*h*n*12 <= PREVIEW_CAP, "Inconsistent proxy dimensions")
         pos += HEADER.size
-        check(len(head) == pos+PHASE.size*n+flags*TABLE_BYTES, "Invalid descriptor length")
+        check(len(head) == pos+PHASE.size*n+int(master)*TABLE_BYTES, "Invalid descriptor length")
         poses = []
         samples = 0
         for i in range(n):
@@ -268,6 +287,11 @@ def recover(path, negative=None, recipe=None):
         check(hashlib.sha256(proxy).digest() == proxy_sha, "Preview hash mismatch")
         grade = None
         first = next(stream, None)
+        stage_raw = None
+        if flags & 2:
+            check(first and first[0] == b"fgSC", "Missing scene")
+            stage_raw = stage.decode(first[1], [PHASE.unpack(p)[1] for p in poses])
+            first = next(stream, None)
         if first and first[0] == b"fgED":
             grade = expand(first[1], 1048576+2*w*h, exact=False)
             edits = json.loads(grade.decode("utf-8"))
@@ -291,8 +315,12 @@ def recover(path, negative=None, recipe=None):
         if recipe:
             with recipe.open("xb") as out:
                 out.write(grade)
+        if scene:
+            with scene.open("xb") as out:
+                out.write(stage_raw)
     return dict(width=w, height=h, samples=spp, phases=n, source=identity.hex(),
-                preview=proxy_sha.hex(), grade=grade is not None, master_verified=master)
+                preview=proxy_sha.hex(), grade=grade is not None, master_verified=master,
+                scene=hashlib.sha256(stage_raw).hexdigest() if stage_raw else None)
 
 
 def viewer(path, image=None):
@@ -319,10 +347,12 @@ def main():
     pack = modes.add_parser("pack", help="develop an ordinary PNG with editable exposure data")
     pack.add_argument("negative", type=Path)
     pack.add_argument("png", type=Path)
+    pack.add_argument("--scene", type=Path, help="include the full source .forge scene for this exposure")
     pack.add_argument("--master", action="store_true", help="preserve every original float bit")
     pack.add_argument("--recipe", type=Path, help="include an existing grade and apply it to the cover")
     read = modes.add_parser("recover", help="check the print and optionally recover its contents")
     read.add_argument("png", type=Path)
+    read.add_argument("--scene", type=Path, help="restore the .forge scene if present")
     read.add_argument("--negative", type=Path, help="restore the .fneg from a Master")
     read.add_argument("--recipe", type=Path, help="write the saved settings and mask")
     html = modes.add_parser("reader", help="build a standalone offline browser editor")
@@ -340,9 +370,9 @@ def main():
             check(args.recipe.stat().st_size <= 1048576+2*plate.width*plate.height, "Unexpected recipe size")
             grade = json.loads(args.recipe.read_text(encoding="utf-8"))
             check(isinstance(grade, dict), "Expected a grade object")
-        make(plate, args.png, args.master, grade)
+        make(plate, args.png, args.master, grade, args.scene)
     else:
-        print(json.dumps(recover(args.png, args.negative, args.recipe), indent=2))
+        print(json.dumps(recover(args.png, args.negative, args.recipe, args.scene), indent=2))
 
 
 if __name__ == "__main__":

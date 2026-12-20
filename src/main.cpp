@@ -2,6 +2,7 @@
 #include "negative.hpp"
 #include "gl.hpp"
 #include "image.hpp"
+#include "print.hpp"
 #include <charconv>
 #include <chrono>
 #include <fstream>
@@ -25,7 +26,7 @@ const char* usage = R"(Forge 0.1.0   |   C++ / OpenGL cinematic renderer
   forge info
   forge check [--shaders DIR]
   forge render [--scene meridian|eclipse | --obj FILE | --input FILE] [options]
-  forge export [--scene meridian|eclipse | --obj FILE] --out FILE [options]
+  forge export [--scene meridian|eclipse | --obj FILE | --input FILE] --out FILE [options]
 
 Scene and motion
   --width N --height N    Pixel dimensions (default 960 by 540)
@@ -35,6 +36,9 @@ Scene and motion
   --frames N --start N     Frame count and first frame index (default 1 and 0)
   --fps N                  Time base of procedural animation (default 24)
   --up y|z                 Input OBJ up axis (default y)
+  --input FILE             Read a .forge stream or one Stage PNG with an embedded scene
+  --orbit DEGREES          Rotate each camera about its focus point, Z up
+  --distance RATIO         Multiply the camera distance to its focus point, 0.01..100
   --effect none|horizon|embers|jet  Volume or lens effect for a scene stream
 
 Rendering
@@ -90,6 +94,8 @@ struct Command {
     Options o;
     string action, scene = "meridian", filter = "guided", mode = "packed", up = "y", effect;
     fs::path out, input, obj, pfm, stats, sums, json, negative;
+    std::set<string> given;
+    float orbit = 0, distance = 1;
     bool discard = false, force = false, sceneFlag = false, staticHub = false;
 };
 Command parse(const std::vector<string>& args) {
@@ -100,7 +106,7 @@ Command parse(const std::vector<string>& args) {
     auto& o = c.o;
     o.consumeAssets = true;
     o.shaders = gl::binaryRoot() / "shaders";
-    std::set<string> seen;
+    auto& seen = c.given;
     for (size_t i = 2; i < args.size(); ++i) {
         string key = args[i];
         if (!seen.insert(key).second)
@@ -140,7 +146,23 @@ Command parse(const std::vector<string>& args) {
             c.out = fs::u8path(value());
         else if (key == "--force")
             c.force = true;
-        else if (c.action == "export")
+        else if (key == "--input")
+            c.input = fs::u8path(value());
+        else if (key == "--orbit" || key == "--distance") {
+            std::istringstream token(value());
+            float x = 0;
+            if (!(token >> x) || !token.eof() || !std::isfinite(x))
+                throw runtime_error("Expected a finite camera adjustment");
+            if (key == "--orbit") {
+                if (std::abs(x) > 3600)
+                    throw runtime_error("Expected --orbit between -3600 and 3600");
+                c.orbit = x;
+            } else {
+                if (x < .01f || x > 100)
+                    throw runtime_error("Expected --distance between 0.01 and 100");
+                c.distance = x;
+            }
+        } else if (c.action == "export")
             throw runtime_error("Unexpected export option " + key);
         else if (key == "--width")
             o.width = number(1, 16384);
@@ -171,8 +193,6 @@ Command parse(const std::vector<string>& args) {
             o.rows = number(0, 16384);
         else if (key == "--tile")
             o.tile = number(2, 8);
-        else if (key == "--input")
-            c.input = fs::u8path(value());
         else if (key == "--effect")
             c.effect = value();
         else if (key == "--oidn-lib")
@@ -413,7 +433,7 @@ int run(const std::vector<string>& args) {
         return 0;
     }
     Command c = parse(args);
-    const auto& o = c.o;
+    auto& o = c.o;
     if (c.action == "info") {
         gl::Context ctx;
         ctx.initialize();
@@ -429,6 +449,35 @@ int run(const std::vector<string>& args) {
     if (c.out == "-")
         _setmode(_fileno(stdout), _O_BINARY);
 #endif
+    World world;
+    const auto ext = c.input.extension().u8string();
+    const bool photo = ext.size() == 4 && ext[0] == '.' && (ext[1] | 32) == 'p' &&
+                       (ext[2] | 32) == 'n' && (ext[3] | 32) == 'g';
+    if (photo) {
+        if (o.frames != 1)
+            throw runtime_error("A Stage PNG contains one exposure");
+        auto shot = readExposure(c.input);
+        if (c.given.count("--shutter") && o.shutter != shot.shutter)
+            throw runtime_error("Shutter count differs from the embedded scene");
+        o.shutter = shot.shutter;
+        if (o.spp < o.shutter)
+            throw runtime_error("Need at least one sample for each shutter phase");
+        if (!c.given.count("--start"))
+            o.start = shot.start;
+        if (!c.given.count("--fps"))
+            o.fps = shot.fps;
+        if (!c.given.count("--exposure"))
+            o.exposureTime = shot.duration;
+        if (!c.given.count("--width") && !c.given.count("--height")) {
+            o.width = shot.width;
+            o.height = shot.height;
+        }
+        if (!c.given.count("--light-a") && !c.given.count("--light-b")) {
+            o.groupA = shot.groupA;
+            o.groupB = shot.groupB;
+        }
+        world = std::move(shot.world);
+    }
     if (c.action == "export")
         checkDestination(c.out, c);
     else {
@@ -440,8 +489,7 @@ int run(const std::vector<string>& args) {
         }
     }
     std::ifstream input;
-    World world;
-    if (!c.input.empty()) {
+    if (!photo && !c.input.empty()) {
         if (c.input != "-") {
             input.open(c.input, std::ios::binary);
             if (!input)
@@ -453,8 +501,9 @@ int run(const std::vector<string>& args) {
         if (!input)
             throw runtime_error("Cannot open OBJ");
         world = studio(readObj(input, c.up == "y"));
-    } else
+    } else if (!photo)
         world = c.scene == "eclipse" ? eclipse() : c.staticHub ? meridianStaticHub() : meridian();
+    reframe(world, c.orbit, c.distance);
     if (c.action == "export") {
         save(c.out, [&](std::ostream& out) {
             writeWorld(out, world);

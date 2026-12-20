@@ -8,7 +8,8 @@ void append(Bytes& v, u32 n) {
     for (int shift : {24, 16, 8, 0})
         v.push_back(u8(n >> shift));
 }
-u32 checksum(const u8* b, std::size_t n, u32 c) {
+} // namespace
+u32 pngCrc(const u8* b, std::size_t n, u32 c) {
     static const auto table = []() {
         std::array<u32, 256> entries{};
         for (u32 j = 0; j < 256; j++) {
@@ -23,6 +24,7 @@ u32 checksum(const u8* b, std::size_t n, u32 c) {
         c = table[(c ^ b[k]) & 255u] ^ (c >> 8);
     return c;
 }
+namespace {
 void binary(std::ostream& out, const void* p, std::size_t n) {
     if (n && !out.write(static_cast<const char*>(p), static_cast<std::streamsize>(n)))
         throw std::runtime_error("Image write failed");
@@ -35,8 +37,8 @@ void chunk(std::ostream& out, const char* tag, const Bytes& data) {
     big(out, u32(data.size()));
     binary(out, tag, 4);
     binary(out, data.data(), data.size());
-    auto c = checksum(reinterpret_cast<const u8*>(tag), 4, ~0u);
-    big(out, ~checksum(data.data(), data.size(), c));
+    auto c = pngCrc(reinterpret_cast<const u8*>(tag), 4, ~0u);
+    big(out, ~pngCrc(data.data(), data.size(), c));
 }
 } // namespace
 // Write a standard RGB PNG without an image dependency. One stored DEFLATE block

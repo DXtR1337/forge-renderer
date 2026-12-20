@@ -72,3 +72,63 @@ The [GLB](https://github.com/DXtR1337/forge-renderer/releases/download/v0.1.0/Me
 ./forge export --input Meridian-Stage.png --out motion.glb
 python3 -B benchmarks/motion.py recorded.forge motion.glb
 ```
+
+## Cost of directing a shot
+
+### One call for ten edits
+
+One warm Windows process per protocol applied the same ten edits in each order of an alternating 20-pair test. The changes include moving the camera, a reverse replay and a cut. Both paths finish on the same 252-frame project with matching JSON digests. Measurements include local serialization, pipes, validation and planning. The GPU budget was zero. Build `9961679`, Ryzen 7 9800X3D, Python 3.12, tiktoken 0.12.0 with `o200k_base`.
+
+| Protocol | Requests | Input + output tokens | Median summed round trip |
+| --- | ---: | ---: | ---: |
+| JSON lines | 10 | 142 + 628 | 6.870 ms |
+| JSON lines | 1 | 143 + 66 | 0.772 ms |
+| MCP | 10 | 422 + 974 | 8.373 ms |
+| MCP | 1 | 171 + 101 | 0.930 ms |
+
+Token counts cover individual compact wire messages, excluding newlines, initialization, loading the project, inspection and rollback. The tool schema was 441 tokens once. Model wrappers, inference, images and network requests are outside these numbers. [Commands, replies and timings](../benchmarks/results/agent/session.json)
+
+### Six variants at one instant
+
+On Tesla T4, driver 580.82.07, a fresh agent prepared [six choices](https://github.com/DXtR1337/forge-renderer/releases/download/v0.1.0/Forge-Choices.png) for one shot, repeated the request, picked the second option and undid that edit. One initial pair warmed the driver, followed by eight pairs in alternating order at different frame numbers. Build `fc06454` opened one context per variant. Build `d3241e5` shared the context, fixed mesh and denoiser for each source. All nine pairs had identical PNG hashes. The sheet used 1,036,800 primary samples. A warm cache repeat used zero.
+
+| Median after warm-up | Separate contexts | Shared context |
+| --- | ---: | ---: |
+| First six-view sheet | 649.0 ms | 352.5 ms |
+| Same sheet from cache | 5.0 ms | 5.0 ms |
+| Entire process including inspection and undo | 689.879 ms | 394.050 ms |
+
+The one-time shader compilation can cost seconds on a fresh machine. The same setup also keeps a scene loaded for consecutive shots of a film. This comparison measures a sheet, so it cannot predict the savings on a new long render. [Ordered pairs](../benchmarks/results/agent/takes.json)
+
+### CPU checks before a render
+
+On Windows, 12 paired measurements with alternating build order showed a 240-frame plan going from 3.607 to 0.827 ms. Planning 120 frames with the released Stage PNG went from 174.35 to 62.95 ms. Exporting the stored scene in a fresh process went from 227.19 to 165.06 ms, including 15,604,848 bytes of output to a pipe. `428f29a` and `329c1ea` returned the same plans and extracted sequence. [Paired records](../benchmarks/results/agent/startup.json)
+
+The camera test used three different aspect ratios with 19 poses each. The largest pinhole reprojection residual reported by `scout` on `dcdd6a3` was 0.0006 px at 3840 × 2160. It measures the selected point before depth of field and motion blur. Several poses deliberately pass behind foreground objects. [Shots and warnings](../benchmarks/results/agent/framing.json)
+
+A 64 × 64 query on [Meridian.fneg](https://github.com/DXtR1337/forge-renderer/releases/download/v0.1.0/Meridian.fneg) read 934,032 logical bytes for the full exposure and 147,600 for the central phase. Median round trips took 4.223 and 0.895 ms, each with a 48-token response. All 40 comparisons with an independent full read agreed to within 0.000002 stops using the six-significant-digit returned gains. Saving a reusable recipe also reads the entire file once to identify it.
+
+### Hold other areas steady
+
+The [light test](../benchmarks/results/agent/lighting.json) measures the dial and three other regions **after** applying the saved recipes to the original floating-point data. All numbers are changes in stops.
+
+| Operation | Dial | Mount | Pivot | Glow |
+| --- | ---: | ---: | ---: | ---: |
+| Target +0.4 | +0.4000 | +0.3195 | +0.2105 | +0.0056 |
+| Same target, protect three areas within ±0.05 | +0.4000 | +0.0500 | +0.0455 | +0.0055 |
+
+Adding the dark part of the room as a fourth constraint restricts the predicted dial range to −0.250 through +0.2195 stops. The agent returned that range and saved no recipe. [Apply this grade](agent.md#solve-a-light-change)
+
+### Reproduce
+
+Run from the root of the source tree. The verification commands read stored observations. Live CPU tests require the executable and release files. Use Python with NumPy and install tiktoken to measure tokens. For historical pairs, supply builds of the commits above in order.
+
+```sh
+python benchmarks/agent.py --verify benchmarks/results/agent/session.json --tokens
+python benchmarks/agent.py --exe ./forge --negative Meridian.fneg --output session.json
+python benchmarks/lighting.py --exe ./forge --negative Meridian.fneg --output light.json --save grade.json
+python benchmarks/takes.py --verify benchmarks/results/agent/takes.json
+python benchmarks/takes.py --measure ./before/forge ./after/forge --output takes.json
+python benchmarks/startup.py --verify benchmarks/results/agent/startup.json
+python benchmarks/startup.py --measure ./older/forge ./newer/forge --stage Meridian-Stage.png --output startup.json
+```

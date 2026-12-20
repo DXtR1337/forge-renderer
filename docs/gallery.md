@@ -36,7 +36,7 @@ The stream stores the camera, stage and mesh for every phase. The shader effect,
 
 ## Camera study
 
-[Download the 10-second MP4](https://github.com/DXtR1337/forge-renderer/releases/latest/download/Forge-Showreel-1080p60.mp4) · [600 frame records](../benchmarks/results/t4/reel.csv) · [Measured source](https://github.com/DXtR1337/forge-renderer/tree/c490cb6522d41f08df9d0bb99e42c5a5fec3fedb)
+[With sound](https://github.com/DXtR1337/forge-renderer/releases/download/v0.1.0/Forge-Showreel-Music-1080p60.mp4) · [Silent MP4](https://github.com/DXtR1337/forge-renderer/releases/latest/download/Forge-Showreel-1080p60.mp4) · [600 frame records](../benchmarks/results/t4/reel.csv) · [Measured source](https://github.com/DXtR1337/forge-renderer/tree/c490cb6522d41f08df9d0bb99e42c5a5fec3fedb)
 
 The camera follows the dial, arcs around its moving rings and pushes into a white-hot sphere. The disk of Eclipse takes its place on the cut. The final camera pulls back along the causeway. The film is silent. All 600 frames were traced at 1920 × 1080 with 60 samples per pixel and five shutter phases on one Tesla T4. Every phase receives 12 paths. Intel Open Image Denoise 2.5.1 ran on CUDA. The file plays at 60 fps.
 
@@ -45,6 +45,8 @@ The camera follows the dial, arcs around its moving rings and pushes into a whit
 | Dial | 0–119 | 419.79 s |
 | Orbit | 120–359 | 1,051.09 s |
 | Horizon | 360–599 | 365.20 s |
+
+The silent and scored versions contain identical video packets. The scored version adds a 48 kHz stereo mix. The [four-second edit](https://github.com/DXtR1337/forge-renderer/releases/download/v0.1.0/Forge-Cut-1080p60.mp4) uses [two shots](../examples/film.json) with a different camera path.
 
 The sum of `frame_ms` is 1,836.07 seconds. It includes the host, tracing, denoising and blocking image readback. The encoder, final branding and transfer are separate. The published MP4 is an H.264 BT.709 delivery encode made from a 4:4:4 intermediate, with a DXtR corner mark. It has no frame interpolation.
 

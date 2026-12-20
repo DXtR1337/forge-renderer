@@ -1,6 +1,6 @@
 # Forge · C++ / OpenGL
 
-**A cinematic GPU path tracer written in C++17 and GLSL.** Forge renders camera moves, motion blur and reflections with OpenGL 4.5 compute shaders. It grew out of the tools used to make *Borrowed Time*.
+**An offline 3D film renderer for artists and AI agents, written in C++17 and GLSL.** Direct a shot in JSON, compare cameras in one image and cut a movie without tracing unchanged frames again. Forge uses OpenGL 4.5 compute shaders. It grew out of the tools used to make *Borrowed Time*.
 
 [![Build and verify](https://github.com/DXtR1337/forge-renderer/actions/workflows/ci.yml/badge.svg)](https://github.com/DXtR1337/forge-renderer/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-MIT-43766b)](LICENSE)
@@ -9,9 +9,35 @@
 
 *Meridian* &nbsp; / &nbsp; brass, enamel and a caged incandescent pearl. The [instrument and its animation](src/scene.cpp) are built entirely from code.
 
-[Watch the 10-second camera study](https://github.com/DXtR1337/forge-renderer/releases/latest/download/Forge-Showreel-1080p60.mp4) · [Download a release](https://github.com/DXtR1337/forge-renderer/releases/latest) · [Blender and Three.js](docs/comparison.md) · [Kernel timings](docs/performance.md) · [Scene format](docs/scene-stream.md) · [Polski](docs/pl.md)
+[Watch the film with sound](https://github.com/DXtR1337/forge-renderer/releases/download/v0.1.0/Forge-Showreel-Music-1080p60.mp4) · [Agent guide](docs/agent.md) · [Download a release](https://github.com/DXtR1337/forge-renderer/releases/latest) · [Blender and Three.js](docs/comparison.md) · [Kernel timings](docs/performance.md) · [Scene format](docs/scene-stream.md) · [Polski](docs/pl.md)
 
 [Open the GPU notebook](https://colab.research.google.com/github/DXtR1337/forge-renderer/blob/v0.1.0/benchmarks/Forge.ipynb) · [How to reproduce a measurement](benchmarks/tuning.md) · [Frame timings and counters](docs/telemetry.md)
+
+## Direct a film
+
+Extract a [Windows x64](https://github.com/DXtR1337/forge-renderer/releases/download/v0.1.0/forge-0.1.0-windows-x64.zip) or [Linux x86-64](https://github.com/DXtR1337/forge-renderer/releases/download/v0.1.0/forge-0.1.0-linux-x86_64.tar.gz) build. Start with [two shots](examples/film.json) that cut on the last glint of a brass ring. The first command estimates work on the CPU. The second makes a small contact sheet. The third needs FFmpeg with libx264 on PATH.
+
+```sh
+./forge plan examples/film.json
+./forge preview examples/film.json
+./forge film examples/film.json --draft
+```
+
+Connect an agent with `forge mcp --root .` or pipe JSON lines to `forge agent --root .`. Both accept the same editing requests. Ask the single tool `forge_film` to change the last 12 frames of a shot.
+
+```jsonl
+{"project":{"id":"dial","seconds":2,"orbit":[-38,1],"track":"core"}}
+{"action":"compare","edit":{"id":"dial","light":{"to":0.12,"last":12}}}
+{"action":"save"}
+```
+
+[Six camera choices](https://github.com/DXtR1337/forge-renderer/releases/download/v0.1.0/Forge-Choices.png) · [Before and after](https://github.com/DXtR1337/forge-renderer/releases/download/v0.1.0/Forge-Compare.png) · [Watch the cut](https://github.com/DXtR1337/forge-renderer/releases/download/v0.1.0/Forge-Cut-1080p60.mp4) · [Verify the measurements](docs/film-tests.md)
+
+On one Tesla T4, the [two-shot edit](docs/film-tests.md) reused 228 of 240 frames and delivered the revised 1080p60 movie in 37.34 seconds. The first version took 511.05 seconds. A new camera move throughout the film can still require every frame.
+
+### Relight a frame
+
+Download [Darkroom](https://github.com/DXtR1337/forge-renderer/releases/download/v0.1.0/Forge-Darkroom.html) and open it offline. Try a double flash or change the light on the brass. The [editable PNG](docs/lightprint.md) can also carry the original geometry, camera and motion. The [meter](docs/agent.md#solve-a-light-change) measures selected areas on the CPU and saves a grade for the same editor.
 
 ## Your first frame
 
@@ -53,7 +79,7 @@ The studio scales a Wavefront OBJ to the turntable, lights it and animates a cam
 python tools/film.py ./forge take.mp4 --frames 192 --fps 24 --spp 24 --shutter 3
 ```
 
-The first command writes numbered PNGs. The second sends RGBA frames directly to FFmpeg and renders one eight-second cycle of Meridian. Use `--obj examples/beacon.obj` for a studio orbit or `--input shot.forge` for a [custom animation](docs/scene-stream.md). Use `--nvenc` with a compatible NVIDIA encoder. The core Python tools require Python 3.9 or newer and use only the standard library. The movie helper also requires FFmpeg on PATH.
+The first command writes numbered PNGs. The second sends RGBA frames directly to FFmpeg and renders one eight-second cycle of Meridian. Use `--obj examples/beacon.obj` for a studio orbit or `--input shot.forge` for a [custom animation](docs/scene-stream.md). Use `--nvenc` with a compatible NVIDIA encoder. This movie helper uses Python 3.9 or newer and FFmpeg on PATH. The optional negative and print tools also use NumPy.
 
 Each shutter phase gets its own camera, geometry, lights and acceleration structure. Use an odd phase count from 1 to 9 and choose an spp count divisible by it. `--start 95` resumes a procedural animation at frame 95 with the same absolute time and film grain. No previous frames are needed.
 

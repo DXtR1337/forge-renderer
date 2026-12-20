@@ -4,6 +4,8 @@
 
 Hold a single instant still on the brass ring while the rest of the clock sweeps through a long exposure. Give the first flash a blue tint and the last one a warm tint. Then change which moment appears inside the painted area. All three edits use the same path samples.
 
+[Editable PNG format](lightprint.md) · [Measure or solve a grade](agent.md#solve-a-light-change)
+
 ## Try it in a browser
 
 1. Download the HTML and open it in a modern browser. It contains the preview, the editor and every time slice. There is no server or external data request.

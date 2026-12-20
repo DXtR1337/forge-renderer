@@ -2,9 +2,31 @@
 
 **Silnik do renderowania krótkich filmów i ujęć produktowych.** W Forge każda faza ruchu ma własne światła, geometrię i kamerę. Obraz liczą shadery OpenGL 4.5 na GPU. Kod pochodzi z narzędzi, które powstały przy filmie *Borrowed Time*.
 
-[Demo 1080p60](https://github.com/DXtR1337/forge-renderer/releases/latest/download/Forge-Showreel-1080p60.mp4) · [Wydania](https://github.com/DXtR1337/forge-renderer/releases/latest) · [Blender i Three.js](comparison.md) · [Pomiary](performance.md) · [Format sceny](scene-stream.md) · [English](../README.md)
+[Demo 1080p60 z muzyką](https://github.com/DXtR1337/forge-renderer/releases/download/v0.1.0/Forge-Showreel-Music-1080p60.mp4) · [Wydania](https://github.com/DXtR1337/forge-renderer/releases/latest) · [Blender i Three.js](comparison.md) · [Pomiary](performance.md) · [Format sceny](scene-stream.md) · [English](../README.md)
 
 ![Meridian, mosiężny instrument z ruchomymi pierścieniami](images/meridian.jpg)
+
+## Film z agentem
+
+Pobierz [wersję na Windows](https://github.com/DXtR1337/forge-renderer/releases/download/v0.1.0/forge-0.1.0-windows-x64.zip) lub [na Linuksa](https://github.com/DXtR1337/forge-renderer/releases/download/v0.1.0/forge-0.1.0-linux-x86_64.tar.gz). Wypakuj archiwum do katalogu, w którym możesz zapisywać pliki. Poniższe polecenia dla PowerShell sprawdzają koszt na CPU, pokazują wybrane klatki i składają próbną wersję [filmu](https://github.com/DXtR1337/forge-renderer/releases/download/v0.1.0/Forge-Cut-1080p60.mp4). Do ostatniego kroku potrzebujesz FFmpeg z libx264 w PATH.
+
+```powershell
+.\forge.exe plan examples/film.json
+.\forge.exe preview examples/film.json
+.\forge.exe film examples/film.json --draft
+```
+
+W kliencie MCP uruchom program z argumentami `["mcp","--root","."]`. Agent ma do dyspozycji jedno narzędzie `forge_film`. Te same żądania możesz wpisać w konsoli po `.\forge.exe agent`. Każdy wiersz to oddzielne polecenie.
+
+```jsonl
+{"project":{"id":"dial","frames":120,"track":"core","orbit":[-38,1]}}
+{"try":[{},{"at":[0.34,0.42],"zoom":1.9},{"roll":-15}],"frame":60}
+{"pick":2,"action":"save"}
+```
+
+Drugi wiersz pokazuje trzy kadry z tej samej chwili. Trzeci wybiera środkowy i zapisuje projekt. W [teście zmiany światła](film-tests.md) Forge przeliczył 12 klatek i zachował 228. [Opis narzędzia](agent.md) zawiera też cofanie, powtórki od tyłu i limity kosztu.
+
+[Otwórz ciemnię offline](https://github.com/DXtR1337/forge-renderer/releases/download/v0.1.0/Forge-Darkroom.html). Możesz zmienić moc i barwę lamp, wybrać moment ruchu, zapisać ustawienia i [odzyskać scenę 3D z pliku PNG](lightprint.md). Do ustawień przykładowego zegara pasuje [korekta +0,4 EV](https://github.com/DXtR1337/forge-renderer/releases/download/v0.1.0/Meridian-Grade.json).
 
 ## Pierwszy kadr na Windowsie
 

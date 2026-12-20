@@ -14,7 +14,7 @@ The commands accept a filename, inline JSON, or `-` on stdin. The last line on s
 
 ## Keep a session open
 
-Send the lines below to `forge agent --root . --max-samples 2000000`. Each gets one line back. A successful edit becomes the current project. A rejected edit leaves the previous version intact.
+Send the lines below to `forge agent --root . --max-samples 2000000`. Each gets one line back. Run `forge agent --schema` to get the same tool description as an MCP client. A successful edit becomes the current project. A rejected edit leaves the previous version intact.
 
 ```jsonl
 {"project":{"id":"dial","scene":"meridian","seconds":2,"orbit":[-38,1],"track":"core"}}
@@ -29,6 +29,39 @@ The second preview reuses any matching frames. `save` writes a new JSON file in 
 For MCP clients register the executable with arguments `["mcp","--root","/absolute/project","--max-samples","2000000"]`. Replace the root with a real writable folder. Forge speaks [MCP over stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports). A single tool, `forge_film`, accepts the same JSON objects. Preview calls also return an inline PNG up to 2 MiB. Larger sheets return a file path. Only the local process reads and writes project files. A client may send the preview to its model provider.
 
 The default session covers 2 million new primary camera samples. Set `--max-samples 0` for planning, scouting and reuse of complete renders. A request over budget fails before opening a GL context. Forge reserves the full cost when rendering starts. A driver or codec failure after that point can consume part or all of the reservation. `remaining` reports the balance. The budget counts primary samples only. It cannot predict GPU seconds or charges, as path lengths, compilations and host work vary.
+
+## Choose one of six cameras
+
+[Open the actual sheet](https://github.com/DXtR1337/forge-renderer/releases/download/v0.1.0/Forge-Choices.png) or send these three lines to a fresh session.
+
+```jsonl
+{"project":{"id":"dial","frames":120,"start":1.73,"orbit":[-38,1],"zoom":[1.1,1.66],"roll":[-13,5],"track":"core","scene":"meridian"}}
+{"try":[{},{"at":[0.34,0.42],"zoom":1.9,"roll":-14},{"at":[0.70,0.47],"roll":19,"orbit":-66},{"orbit":60,"zoom":0.85,"ev":0.45},{"orbit":137,"zoom":1.18,"roll":-6},{"zoom":2.38,"at":[0.52,0.62]}],"frame":60}
+{"pick":2,"action":"save"}
+```
+
+`try` takes 2–6 shot patches. Use `only` to identify a shot in a sequence. `frame` is local to that shot. Omit it for a midpoint common to the alternatives. An empty patch shows the current framing. This sheet costs at most 1,036,800 primary samples. Read the one-based labels and send `pick` to commit a choice. A new edit or undo clears the list. A new `try` replaces it.
+
+## Solve a light change
+
+Place the [Meridian negative](https://github.com/DXtR1337/forge-renderer/releases/download/v0.1.0/Meridian.fneg) in your project folder. Use a CPU session with `--max-samples 0`. These requests are independent of any loaded movie.
+
+```jsonl
+{"meter":{"file":"Meridian.fneg","box":[400,200,64,64],"ev":0.4}}
+{"meter":{"file":"Meridian.fneg","box":[400,200,64,64],"protect":[[423,429,113,33],[662,235,34,34],[466,239,28,28]],"ev":0.4,"save":true}}
+```
+
+The first request targets a dial. The second keeps the mount, pivot and glowing centre within ±0.05 stops. The [saved grade](https://github.com/DXtR1337/forge-renderer/releases/download/v0.1.0/Meridian-Grade.json) opens in [Darkroom](https://github.com/DXtR1337/forge-renderer/releases/download/v0.1.0/Forge-Darkroom.html) and develops against the original data.
+
+```sh
+python tools/negative.py Meridian.fneg --recipe grade.json --out result.pfm
+```
+
+- Rectangles are `[left,top,width,height]` in full-resolution pixels. Omit `box` to meter the whole plate. A box selects a measurement area. **The lamp change applies across the image.**
+- The meter uses mean linear Rec.709 luminance before the film curve, bloom and per-channel clipping. Set `step` to an integer shutter offset (centre 0, earlier negative, later positive), or omit for the full exposure. A grade with `step` selects that single phase across the image.
+- Give explicit `a` or `b` gains in [0,128] to predict a result. Alternatively `ev` in [−16,16] finds the closest gains to (1,1) by squared distance, restricted to [0,16]. You can protect 1–8 additional rectangles with `tolerance` in stops. `held_ev` follows their order and `range_ev` gives the feasible interval (null lower bound for black).
+- If the target cannot be reached, `reachable:false` reports the closest exposure and skips the save. `save:true` writes a new grade without overwriting existing files. Darkroom accepts up to 32× per lamp and 1024× after normalizing a selected phase. Saving reads the entire file once more for its source digest. The `bytes` field counts logical reads, including repeated regions. A measurement without saving reads just the requested plane regions and metadata.
+- See [how this was checked](film-tests.md#cost-of-directing-a-shot). A different camera, actual change of lamp position or new occluder needs fresh scene geometry and lighting.
 
 ## Build a sequence
 
@@ -47,11 +80,16 @@ A session can now send only the delta.
 | --- | --- |
 | Review only the cut | `{"action":"preview","range":[114,126]}` |
 | Turn down the light at the end | `{"edit":{"id":"dial","light":{"to":0.2,"last":12}}}` |
+| Compare a change in one image | `{"action":"compare","edit":{"id":"dial","zoom":1.4}}` |
+| Insert a reverse replay at the end | `{"add":{"id":"echo","from":"dial","trim":[108,120],"reverse":true}}` |
+| Remove a replay | `{"drop":"echo"}` |
 | Reset that control | `{"edit":{"id":"dial","light":null}}` |
 | Move a shot | `{"order":["halo","dial"]}` |
 | Check the draft cost | `{"draft":true}` |
 | Make a draft | `{"action":"film","draft":true}` |
 | Inspect only the second subject | `{"action":"preview","only":"halo"}` |
+
+To make several changes at once, send `{"batch":[{"add":{"id":"echo","from":"dial","trim":[108,120],"reverse":true}},{"order":["dial","echo","halo"]}],"action":"save"}`. One batch accepts 1–32 edit, add, drop or order operations. It validates the result and stores one undo point. `compare` takes a single edit and commits on success. Its [two rows](https://github.com/DXtR1337/forge-renderer/releases/download/v0.1.0/Forge-Compare.png) show original and edited frames chosen from the changed part of the shot.
 
 `plan` is the default action. It checks metadata and sizes. Actual rendering checks frame payloads as well and recalculates the budget before proceeding. `new` is the number of unique frames to compute, `reuse` includes duplicates, and `ranges` lists missing shot-local intervals with the end excluded. After twelve disjoint runs a trailing `"..."` keeps the reply small. Counts remain exact. `range` selects global film indices. A preview reports `picks` by shot, with the local frame number printed below each panel.
 
@@ -67,7 +105,9 @@ Project defaults are 1920 × 1080 at 60 fps, 24 samples per pixel and 3 shutter 
 | `start`, `speed` | Source time in seconds and playback multiplier. Zero speed freezes source motion. Camera tracks still run. |
 | `orbit`, `roll` | Degrees around the focus point or around the viewing direction. |
 | `zoom`, `focus` | Positive factors. Zoom moves the camera closer. Focus scales the focus distance. |
-| `track` | `"core"` on either demo, `"beacon"` in Eclipse or a zero-based lamp index. Re-aim and focus each phase before applying roll and focus. |
+| `track` | `"core"` on either demo, `"beacon"` in Eclipse a zero-based lamp index or a fixed world point `[X,Y,Z]`. |
+| `at` | Place the tracked point at normalized `[x,y]` from the top left. Use two pairs or `{"to":[0.67,0.33],"last":12}` for animated placement. `scout` reports `aim_px` on the pinhole projection. Check occlusion separately. |
+| `trim`, `reverse` | Select a half-open local frame interval `[start,end]` from the original shot or play it backward. Both preserve the original frame clock and cache. |
 | `light`, `lamp` | Power multiplier and optional zero-based lamp selection. Defaults to all analytic lights. Emitting materials keep their radiance. |
 | `ev` | Exposure compensation in stops. |
 | `ease` | `smooth` by default. Also `linear`, `in` and `out`. |
@@ -81,7 +121,7 @@ An OBJ uses the built-in turntable. A Stage PNG uses its central pose frozen in 
 - `scout` uses the CPU and samples up to 33 views per shot. It tests a central grid of 45 rays against the fixed set out to 55% of focus distance. A warning means at least one third of those rays met foreground geometry. Animated objects, cutouts and glass are excluded. This heuristic can flag intentional framing or miss brief obstructions. If a dolly can clear the sampled views, the report may suggest a zoom multiplier. Review the result.
 - `preview` samples up to five frames per shot at up to 320 pixels on the long side. A tail edit puts two samples near the end. Use `--only ID` or `--range A:B` on long timelines. A single sheet supports twelve shots.
 - `film --draft` keeps animation timing at up to 512 pixels, 6 spp and three phases. Omit `--draft` for the project quality. Set `--cuda ABSOLUTE_OIDN_LIBRARY` for a separately installed OIDN 2 CUDA backend. The default filter is built into Forge.
-- The executable contains its shaders. MP4 encoding needs FFmpeg with libx264 on PATH. `--audio FILE` adds local music on the final mux. Send a trusted local file. `--out NAME.mp4` chooses an unused path. `--cache-only` permits split work without writing a movie. Run `film` on the same project to finish.
+- The executable contains its shaders. MP4 encoding needs FFmpeg with libx264 on PATH. `--audio FILE` adds local music on the final mux. A selected excerpt starts at its timeline offset. Use trusted audio files. `--out NAME.mp4` chooses an unused path. `--cache-only` permits split work without writing a movie. Run `film` on the same project to finish.
 - `.forge-cache` holds one record per independent frame. Film records contain intra-only H.264 with a fixed quantizer. That makes joining and splicing cheap and increases file sizes compared with inter-frame delivery codecs. Each bounded encoder batch commits up to 24 frames at a time. Interrupted batches can be rendered again. The preview cache is separate.
 - A key includes the renderer build fingerprint, render profile, source identity, local frame clock and evaluated controls for all phases. Reordering or renaming a shot preserves its frames. Camera or light changes invalidate affected frames. The cache is for a trusted project and runtime. It does not isolate different drivers or devices using the same build. Start a fresh cache when changing device, driver, OIDN plugins or FFmpeg build. Keep the same runtime for strict reproducibility.
 - Use only trusted asset directories. The stdio tool restricts model-selected assets to project files and does not expose shells, shader overrides, output path overrides or library loading. It does not isolate the process from other system users. It runs one request at a time.

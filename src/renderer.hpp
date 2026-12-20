@@ -1,5 +1,5 @@
 #pragma once
-#include "scene.hpp"
+#include "bvh.hpp"
 namespace forge {
 enum class Denoise { Guided, Off, OidnCpu, OidnCuda };
 enum class Path { Reference, Packed, Tiles };
@@ -15,6 +15,7 @@ struct Options {
     std::function<void(int, int, int, const Stage&, const std::vector<float>&)> capture;
     // Only the owning CLI releases CPU copies after upload. Library callers may reuse their World.
     bool consumeAssets = false;
+    Builder builder = Builder::Auto;
     Path path = Path::Packed;
     Effect::Kind effect = Effect::None;
     Denoise denoise = Denoise::Guided;

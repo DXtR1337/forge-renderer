@@ -43,6 +43,7 @@ Rendering
   --batch N|auto           Samples per compute dispatch, 1..16 or bounded auto (default 1)
   --upload driver|ring     Dynamic buffers or three persistent slots (default driver)
   --flush phase            Flush once per phase instead of after every strip
+  --builder auto|scalar|avx2 Choose the CPU tree builder (default auto)
   --refit                  Refit the moving BVH within each frame (render only)
   --static-hub             Build Meridian's stationary hub once (render only)
   --local-stack            Profile the older per-call BVH stack in packed modes
@@ -157,6 +158,11 @@ Command parse(const std::vector<string>& args) {
             if (upload != "driver" && upload != "ring")
                 throw runtime_error("Expected --upload driver or ring");
             o.ring = upload == "ring";
+        } else if (key == "--builder") {
+            const string& builder = value();
+            if (builder != "auto" && builder != "scalar" && builder != "avx2")
+                throw runtime_error("Expected --builder auto, scalar or avx2");
+            o.builder = chooseBuilder(builder=="scalar"?Builder::Scalar:builder=="avx2"?Builder::Avx2:Builder::Auto);
         } else if (key == "--flush") {
             if (value() != "phase")
                 throw runtime_error("Expected --flush phase");
@@ -368,6 +374,7 @@ class Report {
             << ",\"tile\":" << (o.path == Path::Tiles ? o.tile : 0) << ",\"filter\":" << jsonText(c.filter)
             << ",\"upload\":\"" << (o.ring ? "ring" : "driver") << "\",\"flush\":\""
             << (o.phaseFlush ? "phase" : "default") << "\",\"refit\":" << (o.refit ? "true" : "false")
+            << ",\"builder\":" << jsonText(chooseBuilder(o.builder)==Builder::Avx2?"avx2":"scalar")
             << ",\"negative\":" << (o.capture ? "true" : "false")
             << ",\"static_hub\":" << (c.staticHub ? "true" : "false") << ",\"frames\":[";
     }

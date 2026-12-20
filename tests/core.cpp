@@ -35,6 +35,81 @@ Pose pose() {
     p.stage.light({0, 0, 2}, {1, 1, 1}, 2, .22f);
     return p;
 }
+template <class T> bool equalBytes(const std::vector<T>& a, const std::vector<T>& b) {
+    return a.size() == b.size() && (a.empty() || !std::memcmp(a.data(), b.data(), a.size() * sizeof(T)));
+}
+
+void builders() {
+    auto compare = [](const Mesh& m, const std::vector<Material>& mats) {
+        for (bool packed : {false, true}) {
+            Hierarchy a, b;
+            a.build(m, mats, packed, Builder::Scalar);
+            b.build(m, mats, packed, Builder::Auto);
+            expect(a.maxDepth == b.maxDepth && equalBytes(a.nodes, b.nodes), "SIMD node bytes");
+            expect(equalBytes(a.refs, b.refs) && equalBytes(a.triangles, b.triangles) &&
+                       equalBytes(a.attrib, b.attrib),
+                   "SIMD triangle or attribute bytes");
+            if (!m.faces.empty()) {
+                expect(a.refit(m, mats, packed) && b.refit(m, mats, packed), "refit after SIMD build");
+                expect(equalBytes(a.nodes, b.nodes) && equalBytes(a.refs, b.refs), "SIMD refit changed");
+            }
+        }
+    };
+    expect(chooseBuilder(Builder::Scalar) == Builder::Scalar, "scalar override");
+    if (chooseBuilder(Builder::Auto) == Builder::Scalar)
+        reject([] { (void)chooseBuilder(Builder::Avx2); }, "unavailable SIMD requested");
+    else
+        expect(chooseBuilder(Builder::Avx2) == Builder::Avx2, "SIMD override");
+    auto w = triangle();
+    compare(Mesh{}, w.materials);
+    u32 seed = 17;
+    auto random = [&]() {
+        seed = 1664525u * seed + 1013904223u;
+        return float(int(seed >> 8) - 8388608) / 8388608.f;
+    };
+    // Empty and repeated bins, near the flat-axis threshold, signed zeros,
+    // very different scales, identical centres and overflow leaf addresses.
+    for (int n : {1, 2, 3, 4, 5, 8, 9, 10, 12, 16, 63, 64, 65, 257, 2053}) {
+        for (int variant = 0; variant < 13; variant++) {
+            Mesh m;
+            const float size = variant == 1 ? 1e-8f : variant == 2 ? 1e6f : variant == 3 ? 1e-30f : 1.f;
+            for (u32 j = 0; j < u32(n); ++j) {
+                V v{random(), random(), random()};
+                if (variant >= 4 && variant <= 6)
+                    v[variant - 4] = j % 2 ? 0.f : -0.f;
+                if (variant == 7)
+                    v = {float(j % 2), float(j % 3), float(j % 5)};
+                if (variant == 8)
+                    v = {float(j % 12), 0, 0};
+                if (variant == 9)
+                    v = {(j % 2) ? 0.f : -0.f, 0, -0.f};
+                if (variant == 10)
+                    v = {std::ldexp(1.f, -int(j % 65)), 0, 0};
+                if (variant == 11)
+                    v = {float(j % 3) * 1.e-8f, 0, 1e-8f};
+                if (variant == 12)
+                    v = {float(j % 7), float(j % 7), float(j % 7)};
+                const V a = v * size;
+                const V e = variant >= 7 ? V{} : V{size * .03f, 0, size * .02f};
+                m.vertices.push_back({a, {0, 0, 1}});
+                m.vertices.push_back({a + e, {0, 1, 0}});
+                m.vertices.push_back({a - e, {1, 0, 0}});
+                m.faces.push_back({j * 3, j * 3 + 1, j * 3 + 2, 0});
+            }
+            compare(m, w.materials);
+        }
+    }
+    auto full = meridian();
+    compare(full.fixed, full.materials);
+    Pose p;
+    for (double t : {0., .125, 1.9, 3.8}) {
+        full.animate(p, t);
+        compare(p.moving, full.materials);
+    }
+    std::cout << "Builder reference checks with "
+              << (chooseBuilder(Builder::Auto) == Builder::Avx2 ? "AVX2" : "scalar fallback") << "\n";
+}
+
 void layout() {
     auto w = triangle();
     Hierarchy h;
@@ -352,6 +427,7 @@ void images() {
 } // namespace
 int main() {
     try {
+        builders();
         layout();
         tree();
         motionBounds();

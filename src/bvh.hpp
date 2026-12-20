@@ -39,6 +39,9 @@ struct Data {
     float ratio;
 };
 static_assert(sizeof(Node) == 32 && sizeof(Tri) == 48 && sizeof(Data) == 32, "Incompatible std430 layout");
+enum class Builder { Auto, Scalar, Avx2 };
+Builder chooseBuilder(Builder requested);
+
 struct Hierarchy {
     struct Ref {
         Bounds bb;
@@ -50,7 +53,7 @@ struct Hierarchy {
     std::vector<Tri> triangles;
     std::vector<Data> attrib;
     int maxDepth = 0;
-    void build(const Mesh&, const std::vector<Material>&, bool packed = true);
+    void build(const Mesh&, const std::vector<Material>&, bool packed = true, Builder builder = Builder::Auto);
     // A changed face count, incompatible encoding or missing correspondence requires a full build.
     bool refit(const Mesh&, const std::vector<Material>&, bool packed = true);
     void releaseScratch();
@@ -58,6 +61,7 @@ struct Hierarchy {
   private:
     bool encoded = false;
     void pack(const Mesh&, const std::vector<Material>&);
+    void splitAvx2(int node, int begin, int end, int level);
     void split(int node, int begin, int end, int level);
 };
 } // namespace forge

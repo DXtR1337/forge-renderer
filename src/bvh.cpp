@@ -1,4 +1,7 @@
 #include "bvh.hpp"
+#if defined(FORGE_HAVE_AVX2) && defined(_MSC_VER)
+#include <intrin.h>
+#endif
 namespace forge {
 using std::max;
 using std::min;
@@ -9,7 +12,33 @@ u32 packn(V v) {
     return k(v.x) | (k(v.y) << 10) | (k(v.z) << 20);
 }
 
+bool supportsAvx2() {
+#if !defined(FORGE_HAVE_AVX2)
+    return false;
+#elif defined(_MSC_VER)
+    int data[4]{};
+    __cpuid(data, 0);
+    if (data[0] < 7)
+        return false;
+    __cpuidex(data, 1, 0);
+    // FMA, OSXSAVE, AVX and both XMM and YMM state. /arch:AVX2 may use BMI as well.
+    constexpr int need = (1 << 12) | (1 << 27) | (1 << 28);
+    if ((data[2] & need) != need || (_xgetbv(0) & 6) != 6)
+        return false;
+    __cpuidex(data, 7, 0);
+    constexpr int more = (1 << 3) | (1 << 5) | (1 << 8);
+    return (data[1] & more) == more;
+#else
+    return __builtin_cpu_supports("avx2") != 0;
+#endif
+}
 } // namespace
+Builder chooseBuilder(Builder requested) {
+    static const bool available = supportsAvx2();
+    if (requested == Builder::Avx2 && !available)
+        throw std::runtime_error("This build or CPU does not support --builder avx2");
+    return available && requested != Builder::Scalar ? Builder::Avx2 : Builder::Scalar;
+}
 void Hierarchy::split(int node, int begin, int end, int level) {
     maxDepth = max(maxDepth, level);
     Bounds b, cent;
@@ -83,7 +112,9 @@ void Hierarchy::split(int node, int begin, int end, int level) {
 void Hierarchy::releaseScratch() {
     std::vector<Ref>().swap(refs);
 }
-void Hierarchy::build(const Mesh& mesh, const std::vector<Material>& materials, bool packed) {
+void Hierarchy::build(const Mesh& mesh, const std::vector<Material>& materials, bool packed,
+                      Builder requested) {
+    [[maybe_unused]] Builder builder = chooseBuilder(requested);
     validateMesh(mesh, materials.size());
     const auto& vertices = mesh.vertices;
     const auto& faces = mesh.faces;
@@ -103,9 +134,14 @@ void Hierarchy::build(const Mesh& mesh, const std::vector<Material>& materials, 
     }
     nodes.resize(1);
     maxDepth = 0;
-    if (nf)
-        split(0, 0, nf, 0);
-    else
+    if (nf) {
+#if defined(FORGE_HAVE_AVX2)
+        if (builder == Builder::Avx2)
+            splitAvx2(0, 0, nf, 0);
+        else
+#endif
+            split(0, 0, nf, 0);
+    } else
         nodes[0] = {{1e8f, 1e8f, 1e8f}, 0, {1e8f, 1e8f, 1e8f}, 0};
     pack(mesh, materials);
     if (packed) {

@@ -61,7 +61,7 @@ def check_parity():
     # A non-aligned width, height, stripe boundary and initial frame index.
     common = ("render", "--width", W, "--height", H, "--start", 95,
               "--frames", 2, "--spp", 6, "--shutter", 3, "--audit", "--out", "-")
-    ref = run(*common, "--path", "reference", "--sums", "ref.f32", "--stats", "timing.csv")
+    ref = run(*common, "--path", "reference", "--builder", "scalar", "--sums", "ref.f32", "--stats", "timing.csv")
     require(len(ref) == 2 * W * H * 4, "RGBA size or stdout contamination")
     require(ref[:len(ref)//2] != ref[len(ref)//2:], "frozen animation")
     require(len(set(ref[::4])) > 48, "scene did not develop")

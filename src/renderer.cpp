@@ -174,7 +174,7 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
     GpuMesh fixed, moving;
     {
         Hierarchy h0;
-        h0.build(world.fixed, world.materials, packed);
+        h0.build(world.fixed, world.materials, packed, o.builder);
         h0.releaseScratch();
         if (o.consumeAssets)
             world.fixed = Mesh{};
@@ -250,7 +250,7 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
             if (o.refit && sub > 0 && live.refit(pose.moving, world.materials, packed))
                 ++r.refits;
             else
-                live.build(pose.moving, world.materials, packed);
+                live.build(pose.moving, world.materials, packed, o.builder);
             r.buildMs += elapsed(build);
             r.cpuMs += elapsed(prep);
             r.triangles += live.triangles.size();

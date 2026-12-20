@@ -204,6 +204,15 @@ class Film(unittest.TestCase):
         fresh, m = video(direct)
         self.assertEqual(fresh["new"],5)
         self.assertEqual(m,d[6:])
+        # Repeated frame indices with different tracks must use the right shot
+        # on every shutter sample, even across a cut to another scene.
+        (self.cwd/".forge-cache").rename(self.cwd/"second-cache")
+        flash = dict(id="flash", scene="eclipse", frames=2, track="core", at=[.33,.5])
+        merged, ticks = video(dict(self.film, shots=[other,flash,self.shot]))
+        self.assertEqual(merged["new"], 10)  # Six base frames, two cutaways and two new exposures.
+        self.assertEqual(ticks[:6],a)
+        self.assertEqual(ticks[-5:],m)
+        self.assertNotEqual(ticks[6],ticks[7])
 
 
 if __name__ == "__main__":

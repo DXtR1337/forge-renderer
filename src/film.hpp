@@ -62,7 +62,8 @@ struct Timeline {
     std::vector<Shot> shots;
     Timeline(const Json&, const Job&);
     void shrink(bool preview);
-    World open(const Shot&, std::shared_ptr<std::istream>&) const;
+    World open(const Shot&, std::shared_ptr<std::istream>&,
+               std::function<const Shot&()> current = {}) const;
     string key(const Shot&, int frame, const string& profile) const;
 };
 struct Frame {

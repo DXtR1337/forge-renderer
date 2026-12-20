@@ -447,8 +447,9 @@ string Timeline::key(const Shot& shot, int frame, const string& profile) const {
     return b;
 }
 
-World Timeline::open(const Shot& shot, std::shared_ptr<std::istream>& keep) const {
-    const auto& src = *shot.src;
+World Timeline::open(const Shot& initial, std::shared_ptr<std::istream>& keep,
+                     std::function<const Shot&()> current) const {
+    const auto& src = *initial.src;
     World w;
     if (src.kind == "meridian")
         w = meridian();
@@ -469,7 +470,9 @@ World Timeline::open(const Shot& shot, std::shared_ptr<std::istream>& keep) cons
         keep = std::make_shared<std::ifstream>(src.file, std::ios::binary);
         w = readStream(*keep);
     }
-    w.animate = [this, &shot, keep, source = std::move(w.animate)](Pose& pose, double sec) {
+    w.animate = [this, &initial, keep, current = std::move(current),
+                 source = std::move(w.animate)](Pose& pose, double sec) {
+        const auto& shot = current ? current() : initial;
         double f = sec * fps;
         // Match the exact representation used for invalidation, even for
         // fractional taps whose seconds do not round-trip through division.

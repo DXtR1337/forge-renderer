@@ -165,12 +165,19 @@ Json ranges(const Work& w) {
     return result;
 }
 
-void renderShot(const Timeline& movie, const Work& work, const Job& job, const Staging& files, double& trace,
-                double& post) {
-    if (work.pending.empty())
-        return;
+struct Draw {
+    const Shot* shot;
+    const Frame* frame;
+};
+
+// One context, static tree and material upload per source. A synchronous
+// submit advances the shot only after the last shutter sample of a frame.
+void renderSource(const Timeline& movie, const std::vector<Draw>& draws, const Job& job,
+                  const Staging& files, double& trace, double& post) {
     std::shared_ptr<std::istream> keep;
-    World world = movie.open(*work.shot, keep);
+    size_t at = 0, first = 0;
+    auto current = [&]() -> const Shot& { return *draws.at(at).shot; };
+    World world = movie.open(current(), keep, current);
     Options o;
     o.width = movie.width;
     o.height = movie.height;
@@ -182,26 +189,25 @@ void renderShot(const Timeline& movie, const Work& work, const Job& job, const S
     o.phaseFlush = true;
     o.audit = false;
     o.consumeAssets = true;
-    if (work.shot->src->kind == "eclipse")
+    if (current().src->kind == "eclipse")
         o.effect = Effect::Horizon;
     if (!job.oidn.empty()) {
         o.denoise = Denoise::OidnCuda;
         o.oidn = job.oidn;
     }
-    for (size_t idx : work.pending)
-        o.frameIndices.push_back(work.shot->tick(work.frames[idx].index));
+    for (const auto& draw : draws)
+        o.frameIndices.push_back(draw.shot->tick(draw.frame->index));
     o.frames = int(o.frameIndices.size());
     const bool preview = job.mode == "preview";
     const auto block = files.dir / "frames.h264";
     // Commit at least once per second at 24 fps. Limit temporary video data at 4K.
     const size_t limit = std::clamp<size_t>((64ull << 20) / (movie.width * movie.height), 1, 24);
     std::unique_ptr<Encoder> pipe;
-    size_t at = 0, first = 0;
     render(world, o, false, [&](const Result& r) {
         trace += r.rayMs;
         post += r.postMs;
-        const auto& f = work.frames[work.pending.at(at)];
-        if (work.shot->tick(f.index) != r.index)
+        const auto& f = *draws.at(at).frame;
+        if (current().tick(f.index) != r.index)
             throw runtime_error("Frame order changed");
         ++at;
         if (preview) {
@@ -211,17 +217,17 @@ void renderShot(const Timeline& movie, const Work& work, const Job& job, const S
         if (!pipe)
             pipe = std::make_unique<Encoder>(block, movie.width, movie.height, movie.fps);
         pipe->push(r.rgba);
-        if (at - first >= limit || at == work.pending.size()) {
+        if (at - first >= limit || at == draws.size()) {
             pipe->close();
             pipe.reset();
             auto slices = packets(block, at - first);
             for (size_t j = first; j < at; ++j)
-                storeFrame(work.frames[work.pending[j]], slices[j - first], files);
+                storeFrame(*draws[j].frame, slices[j - first], files);
             fs::remove(block);
             first = at;
         }
     });
-    if (at != work.pending.size())
+    if (at != draws.size())
         throw runtime_error("Renderer did not finish its frame list");
 }
 
@@ -460,8 +466,23 @@ Json execute(const Json& request, Job job) {
     if (job.charge)
         job.charge(samples);
     double trace = 0, post = 0;
-    for (const auto& row : work)
-        renderShot(t, row, job, files, trace, post);
+    // Two .forge streams may share the same static mesh while supplying
+    // different camera and actor poses. Keep the canonical asset path too.
+    std::map<std::pair<string,fs::path>,size_t> index;
+    std::vector<std::vector<Draw>> batches;
+    for (const auto& row : work) {
+        if (row.pending.empty())
+            continue;
+        const auto& src = *row.shot->src;
+        auto found = index.emplace(std::make_pair(src.id, src.file), batches.size());
+        if (found.second)
+            batches.emplace_back();
+        auto& pendingFrames = batches[found.first->second];
+        for (auto i : row.pending)
+            pendingFrames.push_back({row.shot, &row.frames[i]});
+    }
+    for (const auto& batch : batches)
+        renderSource(t, batch, job, files, trace, post);
     if (!job.chunks) {
         fs::path file = files.dir / (preview ? "strip.png" : "film.mp4");
         if (preview)

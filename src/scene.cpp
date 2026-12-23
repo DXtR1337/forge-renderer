@@ -45,7 +45,7 @@ u32 World::material(V color, float metal, float rough, int type, V emission) {
     return u32(materials.size() - 1);
 }
 
-static World dialScene(bool staticHub) {
+static World dialScene(bool staticHub, bool detail = false) {
     World world;
     Mesh& g = world.fixed;
     const u32 brass = world.material({.75f, .358f, .112f}, .91f, .275f, 2);
@@ -128,18 +128,48 @@ static World dialScene(bool staticHub) {
         V socket = c + side * 1.244f;
         for (float y : {-.192f, .192f}) {
             V foot = side * .755f + Y * y + Z * .198f;
-            rod(g, foot, socket, .061f, brass, 20, .042f);
-            rod(g, foot, foot + (socket - foot) * .35f, .082f, gunmetal, 20, .07f);
+            rod(g, foot, socket, .061f, brass, detail ? 48 : 20, .042f);
+            rod(g, foot, foot + (socket - foot) * .35f, .082f, gunmetal, detail ? 48 : 20, .07f);
             sphere(g, foot, .086f, gold, 10);
         }
-        rod(g, c + side * .981f, socket + side * .114f, .101f, bronze, 48);
+        rod(g, c + side * .981f, socket + side * .114f, .101f, bronze, detail ? 96 : 48);
         for (int j = 0; j < 4; j++)
             ring(g, socket + side * (.041f * j - .071f), side, .107f, .037f, .031f, j == 2 ? gold : brass,
-                 40);
+                 detail ? 96 : 40);
         sphere(g, socket, .095f, gold, 14);
-        rod(g, socket, socket + axis * .118f, .091f, brass, 40);
-        rod(g, socket + axis * .114f, socket + axis * .132f, .061f, enamel, 40);
-        rod(g, socket + axis * .131f, socket + axis * .135f, .032f, ice, 32);
+        rod(g, socket, socket + axis * .118f, .091f, brass, detail ? 96 : 40);
+        rod(g, socket + axis * .114f, socket + axis * .132f, .061f, enamel, detail ? 96 : 40);
+        rod(g, socket + axis * .131f, socket + axis * .135f, .032f, ice, detail ? 96 : 32);
+        if (detail) {
+            // Turned bezel, enamel recess, index screws and a fluted crown.
+            // These are actual profiles. Their occlusion and reflections
+            // belong to the scene and never depend on the renderer.
+            ring(g, socket + axis * .116f, axis, .0775f, .026f, .011f, bronze, 96, .31f);
+            ring(g, socket + axis * .122f, axis, .0875f, .007f, .005f, gold, 96, .30f);
+            ring(g, socket + axis * .122f, axis, .0645f, .0045f, .005f, gold, 96);
+            ring(g, socket + axis * .132f, axis, .046f, .0165f, .006f, gunmetal, 96, .22f);
+            ring(g, socket + axis * .135f, axis, .0395f, .003f, .004f, gold, 96, .26f);
+            ring(g, socket + axis * .135f, axis, .032f, .003f, .004f, bronze, 96);
+            for (int j = 0; j < 24; ++j) {
+                V along = polar(axis, j * tau / 24);
+                V crossway = cross(axis, along);
+                V pin = socket + along * .076f + axis * .122f;
+                if (j % 6) {
+                    block(g, pin, along * .0035f, crossway * .00078f, axis * .00095f, gold);
+                } else {
+                    rod(g, pin - axis * .001f, pin + axis * .002f, .00555f, gold, 18, .0043f);
+                    block(g, pin + axis * .0021f, along * .0037f, crossway * .00069f, axis * .00021f, enamel);
+                }
+            }
+            rod(g, socket + side * .107f, socket + side * .147f, .095f, gunmetal, 72, .089f);
+            ring(g, socket + side * .119f, side, .094f, .007f, .006f, gold, 72);
+            ring(g, socket + side * .146f, side, .089f, .010f, .007f, bronze, 72, .3f);
+            for (int j = 0; j < 48; ++j) {
+                V r = polar(side, tau * j / 48);
+                block(g, socket + side * .134f + r * .0925f, r * .003f, cross(side, r) * .0028f, side * .009f,
+                      brass);
+            }
+        }
     }
     // Outer bezel and individual indices.
     ring(g, c, axis, 1.117f, .146f, .148f, brass, 192);
@@ -154,8 +184,13 @@ static World dialScene(bool staticHub) {
         block(g, c + rad * 1.197f, rad * .028f, cross(axis, rad) * .022f, axis * .044f, bronze);
         if (i % 6 == 0) {
             V p = c + rad * 1.116f;
-            rod(g, p + axis * .088f, p + axis * .115f, .031f, brass, 20);
-            sphere(g, p + axis * .118f, .016f, pearl, 6);
+            rod(g, p + axis * .088f, p + axis * .115f, .031f, brass, detail ? 48 : 20);
+            sphere(g, p + axis * .118f, .016f, pearl, detail ? 16 : 6);
+            if (detail) {
+                ring(g, p + axis * .113f, axis, .029f, .008f, .009f, gold, 40, .28f);
+                ring(g, p + axis * .116f, axis, .0215f, .007f, .006f, enamel, 40, .3f);
+                ring(g, p + axis * .119f, axis, .016f, .004f, .004f, gold, 40, .28f);
+            }
         }
     }
     // Keep the historical stream and its face order unless the static partition is requested.
@@ -226,7 +261,7 @@ static World dialScene(bool staticHub) {
             float angle = i == 0 ? phase * 2 + .71f : i == 1 ? phase - 2.34f : -phase * 3 - 1.37f;
             V radial = polar(norm, angle, i == 1 ? dialZero : V{});
             V p = c + radial * (i == 0 ? .911f : i == 1 ? .76f : .605f);
-            sphere(a, p, i == 0 ? .090f : .079f, i == 0 ? enamel : i == 1 ? gold : pearl, 16);
+            sphere(a, p, i == 0 ? .090f : .079f, i == 0 ? enamel : i == 1 ? gold : pearl, detail ? 24 : 16);
             ring(a, p, unit(radial + Z * .3f), i == 0 ? .092f : .08f, .010f, .018f, i == 0 ? gold : bronze,
                  48, .14f, norm);
         }
@@ -235,6 +270,9 @@ static World dialScene(bool staticHub) {
 }
 World meridian() {
     return dialScene(false);
+}
+World chronometer() {
+    return dialScene(false, true);
 }
 World meridianStaticHub() {
     return dialScene(true);

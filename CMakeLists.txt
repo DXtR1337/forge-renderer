@@ -35,7 +35,7 @@ if(FORGE_AVX2 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64|x64|X86_6
 endif()
 add_library(forge_gl STATIC src/gl.cpp)
 target_link_libraries(forge_gl PUBLIC forge_core)
-add_executable(forge src/main.cpp src/renderer.cpp src/hybrid.cpp src/denoise.cpp src/interop.cpp src/film.cpp src/timeline.cpp src/codec.cpp src/scout.cpp src/agent.cpp src/meter.cpp src/glb.cpp)
+add_executable(forge src/main.cpp src/renderer.cpp src/hybrid.cpp src/denoise.cpp src/interop.cpp src/film.cpp src/timeline.cpp src/detail.cpp src/codec.cpp src/scout.cpp src/agent.cpp src/meter.cpp src/glb.cpp)
 find_package(Threads REQUIRED)
 target_link_libraries(forge PRIVATE forge_gl Threads::Threads)
 if(WIN32)

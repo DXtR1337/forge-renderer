@@ -69,7 +69,7 @@ Json scout(const Timeline& movie, const Shot& shot, int first, int end) {
     tree.releaseScratch();
     const float aspect = float(movie.height) / movie.width;
     int count = std::min(end - first, 33);
-    int worst = 0, index = first;
+    int worst = 0, index = first, hidden = 0, firstHidden = -1;
     // Keep only small pose records. Test alternative zooms against all sampled views,
     // regenerating neither actor meshes nor GPU images.
     struct View {
@@ -90,14 +90,22 @@ Json scout(const Timeline& movie, const Shot& shot, int first, int end) {
         if (shot.track != -1) {
             Sample s = shot.sample(shot.tick(f), movie.fps);
             auto& r = pose.stage.rows;
+            if (shot.track == -4) {
+                s.point = shot.detail(pose.moving);
+                if (shot.hidden(world, pose)) {
+                    if (hidden == 0)
+                        firstHidden = f;
+                    ++hidden;
+                }
+            }
             V rel = s.subject(pose.stage) - r[0].xyz;
             float depth = dot(rel, r[3].xyz);
             if (!(depth > 0))
                 throw std::runtime_error("Tracked point behind camera");
             float scale = r[0].w * movie.width / (36.f * depth);
-            float dx = dot(rel,r[1].xyz) * scale - (s.u - .5f) * movie.width;
-            float dy = dot(rel,r[2].xyz) * scale - (.5f - s.v) * movie.height;
-            worstPixels = std::max(worstPixels, std::hypot(dx,dy));
+            float dx = dot(rel, r[1].xyz) * scale - (s.u - .5f) * movie.width;
+            float dy = dot(rel, r[2].xyz) * scale - (.5f - s.v) * movie.height;
+            worstPixels = std::max(worstPixels, std::hypot(dx, dy));
         }
         views.push_back({f, pose.stage});
         int pct = blocked(pose.stage, tree, world, aspect);
@@ -108,6 +116,16 @@ Json scout(const Timeline& movie, const Shot& shot, int first, int end) {
     }
     Json q = Json::object();
     q["views"] = count;
+    if (shot.track == -4) {
+        Json detail = Json::object();
+        detail["surface"] = shot.pin.moving ? "moving" : "fixed";
+        detail["scale"] = std::round(double(shot.pin.magnification) * 10000.) / 10000.;
+        detail["hidden"] = hidden;
+        detail["checked"] = count;
+        if (hidden)
+            detail["first_hidden"] = firstHidden;
+        q["macro"] = std::move(detail);
+    }
     if (shot.track != -1)
         q["error"] = double(worstPixels);
     if (worst >= 33) {

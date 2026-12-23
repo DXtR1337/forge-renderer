@@ -4,6 +4,7 @@
 #include <fstream>
 #include <iostream>
 #include <set>
+#include <sstream>
 
 namespace forge::film {
 namespace {
@@ -13,7 +14,7 @@ using std::runtime_error;
 // Project paths, runtime limits, shaders, libraries and codec flags are not model-controlled.
 constexpr char tool[] = R"tool({
 "name":"forge_film",
-"description":"Make a 3D film. Send project once e.g. {id:'a',scene:'meridian',seconds:2,track:'core',orbit:[0,80]} or {fps,size:[w,h],shots:[...]}. Also eclipse or local OBJ/.forge/Stage PNG. Animate zoom/orbit/roll/focus/ev/light with numbers, pairs or {to,last:frames}. Track core, lamp index or [X,Y,Z] at:[x,y] from top left in 0..1. Null clears a field. plan costs, scout checks framing, compare+edit shows changes, film reuses frames.",
+"description":"3D film. Send project once {id:'a',path:'film',seconds:2,orbit:[0,80]} or {fps,size:[w,h],shots:[...]}. Scene meridian, chronometer, eclipse, OBJ, .forge or Stage PNG. Path film=fast, hybrid=soft shadows, packed=full tracing. Animate zoom/orbit/roll/focus/fstop/ev/light by value, pair or {to,last}. Track core, lamp or XYZ. macro:[x,y,scale,frame] picks original surface (defaults 3x, frame 0). Place with at:[x,y]. XY in 0..1 from top left. Null clears. Scout checks framing. Film reuses frames.",
 "inputSchema":{"type":"object","additionalProperties":false,"properties":{
 "project":{"type":["string","object"]},
 "action":{"type":"string","enum":["plan","scout","preview","compare","film","save","show","undo"]},
@@ -26,12 +27,11 @@ constexpr char tool[] = R"tool({
 "pick":{"type":"integer"},"frame":{"type":"integer"},
 "only":{"type":"string"},"draft":{"type":"boolean"},
 "range":{"type":"array","items":{"type":"integer"},"description":"[start,end)"},
-"meter":{"type":"object","description":"CPU {file:'frame.fneg',box:[x,y,w,h],ev:0.4} finds light gains. Or set a,b. With ev, protect:[box,...] within tolerance (0.05 EV). Optional step, save:true writes grade JSON."}
+"meter":{"type":"object","description":"CPU {file:'frame.fneg',box:[x,y,w,h],ev:0.4,protect:[box,...]} or set a,b. Optional tolerance, step, save:true writes grade JSON."}
 }}})tool";
 
-string imageData(const fs::path& path) {
+string imageData(std::istream& in) {
     constexpr char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    std::ifstream in(path, std::ios::binary);
     string result;
     u8 p[3];
     for (;;) {
@@ -201,6 +201,7 @@ void mutate(Json& next, const Json& op, Job& job) {
 
 struct Session {
     Job config;
+    string thumbnail;
     Json project, backup;
     int state = 0;
     std::vector<Json> choices;
@@ -406,7 +407,11 @@ struct Session {
                 params.at("name").str != "forge_film")
                 return error(-32602, "Unknown tool");
             Json input = params.has("arguments") ? params.at("arguments") : Json::object();
+            thumbnail.clear();
+            config.inlineSheet = &thumbnail;
             Json answer = safeCall(input);
+            if (!thumbnail.empty() && answer.has("file"))
+                answer["inline_bytes"] = U64(thumbnail.size());
             Json text = Json::object();
             text["type"] = "text";
             text["text"] = answer.dump();
@@ -415,12 +420,17 @@ struct Session {
             result["content"].list.push_back(std::move(text));
             const bool image = input.has("try") || (input.has("action") &&
                               (input.at("action").str == "preview" || input.at("action").str == "compare"));
-            if (image && answer.has("file") &&
-                answer.at("bytes").real("bytes", 0, 100000000) <= (2 << 20)) {
+            if (image && answer.has("file") && answer.has("bytes")) {
                 Json img = Json::object();
                 img["type"] = "image";
                 img["mimeType"] = "image/png";
-                img["data"] = imageData(localAsset(config.root, answer.at("file").str));
+                if (thumbnail.empty()) {
+                    std::ifstream file(localAsset(config.root, answer.at("file").str), std::ios::binary);
+                    img["data"] = imageData(file);
+                } else {
+                    std::istringstream file(thumbnail, std::ios::binary);
+                    img["data"] = imageData(file);
+                }
                 result["content"].list.push_back(std::move(img));
             }
         } else

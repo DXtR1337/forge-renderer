@@ -39,6 +39,45 @@ class Film(unittest.TestCase):
             self.assertTrue(result["error"])
         return result
 
+    def test_surface_tracking(self):
+        # The foreground card crosses the moving patch in frame 1 only.
+        sys.path.insert(0, str(ROOT / "examples"))
+        import scene
+        def quad(depth, left, right, mat):
+            return ([(left,depth,-.2),(right,depth,-.2),
+                     (right,depth,.2),(left,depth,.2)], (0,-1,0), mat)
+        rows = [(0.,0.,0.,0.)] * 144
+        rows[:4] = [(0,0,0,36),(1,0,0,2),(0,0,1,0),(0,1,0,0)]
+        camera = b"".join(scene.floats(*row) for row in rows)
+        base = (scene.integers(0x46534c41,0,0,0,0,0,0,2) +
+                scene.material((1,0,0)) + scene.material((0,1,0)) +
+                scene.mesh([quad(1,.1,.3,0)]))
+        data = b"".join(camera+scene.mesh([quad(2,x-.17,x+.17,1)]) for x in (0.,.4,.8))
+        file = self.cwd / "track.forge"
+        file.write_bytes(base+data)
+        shot = {"id":"pin","scene":file.name,"frames":3,"path":"film",
+                "macro":[.5,.52], "at":[[.4,.25],[.64,.8]], "roll":[-12,31]}
+        plan = dict(size=[800,450],fps=60,shutter=5,shots=[shot])
+        m = self.call(plan,action="scout")
+        self.assertLess(m["aim_px"],.01)
+        self.assertEqual(m["macro"]["pin"],dict(checked=3,first_hidden=1,hidden=1,
+                                               scale=3,surface="moving"))
+        # Selecting the fixed card produces a different anchor. Source-frame
+        # coordinates survive trimming, reversed playback and cache planning.
+        still = dict(shot,macro=[.7,.5,2])
+        fixed = self.call(dict(plan,shots=[still]),action="scout")
+        self.assertEqual(fixed["macro"]["pin"]["surface"],"fixed")
+        rev = dict(shot,id="again",reverse=True,trim=[1,3])
+        self.assertEqual(self.call(dict(plan,shots=[shot,rev]))["reuse"],2)
+        rev["macro"]=[.5,.52,6]
+        self.assertEqual(self.call(dict(plan,shots=[shot,rev]))["reuse"],0)
+        for macro in ([],[1,2],[.6],[.5,.5,0],[.5,.5,2,3],[.03,.22],False):
+            self.call(dict(shot,macro=macro),code=1)
+        self.call(dict(shot,track=0),code=1)
+        file.write_bytes(base+data+camera+scene.mesh([]))
+        failure = self.call(dict(shot,frames=4),action="scout",code=1)
+        self.assertIn("triangle",str(failure))
+
     def test_budget(self):
         q = self.call(self.shot)
         self.assertEqual((q["frames"], q["samples"]), (120, 120 * 1920 * 1080 * 24))
@@ -77,6 +116,16 @@ class Film(unittest.TestCase):
             saved = copy.deepcopy(self.film)
             saved["shots"][0][key] = value
             self.call(saved, code=1)
+
+    def test_aperture(self):
+        shot = dict(scene="chronometer", track="core", id="watch", frames=8, fstop=4)
+        other = dict(shot, id="change", fstop={"from": 4, "to": 8, "last": 2})
+        work = self.call(dict(shots=[shot, other], shutter=3, path="film"))
+        self.assertEqual(work["ranges"]["change"], [[6, 8]])
+        self.assertEqual(work["new"], 10)
+        self.assertEqual(self.call(dict(shot, fstop=[2, 8]))["new"], 8)
+        for invalid in [0, -1, 150, [4, -5]]:
+            self.call(dict(shot, fstop=invalid), code=1)
 
     def test_off_center_tracking(self):
         for size in ([3840,2160], [1080,1920], [1280,1280]):

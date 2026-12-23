@@ -172,10 +172,112 @@ void Encoder::preflight() {
     (void)ffmpeg();
 }
 
-Encoder::Encoder(const fs::path& out, int w, int h, int fps, const fs::path& audio, int start, int frames) {
+Encoder::Encoder() = default;
+void Encoder::decodeMark(const Bytes& png, const fs::path& rgba) {
+    // The operator provided one bounded PNG, not a URL, a filename pattern or a filter.
+    // Decode the exact bytes that identified this cache variant, once per cold export.
+    Encoder picture;
+    picture.p = std::make_unique<Impl>(std::vector<string>{"-hide_banner",
+                                                           "-loglevel",
+                                                           "error",
+                                                           "-xerror",
+                                                           "-nostdin",
+                                                           "-n",
+                                                           "-protocol_whitelist",
+                                                           "pipe",
+                                                           "-f",
+                                                           "image2pipe",
+                                                           "-c:v",
+                                                           "png",
+                                                           "-threads",
+                                                           "1",
+                                                           "-noautorotate",
+                                                           "-i",
+                                                           "pipe:0",
+                                                           "-map",
+                                                           "0:v:0",
+                                                           "-an",
+                                                           "-frames:v",
+                                                           "1",
+                                                           "-threads",
+                                                           "1",
+                                                           "-pix_fmt",
+                                                           "rgba",
+                                                           "-f",
+                                                           "rawvideo",
+                                                           fs::absolute(rgba).u8string()});
+    picture.push(png);
+    picture.close();
+}
+
+Encoder::Encoder(const fs::path& out, int w, int h, int fps, const fs::path& audio, int start, int frames,
+                 bool nvenc) {
     std::vector<string> args{"-hide_banner", "-loglevel", "error", "-nostdin", "-n"};
     string rate = std::to_string(fps);
-    if (w != 0) {
+    if (w && nvenc) {
+        // Keep a self-contained key frame for every cache entry, just like
+        // the software route. The muxer can reorder or trim without encoding.
+        args.insert(args.end(), {"-f",
+                                 "rawvideo",
+                                 "-pixel_format",
+                                 "nv12",
+                                 "-video_size",
+                                 std::to_string(w) + "x" + std::to_string(h),
+                                 "-framerate",
+                                 rate,
+                                 "-color_range",
+                                 "tv",
+                                 "-colorspace",
+                                 "bt709",
+                                 "-color_trc",
+                                 "bt709",
+                                 "-color_primaries",
+                                 "bt709",
+                                 "-chroma_sample_location",
+                                 "center",
+                                 "-i",
+                                 "pipe:0",
+                                 "-an",
+                                 "-c:v",
+                                 "h264_nvenc",
+                                 "-preset",
+                                 "p4",
+                                 "-tune",
+                                 "hq",
+                                 "-rc",
+                                 "constqp",
+                                 "-qp",
+                                 "16",
+                                 "-g",
+                                 "2",
+                                 "-bf",
+                                 "0",
+                                 "-aud",
+                                 "1",
+                                 "-forced-idr",
+                                 "1",
+                                 "-force_key_frames",
+                                 "expr:gte(n,0)",
+                                 "-zerolatency",
+                                 "1",
+                                 "-pix_fmt",
+                                 "nv12",
+                                 "-colorspace",
+                                 "bt709",
+                                 "-color_trc",
+                                 "bt709",
+                                 "-color_primaries",
+                                 "bt709",
+                                 "-color_range",
+                                 "tv",
+                                 "-chroma_sample_location",
+                                 "center",
+                                 "-bsf:v",
+                                 "h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_"
+                                 "coefficients=1:video_full_range_flag=0:chroma_sample_loc_type=1",
+                                 "-f",
+                                 "h264"});
+    } else if (w != 0) {
         args.insert(args.end(), {"-f",
                                  "rawvideo",
                                  "-pixel_format",
@@ -224,11 +326,11 @@ Encoder::Encoder(const fs::path& out, int w, int h, int fps, const fs::path& aud
             auto tick = [&](int i) { return (U64(i) * 48000 + fps / 2) / fps; };
             auto begin = tick(start), end = tick(start + frames);
             auto filter = "aresample=48000,atrim=start_sample=" + std::to_string(begin) +
-                          ":end_sample=" + std::to_string(end) + ",apad=whole_len=" +
-                          std::to_string(end - begin) + ",asetpts=N/SR/TB";
-            args.insert(args.end(), {"-protocol_whitelist", "file", "-i", fs::absolute(audio).u8string(),
-                                     "-map", "0:v:0", "-map", "1:a:0", "-af", filter, "-c:a",
-                                     "aac", "-b:a", "256k", "-ar", "48000"});
+                          ":end_sample=" + std::to_string(end) +
+                          ",apad=whole_len=" + std::to_string(end - begin) + ",asetpts=N/SR/TB";
+            args.insert(args.end(),
+                        {"-protocol_whitelist", "file", "-i", fs::absolute(audio).u8string(), "-map", "0:v:0",
+                         "-map", "1:a:0", "-af", filter, "-c:a", "aac", "-b:a", "256k", "-ar", "48000"});
         }
         args.insert(args.end(),
                     {"-map_metadata", "-1", "-c:v", "copy", "-movflags", "+faststart", "-f", "mp4"});
@@ -257,7 +359,7 @@ void Encoder::push(const Bytes& data) {
 }
 void Encoder::close() {
     if (p->finish())
-        throw runtime_error("FFmpeg failed. Check libx264, audio and disk space");
+        throw runtime_error("FFmpeg failed. Check the selected encoder, audio and disk space");
 }
 Encoder::~Encoder() = default;
 

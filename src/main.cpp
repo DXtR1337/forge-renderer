@@ -33,9 +33,9 @@ const char* usage = R"(Forge 0.1.0   |   C++ / OpenGL cinematic renderer
   forge plan|scout|preview|film MOVIE.json [--draft] [--max-samples N]
   forge info
   forge check [--shaders DIR]
-  forge render [--scene meridian|eclipse | --obj FILE | --input FILE] [options]
+  forge render [--scene meridian|chronometer|eclipse | --obj FILE | --input FILE] [options]
   forge export --input STAGE.png --out motion.glb
-  forge export [--scene meridian|eclipse | --obj FILE | --input FILE] --out FILE [options]
+  forge export [--scene meridian|chronometer|eclipse | --obj FILE | --input FILE] --out FILE [options]
 
 Scene and motion
   --width N --height N    Pixel dimensions (default 960 by 540)
@@ -287,7 +287,7 @@ Command parse(const std::vector<string>& args) {
         return c;
     if (int(!c.input.empty()) + int(!c.obj.empty()) + int(c.sceneFlag) > 1)
         throw runtime_error("Choose only one scene source");
-    if (c.scene != "meridian" && c.scene != "eclipse")
+    if (c.scene != "meridian" && c.scene != "eclipse" && c.scene != "chronometer")
         throw runtime_error("Unknown scene " + c.scene);
     if (c.up != "y" && c.up != "z")
         throw runtime_error("Expected y or z for --up");
@@ -605,7 +605,10 @@ int run(const std::vector<string>& args) {
             throw runtime_error("Cannot open OBJ");
         world = studio(readObj(input, c.up == "y"));
     } else if (!photo)
-        world = c.scene == "eclipse" ? eclipse() : c.staticHub ? meridianStaticHub() : meridian();
+        world = c.scene == "eclipse"       ? eclipse()
+                : c.scene == "chronometer" ? chronometer()
+                : c.staticHub              ? meridianStaticHub()
+                                           : meridian();
     reframe(world, c.orbit, c.distance);
     if (c.action == "export") {
         if (c.out.extension() == ".glb") {

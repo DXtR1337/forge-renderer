@@ -171,6 +171,17 @@ class Hybrid(unittest.TestCase):
             self.assertGreater(panes[0][1],dark+.24*(lit-dark))
             self.assertGreater(panes[0][1],panes[0][0]*1.3)
 
+    def test_cache(self):
+        def preview(a,b,limit):
+            project = {"size":[64,36], "spp":3, "shots":[{"id":"a","path":a,"frames":1},
+                                                           {"id":"b","path":b,"frames":1}]}
+            return json.loads(self.cli("preview","-","--max-samples",limit,data=json.dumps(project).encode()))
+        first = preview("packed","hybrid", 2*320*180*3)
+        self.assertEqual((first["new"],first["hybrid_frames"]), (2,1))
+        second = preview("hybrid","packed", 0)
+        self.assertEqual((second["reuse"],second["samples"]), (2,0))
+        self.assertNotEqual((self.root / first["file"]).read_bytes(), (self.root / second["file"]).read_bytes())
+
 
 if __name__ == "__main__":
     unittest.main(argv=[sys.argv[0]])

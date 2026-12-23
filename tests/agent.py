@@ -41,6 +41,31 @@ class Protocol(unittest.TestCase):
         self.assertEqual(task.returncode, 0, task.stderr)
         return list(map(json.loads, task.stdout.splitlines()))
 
+    def test_fast_film_budget(self):
+        doc = {"size":[320,180], "shutter":5, "path":"film",
+               "shots":[{"id":"a", "frames":4},{"id":"b", "frames":3, "path":"packed"}]}
+        a,b,c = self.send({"project":doc},{"edit":{"id":"b","path":"film"}},
+                          {"project":dict(doc,spp=10)})
+        self.assertEqual((a["hybrid_frames"],a["samples"]), (4,320*180*(4*5+3*24)))
+        # The second shot now repeats three existing frames of the same view.
+        self.assertEqual((b["hybrid_frames"],b["reuse"],b["samples"]), (7,3,320*180*4*5))
+        self.assertEqual(c["samples"],320*180*7*10)
+
+    def test_hybrid_budget(self):
+        project = {"size": [96,54], "path":"hybrid", "shots":[{"id":"a","frames":3},
+                                                             {"id":"b","frames":3,"path":"packed"}]}
+        a,b,c,d,e,f,g = self.send({"project":project}, {"edit":{"id":"b","path":None}},
+                               {"edit":{"id":"a","path":"invalid"}}, {"action":"show"},
+                               {"action":"undo"}, {"project":dict(project, spp=15, shutter=5)},
+                               {"project":{"frames":2, "path":"hybrid"}})
+        self.assertEqual((a["hybrid_frames"], a["new"], a["samples"]), (3,6,3*96*54*(6+24)))
+        self.assertEqual((b["hybrid_frames"], b["reuse"], b["samples"]), (6,3,3*96*54*6))
+        self.assertFalse(c["ok"])
+        self.assertNotIn("path", d["project"]["shots"][1])
+        self.assertEqual(e["samples"], a["samples"])
+        self.assertEqual(f["samples"], 6*96*54*15)
+        self.assertEqual(g["samples"], 2*1920*1080*6)
+
     def test_edit(self):
         r = self.send({"project": SCENE}, {"action":"preview"}, {"action":"film"},
                       {"edit":{"id":"ring","light":{"to":3,"last":12}}, "only":"ring"},
@@ -331,6 +356,28 @@ class Protocol(unittest.TestCase):
         multiplier = r["foreground"][0]["try_zoom_multiplier"]
         fixed = dict(bad, zoom=[x*multiplier for x in bad["zoom"]])
         self.assertEqual(self.send({"project": fixed, "action":"scout"})[0]["foreground"], [])
+
+    @unittest.skipUnless(GPU, "GL")
+    def test_large_sheet(self):
+        import struct
+        shots = [{"id":str(i), "frames":5, "start":i*.05} for i in range(3)]
+        r = self.send(*initialize(), call(1, {"project":{"shots":shots},"action":"preview"}),
+                      call(2, {"action":"preview","only":"2"}), mode="mcp", budget=15*320*180*3)
+        info, image = r[1]["result"]["content"]
+        doc = json.loads(info["text"])
+        original = (self.root/doc["file"]).read_bytes()
+        small = base64.b64decode(image["data"],validate=True)
+        self.assertGreater(len(original), 2 << 20)
+        self.assertEqual(len(original),doc["bytes"])
+        self.assertEqual(len(small),doc["inline_bytes"])
+        self.assertLess(len(image["data"]),2 << 20)
+        self.assertEqual(struct.unpack_from(">II",original,16),(1600,594))
+        self.assertEqual(struct.unpack_from(">II",small,16),(800,324))
+        self.assertEqual(len(doc["picks"]),3)
+        info, image = r[2]["result"]["content"]
+        doc = json.loads(info["text"])
+        self.assertNotIn("inline_bytes",doc)
+        self.assertEqual(base64.b64decode(image["data"],validate=True), (self.root/doc["file"]).read_bytes())
 
     @unittest.skipUnless(GPU, "GL")
     def test_budget_and_image(self):

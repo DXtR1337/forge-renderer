@@ -52,7 +52,7 @@ Scene and motion
 
 Rendering
   --path reference|packed|tiles|hybrid    Hybrid uses raster visibility and cached diffuse light
-  --path film              Raster motion and exposure-local reflection reuse
+  --path film              Raster motion, exposure-local reuse and the film look below
   --path hybrid-a          Cached diffuse light and shadow maps
   --path hybrid-b          As above with selective reflections and refraction
   --path hybrid            Selective glossy transport and traced soft shadows
@@ -66,6 +66,7 @@ Rendering
   --motion-window N        Hybrid only. Refit across frames with guarded keys every N (2..64)
   --pose-ahead             Hybrid only. Prepare the next central pose during post
   --pipe-nv12              Send centred limited BT.709 NV12 via --out - instead of RGBA
+  --pipe-p010              The same in ten bits, without an 8-bit stage in between
   --static-hub             Build Meridian's stationary hub once (render only)
   --local-stack            Profile the older per-call BVH stack in packed modes
   --rows N                 Dispatch height, multiple of 8 or 0 for automatic
@@ -77,6 +78,11 @@ Rendering
   --shaders DIR            Override the built-in shader set
   --audit                  Also read back and validate HDR signal on CPU
 
+Film look, for --path film
+  --look film|classic      The film chain or the plain one of the path tracer (default film)
+  --film KEY=N[,KEY=N]     Set single controls, 0 turns one off. Keys and defaults:
+                           print 1, halation 1, flare 1, grain 1, mist .5, vignette 1,
+                           aberration 1
   --strict-reuse           Compare lamps exactly inside an exposure, no flicker tolerance
 
 Output
@@ -245,6 +251,8 @@ Command parse(const std::vector<string>& args) {
             o.poseAhead = true;
         else if (key == "--pipe-nv12")
             o.nv12 = true;
+        else if (key == "--pipe-p010")
+            o.p010 = true;
         else if (key == "--static-hub")
             c.staticHub = true;
         else if (key == "--discard")
@@ -261,6 +269,13 @@ Command parse(const std::vector<string>& args) {
             o.countRays = true;
         else if (key == "--strict-reuse")
             o.strictReuse = true;
+        else if (key == "--look") {
+            const string v = value();
+            if (v != "film" && v != "classic")
+                throw runtime_error("Expected --look film or classic");
+            o.classic = v == "classic";
+        } else if (key == "--film")
+            parseLook(value(), o.look);
         else if (key == "--audit")
             o.audit = true;
         else
@@ -279,12 +294,15 @@ Command parse(const std::vector<string>& args) {
         throw runtime_error("--count-rays requires --stats-json");
     if (o.refit && c.action != "render")
         throw runtime_error("--refit requires render");
-    if ((o.poseAhead || o.nv12) && c.action != "render")
+    const bool video = o.nv12 || o.p010;
+    if ((o.poseAhead || video) && c.action != "render")
         throw runtime_error("Video options require render");
-    if (o.nv12 && (c.out != "-" || !c.negative.empty() || !c.pfm.empty() || !c.sums.empty() || o.audit ||
-                   o.width % 4 || o.height % 2))
+    if (o.nv12 && o.p010)
+        throw runtime_error("Choose --pipe-nv12 or --pipe-p010");
+    if (video && (c.out != "-" || !c.negative.empty() || !c.pfm.empty() || !c.sums.empty() || o.audit ||
+                  o.width % 4 || o.height % 2))
         throw runtime_error(
-            "--pipe-nv12 requires --out -, width divisible by 4, even height and no extra image outputs");
+            "Piped video requires --out -, width divisible by 4, even height and no extra image outputs");
     if (o.poseAhead && c.input == "-")
         throw runtime_error("--pose-ahead needs an independent file or built-in scene");
     if (c.action == "check" || c.action == "info")
@@ -315,7 +333,7 @@ Command parse(const std::vector<string>& args) {
         if (!c.negative.empty())
             throw runtime_error("--negative requires path tracing, use --path packed");
     }
-    for (auto key : {"--strict-reuse"})
+    for (auto key : {"--look", "--film", "--strict-reuse"})
         if (o.path != Path::Film && seen.count(key))
             throw runtime_error(string(key) + " requires --path film");
     if (o.shutter % 2 == 0 || o.shutter > o.spp)
@@ -465,10 +483,11 @@ class Report {
             << ",\"negative\":" << (o.capture ? "true" : "false")
             << ",\"instrumented\":" << (o.countRays ? "true" : "false")
             << ",\"static_hub\":" << (c.staticHub ? "true" : "false");
-        if (o.motionWindow || o.poseAhead || o.nv12)
+        if (o.motionWindow || o.poseAhead || o.nv12 || o.p010)
             out << ",\"motion_window\":" << o.motionWindow
                 << ",\"pose_ahead\":" << (o.poseAhead ? "true" : "false")
-                << ",\"pipe_nv12\":" << (o.nv12 ? "true" : "false");
+                << ",\"pipe_nv12\":" << (o.nv12 ? "true" : "false")
+                << ",\"pipe_p010\":" << (o.p010 ? "true" : "false");
         out << ",\"frames\":[";
     }
     void pipeSummary(VideoPipe::Stats v) { delivered = v; }
@@ -661,18 +680,18 @@ int run(const std::vector<string>& args) {
         std::cerr << "Note: shutter phases get unequal sample counts. For equal weights, use a multiple of "
                   << o.shutter << " spp.\n";
     std::unique_ptr<VideoPipe> pipe;
-    if (o.nv12) {
+    if (o.nv12 || o.p010) {
 #ifdef SIGPIPE
         std::signal(SIGPIPE, SIG_IGN);
 #endif
         std::cin.tie(nullptr);
         std::cerr.tie(nullptr);
-        pipe = std::make_unique<VideoPipe>(size_t(o.width) * o.height * 3 / 2);
+        pipe = std::make_unique<VideoPipe>(o.videoBytes());
         o.videoSink = [&](std::vector<u8>& frame) { pipe->put(frame); };
     }
     render(world, o, !c.pfm.empty() || !c.sums.empty() || o.audit, [&](const Result& r) {
         auto t = std::chrono::steady_clock::now();
-        if (!o.nv12)
+        if (!pipe)
             save(framePath(c.out, r.index, o.frames), [&](std::ostream& out) {
                 if (c.out.extension() == ".png")
                     writePng(out, o.width, o.height, r.rgba);
@@ -703,9 +722,8 @@ int run(const std::vector<string>& args) {
     });
     if (pipe) {
         auto delivered = pipe->finish();
-        if (delivered.frames != o.frames ||
-            delivered.bytes != std::uint64_t(o.frames) * o.width * o.height * 3 / 2)
-            throw runtime_error("Incomplete NV12 output");
+        if (delivered.frames != o.frames || delivered.bytes != std::uint64_t(o.frames) * o.videoBytes())
+            throw runtime_error("Incomplete video output");
         report.pipeSummary(delivered);
     }
     report.close();

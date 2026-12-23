@@ -258,7 +258,7 @@ Timeline::Timeline(const Json& input, const Job& job) {
         throw runtime_error("Provide 1 to 1024 shots");
     const float pickAspect = float(height) / float(width);
     if (job.mode == "preview" || job.draft)
-        shrink(job.mode == "preview");
+        shrink(job.mode == "preview", job.nvenc ? 4 : 2); // the hardware encoder takes steps of four
     std::set<string> names;
     std::map<string, std::shared_ptr<Source>> sources;
     for (const auto& item : *rows) {
@@ -362,10 +362,10 @@ Timeline::Timeline(const Json& input, const Job& job) {
     }
 }
 
-void Timeline::shrink(bool preview) {
+void Timeline::shrink(bool preview, int step) {
     int longest = preview ? 320 : 512;
     double scale = std::min(1., longest / double(std::max(width, height)));
-    width = std::max(2, 2 * int(std::round(width * scale / 2)));
+    width = std::max(step, step * int(std::round(width * scale / step)));
     height = std::max(2, 2 * int(std::round(height * scale / 2)));
     spp = std::min(spp, preview ? 3 : 6);
     shutter = std::min(shutter, spp >= 3 && !preview ? 3 : 1);

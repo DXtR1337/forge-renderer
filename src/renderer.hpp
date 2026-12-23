@@ -9,6 +9,11 @@ inline bool isRaster(Path p) {
 inline bool shadowMaps(Path p) {
     return p == Path::Mapped || p == Path::Gloss || p == Path::Film;
 }
+// The film look. A negative value takes the default of the path: on for
+// --path film, off elsewhere and with --look classic. Zero turns a stage off.
+struct FilmLook {
+    float flare = -1, halation = -1, grain = -1, print = -1, mist = -1, vignette = -1, aberration = -1;
+};
 struct Options {
     int width = 960, height = 540, spp = 16, shutter = 1, frames = 1, start = 0, fps = 24, rows = 0,
         batch = 1, tile = 4;
@@ -18,10 +23,13 @@ struct Options {
     bool ring = false, autoBatch = false, phaseFlush = false, refit = false;
     int motionWindow = 0;
     bool poseAhead = false;
-    // NV12 is exclusively a delivery path. The sink may swap a same-sized buffer.
-    bool nv12 = false, profileSteps = false;
     // Exact light comparison for reuse of maps and responses inside an exposure.
     bool strictReuse = false;
+    FilmLook look;
+    bool classic = false; // the image chain of the path tracer, on the film path
+    // 8-bit NV12 and 10-bit P010 are delivery formats. The sink may swap a same-sized buffer.
+    bool nv12 = false, p010 = false, profileSteps = false;
+    size_t videoBytes() const { return size_t(width) * height * 3 / (p010 ? 1 : 2); }
     std::function<void(std::vector<u8>&)> videoSink;
     // Optional decoration of a verified display buffer, just before delivery.
     // Runs on the producer thread, never on a worker or on HDR data.
@@ -73,6 +81,10 @@ struct Result {
     std::vector<float> accum;
 };
 using Submit = std::function<void(const Result&)>;
+// Resolve the defaults of the film look for these options.
+FilmLook filmLook(const Options&);
+// Parse KEY=VALUE[,KEY=VALUE...] into the look. Throws on an unknown key.
+void parseLook(const std::string&, FilmLook&);
 void checkShaders(const std::filesystem::path& dir);
 void render(World& world, const Options& options, bool retainHdr, const Submit& submit);
 } // namespace forge

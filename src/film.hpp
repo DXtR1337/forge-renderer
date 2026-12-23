@@ -83,7 +83,7 @@ struct Timeline {
         return std::min(spp, shutter * ((5 + shutter - 1) / shutter));
     }
     Timeline(const Json&, const Job&);
-    void shrink(bool preview);
+    void shrink(bool preview, int step = 2);
     void pick(Shot&, const Json&, int duration, float aspect) const;
     World open(const Shot&, std::shared_ptr<std::istream>&, std::function<const Shot&()> current = {},
                Stage* original = nullptr) const;

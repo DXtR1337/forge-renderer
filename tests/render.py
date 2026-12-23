@@ -128,7 +128,7 @@ def check_incomplete():
     shutil.copytree(ROOT / "shaders", folder)
     path = folder / "develop.glsl"
     text = path.read_text()
-    require(text.count("imageStore(dest, ij,") == 1, "test needs an updated display shader")
+    require("imageStore(dest, ij," in text, "test needs an updated display shader")
     path.write_text(text.replace("imageStore(dest, ij,", "if (ij.x != 17 || ij.y != 3) imageStore(dest, ij,"))
     run("render", "--shaders", folder, "--width", 55, "--height", 33, "--spp", 2, "--out", "missing.png",
         "--stats-json", "missing.json", success=False)

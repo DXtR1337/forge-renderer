@@ -9,7 +9,21 @@ import subprocess
 from pathlib import Path
 
 
-def encoder_command(ffmpeg, partial, width, height, fps, nvenc, pipe_nv12=False):
+def encoder_command(ffmpeg, partial, width, height, fps, nvenc, pipe_nv12=False, pipe_p010=False):
+    if pipe_p010:
+        # Ten bits from the print to the file. Players on Apple devices want the hvc1 tag.
+        # No B-frames: NVIDIA cards before Turing refuse them in HEVC.
+        video = (["-c:v", "hevc_nvenc", "-preset", "p5", "-profile:v", "main10", "-rc", "constqp", "-qp", "18",
+                  "-g", str(fps), "-bf", "0", "-pix_fmt", "p010le"] if nvenc else
+                 ["-c:v", "libx265", "-crf", "16", "-preset", "medium", "-pix_fmt", "yuv420p10le",
+                  "-x265-params", "pools=4:log-level=error"])
+        tags = ["-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709",
+                "-color_trc", "bt709", "-chroma_sample_location", "center"]
+        vui = ("hevc_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1"
+               ":video_full_range_flag=0:chroma_sample_loc_type=1")
+        return [ffmpeg, "-nostdin", "-v", "error", "-xerror", "-n", "-f", "rawvideo", "-pixel_format", "p010le",
+                "-video_size", f"{width}x{height}", "-framerate", str(fps), *tags, "-i", "pipe:0",
+                "-an", *video, *tags, "-tag:v", "hvc1", "-bsf:v", vui, "-movflags", "+faststart", str(partial)]
     if pipe_nv12:
         # Already limited-range, centred 4:2:0 BT.709. No second RGB conversion.
         video = (["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "constqp", "-qp", "16",
@@ -54,9 +68,13 @@ def main():
     parser.add_argument("--spp", type=int, help="default 24, or max(5, shutter) on the film path")
     parser.add_argument("--shutter", type=int, choices=(1, 3, 5, 7, 9), help="default 3, or 5 on the film path")
     parser.add_argument("--path", choices=["reference", "packed", "tiles", "film"], default="packed")
-    parser.add_argument("--pipe-nv12", action="store_true", help="GPU conversion to BT.709 NV12, width divisible by four")
+    video = parser.add_mutually_exclusive_group()
+    video.add_argument("--pipe-nv12", action="store_true", help="GPU conversion to BT.709 NV12, width divisible by four")
+    video.add_argument("--pipe-p010", action="store_true", help="the same in ten bits, encoded as HEVC Main 10")
+    parser.add_argument("--look", choices=("film", "classic"), help="film path only, see docs/film-look.md")
+    parser.add_argument("--film", metavar="KEY=N[,KEY=N]", help="film path only, single controls of the look")
     parser.add_argument("--batch", type=int, default=1)
-    parser.add_argument("--nvenc", action="store_true", help="use h264_nvenc instead of libx264")
+    parser.add_argument("--nvenc", action="store_true", help="encode on an NVIDIA GPU instead of the CPU")
     parser.add_argument("--filter", choices=["guided", "off", "oidn", "cuda", "shared"], default="guided")
     parser.add_argument("--oidn-lib", type=Path)
     args = parser.parse_args()
@@ -64,8 +82,10 @@ def main():
         args.shutter = 5 if args.path == "film" else 3
     if args.spp is None:
         args.spp = max(5, args.shutter) if args.path == "film" else 24
-    if args.pipe_nv12 and args.width % 4:
-        parser.error("--pipe-nv12 requires a width divisible by four")
+    if (args.pipe_nv12 or args.pipe_p010) and args.width % 4:
+        parser.error("Piped video requires a width divisible by four")
+    if (args.look or args.film) and args.path != "film":
+        parser.error("--look and --film require --path film")
     if args.width % 2 or args.height % 2 or min(args.width, args.height, args.fps, args.frames) <= 0:
         parser.error("Use positive fps and frame count, plus even positive dimensions")
     if not args.shutter <= args.spp <= 4096 or not 1 <= args.batch <= 16:
@@ -104,7 +124,7 @@ def main():
                 "--spp", args.spp, "--shutter", args.shutter, "--width", args.width,
                 "--height", args.height, "--path", args.path, "--batch", args.batch,
                 "--filter", args.filter, "--exposure", args.exposure]
-    for key in ("tile", "up", "effect", "stats"):
+    for key in ("tile", "up", "effect", "stats", "look", "film"):
         value = getattr(args, key)
         if value is not None:
             renderer.extend(["--" + key, value])
@@ -119,14 +139,17 @@ def main():
             renderer.append("--pose-ahead")
     if args.pipe_nv12:
         renderer.append("--pipe-nv12")
+    if args.pipe_p010:
+        renderer.append("--pipe-p010")
     partial = args.output.absolute().with_name(args.output.stem + ".partial.mp4")
     if partial.exists():
         parser.error(f"An earlier partial export exists at {partial}")
-    command = encoder_command(ffmpeg, partial, args.width, args.height, args.fps, args.nvenc, args.pipe_nv12)
+    command = encoder_command(ffmpeg, partial, args.width, args.height, args.fps, args.nvenc, args.pipe_nv12,
+                              args.pipe_p010)
     if args.plan:
         print(json.dumps(dict(schema="forge-film-pipe/1", renderer=list(map(str, renderer)), encoder=command,
-                              pixel_format="nv12" if args.pipe_nv12 else "rgba",
-                              bytes_per_frame=args.width * args.height * (3 if args.pipe_nv12 else 8) // 2,
+                              pixel_format="p010le" if args.pipe_p010 else "nv12" if args.pipe_nv12 else "rgba",
+                              bytes_per_frame=args.width * args.height * (3 if args.pipe_nv12 else 6 if args.pipe_p010 else 8) // 2,
                               source_poses=args.frames * args.shutter if args.input else None,
                               output=str(args.output.absolute()))))
         return

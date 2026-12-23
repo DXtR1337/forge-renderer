@@ -136,9 +136,11 @@ struct Programs {
             reconstruct.compile(o.shaders, {"reconstruct.glsl"},
                                 o.denoise == Denoise::Off ? "#define RAW_ONLY 1\n" : "");
         finite.compile(o.shaders, {"finite.glsl"});
-        develop.compile(o.shaders, {"develop.glsl"});
-        if (o.nv12)
-            video.compile(o.shaders, {"nv12.glsl"});
+        develop.compile(o.shaders, {"develop.glsl"},
+                        std::string(o.path == Path::Film ? "#define FILM_PRINT 1\n" : "") +
+                            (o.p010 ? "#define OUTPUT_FORMAT rgba16f\n" : ""));
+        if (o.nv12 || o.p010)
+            video.compile(o.shaders, {o.p010 ? "p010.glsl" : "nv12.glsl"});
     }
 };
 void uploadTextures(const Context& context, World& world, Texture* banks, bool consume) {
@@ -167,12 +169,70 @@ void uniform(GLuint program, const char* name, int value) {
         glUniform1i(location, value);
 }
 } // namespace
+namespace {
+struct LookField {
+    const char* name;
+    float FilmLook::* field;
+    float on, off;
+};
+// Defaults for --path film, then for every other path and --look classic.
+constexpr LookField lookFields[] = {
+    {"flare", &FilmLook::flare, 1.f, 0.f},
+    {"halation", &FilmLook::halation, 1.f, 0.f},
+    {"grain", &FilmLook::grain, 1.f, 0.f},
+    {"print", &FilmLook::print, 1.f, 0.f},
+    {"mist", &FilmLook::mist, .5f, 1.f},
+    {"vignette", &FilmLook::vignette, 1.f, 1.f},
+    {"aberration", &FilmLook::aberration, 1.f, 1.f},
+};
+} // namespace
+FilmLook filmLook(const Options& o) {
+    const bool on = o.path == Path::Film && !o.classic;
+    FilmLook r = o.look;
+    for (const auto& f : lookFields)
+        if (r.*f.field < 0.f)
+            r.*f.field = on ? f.on : f.off;
+    return r;
+}
+void parseLook(const std::string& text, FilmLook& look) {
+    size_t at = 0;
+    while (at <= text.size()) {
+        size_t end = text.find(',', at);
+        if (end == std::string::npos)
+            end = text.size();
+        const std::string item = text.substr(at, end - at);
+        const size_t eq = item.find('=');
+        if (eq == std::string::npos)
+            throw std::runtime_error("Expected KEY=VALUE in --film, got " + item);
+        const std::string key = item.substr(0, eq);
+        float value = 0.f;
+        try {
+            size_t used = 0;
+            value = std::stof(item.substr(eq + 1), &used);
+            if (used != item.size() - eq - 1)
+                throw std::runtime_error("trailing text");
+        } catch (...) {
+            throw std::runtime_error("Invalid number in --film " + item);
+        }
+        if (!(value >= 0.f && value <= 100.f))
+            throw std::runtime_error("--film values must be in [0, 100]");
+        bool found = false;
+        for (const auto& f : lookFields)
+            if (key == f.name) {
+                look.*f.field = value;
+                found = true;
+            }
+        if (!found)
+            throw std::runtime_error("Unknown --film control " + key);
+        at = end + 1;
+    }
+}
 void checkShaders(const std::filesystem::path& dir) {
     Context context;
     context.initialize();
     Options o;
     o.shaders = dir;
-    constexpr int variants = 17;
+    constexpr int variants = 19;
     for (int k = 0; k < variants; ++k) {
         o.path = k < 2 ? Path::Reference : k < 4 ? Path::Packed : Path::Tiles;
         o.tile = k == 5 ? 2 : k == 7 ? 8 : 4;
@@ -206,12 +266,17 @@ void checkShaders(const std::filesystem::path& dir) {
             o.path = Path::Gloss;
             o.effect = Effect::Horizon;
         }
-        if (k == 16)
+        // The film path with traced shadows, with shadow maps, and with the plain print.
+        if (k >= 16)
             o.path = Path::Film;
+        o.classic = o.p010 = k == 18;
+        o.nv12 = k == 17;
         Programs p;
-        p.init(o, k != 0, k > 1, k == 3 || k == 6 || k == 10 || k == 12 || k == 15);
+        p.init(o, k != 0, k > 1 && k < 17, k == 3 || k == 6 || k == 10 || k == 12 || k == 15);
         std::cerr << "Shader variant " << k + 1 << "/" << variants << " linked\n";
     }
+    Program shared; // hands frames to an external denoiser
+    shared.compile(dir, {"shared.glsl"});
 }
 void render(World& world, const Options& o, bool retainHdr, const Submit& submit) {
     const int w = o.width, h = o.height;
@@ -232,8 +297,10 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
         throw std::runtime_error("Motion window requires hybrid and refit with a span of 2 to 64 frames");
     if (o.poseAhead && (!hybrid || o.capture))
         throw std::runtime_error("Pose prefetch requires hybrid");
-    if (o.nv12 && (!o.videoSink || w % 4 || h % 2 || retainHdr || o.capture))
-        throw std::runtime_error("NV12 needs a raw output sink, width divisible by 4 and even height");
+    const bool video = o.nv12 || o.p010;
+    if (video && ((o.nv12 && o.p010) || !o.videoSink || w % 4 || h % 2 || retainHdr || o.capture))
+        throw std::runtime_error(
+            "NV12 and P010 need a raw output sink, width divisible by 4 and even height");
     if (o.path == Path::Probe && o.effect != Effect::None)
         throw std::runtime_error("Probe control does not include screen effects");
     if (useField && o.capture)
@@ -243,8 +310,8 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
     context.initialize();
     if (w > context.maxTexture || h > context.maxTexture)
         throw std::runtime_error("Requested frame exceeds texture limit");
-    if (o.nv12 && h + h / 2 > context.maxTexture)
-        throw std::runtime_error("NV12 height exceeds the driver's texture limit");
+    if (video && h + h / 2 > context.maxTexture)
+        throw std::runtime_error("Video height exceeds the driver's texture limit");
     if (o.path == Path::Film && context.computeImages < 8)
         throw std::runtime_error("The film path needs eight compute image units. Try --path hybrid-b");
     if (hybrid && (context.computeImages < 7 || context.maxLayers < Hybrid::layers * 3 ||
@@ -266,6 +333,7 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
         if (std::min(perStage, slots) < 8)
             throw std::runtime_error("Ray counts require eight storage buffer bindings");
     }
+    const FilmLook look = filmLook(o);
     Programs programs;
     programs.init(o, masked, glass, external);
     std::unique_ptr<Denoiser> denoiser;
@@ -296,9 +364,11 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
     aa[0].make(9, w, h, GL_RGBA16F, 0, true);
     if (!external && o.denoise != Denoise::Off)
         aa[1].make(10, w, h, GL_RGBA16F);
-    result.make(11, w, h, GL_RGBA8);
-    if (o.nv12)
-        movie.make(15, w / 4, h + h / 2, GL_R32UI);
+    // Stills and NV12 share one 8-bit image. Only P010 needs the extra depth.
+    result.make(11, w, h, o.p010 ? GL_RGBA16F : GL_RGBA8);
+    const int wordPixels = o.p010 ? 2 : 4; // luma samples in one packed word
+    if (video)
+        movie.make(15, w / wordPixels, h + h / 2, GL_R32UI);
     if (programs.beam.id)
         hints.make(13, (w + o.tile - 1) / o.tile, (h + o.tile - 1) / o.tile, GL_R32I);
     faults.make(14, 1, 1, GL_R32UI);
@@ -327,9 +397,9 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
     r.driver = context.version;
     r.rows = std::min(h, rows);
     r.batch = std::min(batch, (o.spp + o.shutter - 1) / o.shutter);
-    const size_t videoBytes = size_t(w) * h * 3 / 2;
+    const size_t videoBytes = o.videoBytes();
     std::vector<u8> output;
-    if (o.nv12)
+    if (video)
         output.resize(videoBytes);
     else
         r.rgba.resize(size_t(w) * h * 4);
@@ -575,27 +645,37 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
         glClearTexImage(result.id, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
         result.image(0);
         glUniform1i(0, r.index);
+        if (o.path == Path::Film) {
+            glUniform4f(1, look.print, look.halation, look.flare, look.grain);
+            glUniform4f(2, look.mist, look.vignette, look.aberration, 0.f);
+        }
         dispatch(w, h);
         if (o.profileSteps)
             timer.stamp(42);
-        if (o.nv12) {
+        if (video) {
             programs.video.use();
             glClearTexImage(movie.id, 0, GL_RED_INTEGER, GL_UNSIGNED_INT, nullptr);
             result.image(0, GL_READ_ONLY);
             movie.image(1);
             faults.image(4, GL_READ_WRITE);
-            dispatch(w / 4, h / 2);
+            dispatch(w / wordPixels, h / 2);
         }
         timer.stamp(19);
         // Blocking readback is the frame fence. Fetch timestamps only once the work has retired.
         auto read = Clock::now();
-        if (o.nv12) {
+        if (video) {
             output.front() = output.back() = 0;
             movie.read(output.data(), GL_RED_INTEGER, GL_UNSIGNED_INT);
-            // Every byte (both Y and UV) in limited range is non-zero. A missing
-            // workgroup cannot pass this check. Alpha was checked by nv12.glsl.
-            if (std::memchr(output.data(), 0, output.size()))
-                throw std::runtime_error("Incomplete NV12 frame " + std::to_string(r.index));
+            // Limited range never stores a zero: any byte of NV12, the high byte of
+            // P010. A missing workgroup cannot pass. The shader has checked alpha.
+            bool hole = false;
+            if (o.p010)
+                for (size_t j = 1; j < output.size() && !hole; j += 2)
+                    hole = !output[j];
+            else
+                hole = std::memchr(output.data(), 0, output.size()) != nullptr;
+            if (hole)
+                throw std::runtime_error("Incomplete video frame " + std::to_string(r.index));
             r.deliveryBytes = output.size();
         } else {
             r.rgba[3] = r.rgba.back() = 0;
@@ -620,7 +700,7 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
                                          std::to_string(i / 4) + ". Try --batch 1 --rows 64");
         r.readMs = elapsed(read);
         if (o.finishPixels)
-            o.finishPixels(o.nv12 ? output : r.rgba);
+            o.finishPixels(video ? output : r.rgba);
         r.elapsedMs = elapsed(t);
         if (o.ring) {
             for (const auto& slot : slots)
@@ -641,7 +721,7 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
             // This span begins *after* the post passes on the GPU timeline.
             r.filterMs = timer.pair(40);
             r.gradeMs = timer.pair(41);
-            r.convertMs = o.nv12 ? timer.span(42, 19) : 0.;
+            r.convertMs = video ? timer.span(42, 19) : 0.;
             r.downloadMs = timer.span(19, 43);
         }
         if (hybrid) {
@@ -655,7 +735,7 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
                 if (!std::isfinite(a))
                     throw std::runtime_error("Invalid HDR readback");
         }
-        if (o.nv12) {
+        if (video) {
             auto handoff = Clock::now();
             o.videoSink(output);
             if (output.size() != videoBytes)

@@ -20,6 +20,7 @@ void Hybrid::Pass::compile(const std::filesystem::path& dir, const std::string& 
     span = slot("volumeSpan");
     sphere = slot("sphere");
     uniformLighting = slot("uniformLighting");
+    freshLobes = slot("freshLobes");
 }
 void Hybrid::compile(const Options& o, const std::string& definitions) {
     std::string defs = definitions + "#define PROBE_DIRECTIONS " + std::to_string(directions) + "\n";
@@ -32,6 +33,7 @@ void Hybrid::compile(const Options& o, const std::string& definitions) {
         throw std::runtime_error("Hybrid requires two vertex storage blocks");
     screen.compile(o.shaders, {"raster.glsl"}, "", true);
     lens.compile(o.shaders, {"hybrid_lens.glsl"});
+    strict = o.strictReuse;
     // Keep the five physical thin-lens samples in the reference variants.
     // The movie path integrates the residual aperture after reflection reuse.
     pupil = o.path == Path::Film ? std::clamp(.43f + float(o.spp) * .032f, .43f, 1.f) : 1.f;
@@ -77,7 +79,7 @@ void Hybrid::bindVolume() const {
     glUniform4f(10, span.x, span.y, span.z, 0.f);
 }
 
-void Hybrid::initialize(const Options& o, const Mesh& fixed) {
+void Hybrid::initialize(const Options& o, const Mesh& fixed, const Hierarchy* tree) {
     int w = o.width, h = o.height;
     fixedCount = int(fixed.faces.size());
     // Frame-independent robust bounds. A handful of distant backdrop vertices
@@ -107,6 +109,8 @@ void Hybrid::initialize(const Options& o, const Mesh& fixed) {
         return;
     for (const auto& v : points)
         bounds.add(v.p);
+    if (tree && shadow.id && tree->triangles.size() == fixed.faces.size())
+        gather(*tree, 2048, fixedClusters);
     timestamps.resize(size_t(o.spp) * 8);
     glGenQueries(GLsizei(timestamps.size()), timestamps.data());
     side = std::clamp(((w + 1) / 2 + 127) / 128 * 128, 128, 1024);
@@ -176,17 +180,67 @@ bool Hybrid::prepare(const Stage& stage, GLuint active) {
     return true;
 }
 
+// Contiguous ranges of the largest subtrees with at most `target` faces.
+// Children keep the partition order of their parent, so a subtree spans
+// [leftmost leaf, rightmost leaf]. Escaped leaves keep the original record.
+void Hybrid::gather(const Hierarchy& h, int target, std::vector<Cluster>& out) {
+    out.clear();
+    const auto& n = h.nodes;
+    if (h.triangles.empty() || n.empty())
+        return;
+    if (n.size() == 1 || n[0].count == 0) {
+        out.push_back({n[0].lo, 0, n[0].hi, int(h.triangles.size())});
+        return;
+    }
+    auto leaf = [&](int k, int& first, int& count) {
+        const u32 a = u32(n[k].offset);
+        if (n[k].offset >= 0) {
+            first = n[k].offset;
+            count = n[k].count;
+        } else if ((a >> 30) == 3u) {
+            const auto& e = n[a & 0x3fffffffu];
+            first = e.offset;
+            count = e.count;
+        } else {
+            first = int(a & 0xffffffu);
+            count = int((a >> 24) & 63u);
+        }
+    };
+    auto range = [&](int k, int& first, int& end) {
+        int a = k, b = k, c = 0, f = 0;
+        while (n[a].count < 0)
+            a = n[a].offset;
+        while (n[b].count < 0)
+            b = n[b].offset + 1;
+        leaf(a, first, c);
+        leaf(b, f, c);
+        end = f + c;
+    };
+    std::vector<int> stack{0};
+    while (!stack.empty()) {
+        const int k = stack.back();
+        stack.pop_back();
+        int first = 0, end = 0;
+        range(k, first, end);
+        if (n[k].count >= 0 || end - first <= target) {
+            if (end > first)
+                out.push_back({n[k].lo, first, n[k].hi, end - first});
+            continue;
+        }
+        stack.push_back(n[k].offset + 1);
+        stack.push_back(n[k].offset);
+    }
+}
+
 // Find a conservative footprint on the padded point-light face. The
 // perpendicular axes use exactly the order used in shadow.glsl. A box
 // crossing the light plane gets a full face. Orthographic maps are rare
 // and are kept conservative rather than approximating their rotated box.
-Hybrid::Patch Hybrid::coverage(const Hierarchy& live, Row lamp, int face) const {
-    if (live.triangles.empty())
-        return {};
+Hybrid::Patch Hybrid::project(V lo, V hi, Row lamp, int face) const {
     if (lamp.w < 0.f)
         return {0, 0, side, side};
     const int k = face / 2, i = (k + 1) % 3, j = (k + 2) % 3;
-    V a = live.nodes[0].lo - lamp.xyz, b = live.nodes[0].hi - lamp.xyz;
+    V a = lo - lamp.xyz, b = hi - lamp.xyz;
     const float z0 = (face & 1) ? -b[k] : a[k];
     const float z1 = (face & 1) ? -a[k] : b[k];
     if (z1 < .00009f)
@@ -200,7 +254,46 @@ Hybrid::Patch Hybrid::coverage(const Hierarchy& live, Row lamp, int face) const 
     auto lowEdge = [&](int ax) { return std::max(0, pixel(a[ax] / (a[ax] < 0 ? z0 : z1)) - 2); };
     auto highEdge = [&](int ax) { return std::min(side, pixel(b[ax] / (b[ax] > 0 ? z0 : z1)) + 3); };
     int x = lowEdge(i), y = lowEdge(j);
-    return {x, y, highEdge(i) - x, highEdge(j) - y};
+    Patch p{x, y, highEdge(i) - x, highEdge(j) - y};
+    if (p.w <= 0 || p.h <= 0)
+        return {};
+    return p;
+}
+Hybrid::Patch Hybrid::coverage(const Hierarchy& live, Row lamp, int face) const {
+    if (live.triangles.empty())
+        return {};
+    return project(live.nodes[0].lo, live.nodes[0].hi, lamp, face);
+}
+// Queue the clusters inside one face. Returns the union of their footprints.
+Hybrid::Patch Hybrid::cull(const std::vector<Cluster>& set, int base, Row lamp, int face) {
+    drawFirst.clear();
+    drawCount.clear();
+    int x0 = side, y0 = side, x1 = 0, y1 = 0;
+    for (const auto& c : set) {
+        Patch p = project(c.lo, c.hi, lamp, face);
+        if (!p.w)
+            continue;
+        x0 = std::min(x0, p.x);
+        y0 = std::min(y0, p.y);
+        x1 = std::max(x1, p.x + p.w);
+        y1 = std::max(y1, p.y + p.h);
+        const int first = (base + c.first) * 3, count = c.count * 3;
+        if (!drawFirst.empty() && drawFirst.back() + drawCount.back() == first)
+            drawCount.back() += count;
+        else {
+            drawFirst.push_back(first);
+            drawCount.push_back(count);
+        }
+    }
+    if (drawFirst.empty())
+        return {};
+    return {x0, y0, x1 - x0, y1 - y0};
+}
+void Hybrid::submit() {
+    if (drawFirst.size() == 1)
+        glDrawArrays(GL_TRIANGLES, drawFirst[0], drawCount[0]);
+    else if (!drawFirst.empty())
+        glMultiDrawArrays(GL_TRIANGLES, drawFirst.data(), drawCount.data(), GLsizei(drawFirst.size()));
 }
 
 bool Hybrid::movingShadow(const Hierarchy& live) const {
@@ -233,7 +326,48 @@ bool Hybrid::movingShadow(const Hierarchy& live) const {
     return false;
 }
 
-void Hybrid::maps(const Stage& stage, const Hierarchy& live, Result& r) {
+// Within one exposure a lamp may drift by a small fraction of its own
+// radius (a swaying practical, a handheld torch) without a new map: the
+// penumbra filter is far wider than the shift. The first phase of every
+// frame compares exactly, so split renders still produce the same frames.
+bool Hybrid::lampMoved(const Stage& stage, int i, bool exact) const {
+    const int row = 16 + 4 * i;
+    const Row& a = stage.rows[row];
+    const Row& b = mapKey.rows[row];
+    if (std::memcmp(&a, &b, sizeof(Row)) == 0)
+        return false;
+    if (exact || strict || a.w <= 0.f || a.w != b.w)
+        return true;
+    return square(a.xyz - b.xyz) > (.05f * a.w) * (.05f * a.w);
+}
+// Same environment and lamps up to flicker of a few percent and the drift
+// above. Reused glossy and direct responses then stay within that error.
+bool Hybrid::similarLighting(const Stage& a, const Stage& b) const {
+    if (std::memcmp(&a, &b, sizeof(Stage)) == 0)
+        return true;
+    if (strict)
+        return false;
+    if (std::memcmp(&a, &b, sizeof(Row) * 16) != 0)
+        return false;
+    const int lights = int(a.rows[8].xyz.z);
+    for (int i = 0; i < lights; ++i) {
+        const int row = 16 + 4 * i;
+        const Row &p = a.rows[row], &q = b.rows[row], &f = a.rows[row + 1], &g = b.rows[row + 1];
+        if (p.w != q.w || (p.w <= 0.f ? std::memcmp(&p, &q, sizeof(Row)) != 0
+                                      : square(p.xyz - q.xyz) > (.05f * p.w) * (.05f * p.w)))
+            return false;
+        if (f.xyz.x != g.xyz.x || f.xyz.y != g.xyz.y || f.xyz.z != g.xyz.z || (f.w > 0.f) != (g.w > 0.f) ||
+            std::abs(f.w - g.w) > .02f * std::max(std::abs(f.w), std::abs(g.w)))
+            return false;
+        if (std::memcmp(&a.rows[row + 2], &b.rows[row + 2], 2 * sizeof(Row)) != 0 &&
+            (square(a.rows[row + 2].xyz - b.rows[row + 2].xyz) +
+             square(a.rows[row + 3].xyz - b.rows[row + 3].xyz)) > (.0025f * p.w * p.w))
+            return false;
+    }
+    return true;
+}
+
+void Hybrid::maps(const Stage& stage, const Hierarchy& live, Result& r, bool casters, bool exact) {
     const int count = int(stage.rows[8].xyz.z);
     const int needed = std::max(1, count * 6);
     if (needed > allocated) {
@@ -251,40 +385,67 @@ void Hybrid::maps(const Stage& stage, const Hierarchy& live, Result& r) {
     }
     if (!live.triangles.empty() && !scenery.id && fixedCount)
         scenery.make(15, side, side, GL_DEPTH_COMPONENT32F, allocated);
-    Bounds scene = bounds;
-    if (!live.triangles.empty()) {
-        scene.add(live.nodes[0].lo);
-        scene.add(live.nodes[0].hi);
-    }
     const Row previous = sun;
-    sun = scene.lo.x <= scene.hi.x
-              ? Row{(scene.lo + scene.hi) * .5f, std::max(.01f, .51f * length(scene.hi - scene.lo))}
-              : Row{{}, 1.f};
-    shadow.use();
-    glBindVertexArray(vao);
-    glBindFramebuffer(GL_FRAMEBUFFER, shadowFbo);
-    glDrawBuffer(0);
-    glReadBuffer(0);
-    glViewport(0, 0, side, side);
-    glUniform1i(0, fixedCount);
-    glUniform4f(3, sun.xyz.x, sun.xyz.y, sun.xyz.z, sun.w);
+    if (casters || !mapsValid) {
+        Bounds scene = bounds;
+        if (!live.triangles.empty()) {
+            scene.add(live.nodes[0].lo);
+            scene.add(live.nodes[0].hi);
+        }
+        sun = scene.lo.x <= scene.hi.x
+                  ? Row{(scene.lo + scene.hi) * .5f, std::max(.01f, .51f * length(scene.hi - scene.lo))}
+                  : Row{{}, 1.f};
+    }
+    bool bound = false, gathered = false;
     const float clear[4]{};
     for (int i = 0; i < count; ++i) {
         const int row = 16 + i * 4;
         const auto& position = stage.rows[row];
-        if (stage.rows[row + 1].w <= 0.f)
+        if (stage.rows[row + 1].w <= 0.f) {
+            mapKey.rows[row + 1] = stage.rows[row + 1];
             continue;
+        }
         const int faces = position.w < 0.f ? 1 : 6;
         if (faces == 1 && square(position.xyz) < 1.e-14f)
             throw std::runtime_error("Shadow map requires a nonzero directional light");
         const bool redraw = !mapsValid || i >= int(mapKey.rows[8].xyz.z) || mapKey.rows[row + 1].w <= 0.f ||
-                            std::memcmp(&position, &mapKey.rows[row], sizeof(Row)) != 0 ||
+                            lampMoved(stage, i, exact) ||
                             (faces == 1 && std::memcmp(&previous, &sun, sizeof(Row)) != 0);
+        if (!redraw && !casters)
+            continue;
+        if (!bound) {
+            shadow.use();
+            glBindVertexArray(vao);
+            glBindFramebuffer(GL_FRAMEBUFFER, shadowFbo);
+            glDrawBuffer(0);
+            glReadBuffer(0);
+            glViewport(0, 0, side, side);
+            glUniform1i(0, fixedCount);
+            glUniform4f(3, sun.xyz.x, sun.xyz.y, sun.xyz.z, sun.w);
+            bound = true;
+        }
+        // The lamp drawn in the atlas is the reference for later drift. The
+        // shader projects casters from the current lamp, and so does culling.
+        const Row lamp = position;
+        if (redraw)
+            for (int k = 0; k < 4; ++k)
+                mapKey.rows[row + k] = stage.rows[row + k];
+        if (!gathered) {
+            gather(live, 1024, liveClusters);
+            gathered = true;
+        }
         glUniform1i(1, i);
         for (int face = 0; face < faces; ++face) {
             const int layer = 6 * i + face;
             auto& prev = restore[layer];
-            auto next = coverage(live, position, face);
+            // Queue the casters first: the fixed redraw below reuses the lists.
+            Patch next = cull(liveClusters, fixedCount, lamp, face);
+            std::vector<GLint> liveFirst;
+            std::vector<GLsizei> liveCount;
+            if (redraw && fixedCount && !fixedClusters.empty()) {
+                liveFirst = drawFirst;
+                liveCount = drawCount;
+            }
             if (!redraw && !prev.w && !next.w)
                 continue;
             glUniform1i(2, face);
@@ -299,24 +460,34 @@ void Hybrid::maps(const Stage& stage, const Hierarchy& live, Result& r) {
             // under the next pose. No CPU readback or additional sampler taps.
             if (redraw || !fixedCount) {
                 glClearBufferfv(GL_DEPTH, 0, clear);
-                if (fixedCount)
-                    glDrawArrays(GL_TRIANGLES, 0, fixedCount * 3);
+                if (fixedCount) {
+                    if (fixedClusters.empty())
+                        glDrawArrays(GL_TRIANGLES, 0, fixedCount * 3);
+                    else {
+                        cull(fixedClusters, 0, lamp, face);
+                        submit();
+                        drawFirst.swap(liveFirst);
+                        drawCount.swap(liveCount);
+                    }
+                }
                 ++r.mapFaces;
             } else if (prev.w)
                 copy(prev, scenery.id, atlas.id);
             if (next.w) {
                 if (fixedCount)
                     copy(next, atlas.id, scenery.id);
-                glDrawArrays(GL_TRIANGLES, fixedCount * 3, int(live.triangles.size()) * 3);
+                submit();
                 ++r.mapFaces;
             }
             prev = next;
         }
     }
-    mapKey = stage;
+    mapKey.rows[8] = stage.rows[8];
     mapsValid = true;
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    glMemoryBarrier(GL_FRAMEBUFFER_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT);
+    if (bound) {
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glMemoryBarrier(GL_FRAMEBUFFER_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT);
+    }
 }
 
 void Hybrid::mark(int index) const {
@@ -372,10 +543,18 @@ void Hybrid::draw(const Options& o, const Stage& stage, const Hierarchy& live, i
     } else if (nextPose && !changeWithinExposure)
         changeWithinExposure = !response.id || movingShadow(live);
     if (shadow.id) {
+        // Flicker alone never needs a new map. A moving caster or lamp does.
+        const bool casters = !sample || (nextPose && changeWithinExposure);
         const int lights = int(stage.rows[8].xyz.z);
-        if (!sample || (nextPose && changeWithinExposure) || mapKey.rows[8].xyz.z != stage.rows[8].xyz.z ||
-            std::memcmp(&mapKey.rows[16], &stage.rows[16], 4 * lights * sizeof(Row)) != 0)
-            maps(stage, live, r);
+        bool lamps =
+            casters || !mapsValid || mapKey.rows[8].xyz.z != stage.rows[8].xyz.z ||
+            (strict && std::memcmp(&lastLamps.rows[16], &stage.rows[16], 4 * lights * sizeof(Row)) != 0);
+        for (int i = 0; i < lights && !lamps; ++i)
+            lamps = (stage.rows[17 + 4 * i].w > 0.f) != (mapKey.rows[17 + 4 * i].w > 0.f) ||
+                    (stage.rows[17 + 4 * i].w > 0.f && lampMoved(stage, i, false));
+        if (lamps)
+            maps(stage, live, r, casters || strict, !sample);
+        lastLamps = stage;
     }
     mark(k + 1);
     // Each odd sequence starts at the optical centre. Symmetric pairs keep
@@ -410,8 +589,11 @@ void Hybrid::draw(const Options& o, const Stage& stage, const Hierarchy& live, i
     glMemoryBarrier(GL_FRAMEBUFFER_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT);
     mark(k + 2);
     if (response.id) {
-        if (!sample)
+        if (!sample) {
             centralLight = key;
+            lightingDrift = false;
+        } else if (!lightingDrift && !similarLighting(key, centralLight))
+            lightingDrift = true;
         primary.image(7, GL_READ_WRITE);
         glBindBufferBase(GL_SHADER_STORAGE_BUFFER, ticketBinding, tickets.id);
     }
@@ -424,8 +606,9 @@ void Hybrid::draw(const Options& o, const Stage& stage, const Hierarchy& live, i
         glUniform1i(pass.count, count);
         glUniform1i(pass.live, moving);
         if (pass.uniformLighting != -1)
-            glUniform1i(pass.uniformLighting, (!changeWithinExposure || &pass != &direct) &&
-                                                  std::memcmp(&key, &centralLight, sizeof(Stage)) == 0);
+            glUniform1i(pass.uniformLighting, (!changeWithinExposure || &pass != &direct) && !lightingDrift);
+        if (pass.freshLobes != -1)
+            glUniform1i(pass.freshLobes, !sample || lightingDrift);
         glUniform4f(pass.sensor, x, y, ax, ay);
         glUniform4f(pass.low, low.x, low.y, low.z, 0.f);
         glUniform4f(pass.span, span.x, span.y, span.z, 0.f);
@@ -462,7 +645,7 @@ void Hybrid::draw(const Options& o, const Stage& stage, const Hierarchy& live, i
         run(select);
         run(reflection, true);
         glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
-        if (!sample) {
+        if (!sample || lightingDrift) {
             // The final material read has retired. Borrow its storage for one
             // separable filter pass and restore the material on the next tap.
             run(smoothX);

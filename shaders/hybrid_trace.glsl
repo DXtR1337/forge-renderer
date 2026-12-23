@@ -162,6 +162,9 @@ void evaluateSurface(ivec2 ip, vec3 o, vec3 d, float px) {
 #endif
 
 layout(location=12) uniform int uniformLighting;
+// Lobes are traced, shared and filtered afresh: the centre of the exposure,
+// or any later phase once the lamps have drifted from the centre.
+layout(location=13) uniform int freshLobes;
 #if defined(PASS_DIRECT) || defined(PASS_GLOSS) || defined(PASS_SELECT) || defined(PASS_BLUR_X) || defined(PASS_BLUR_Y)
 #ifdef EXPOSURE_CACHE
 layout(rgba32ui, binding = 7) uniform uimage2D response;
@@ -176,16 +179,29 @@ uvec4 recordGloss(vec3 radiance, Surf s, float t, uint axis) {
     return uvec4(packHalf2x16(radiance.xy), packHalf2x16(vec2(radiance.z, s.rough)),
                  axis, (floatBitsToUint(t) & 0xfffff800u) | classOf(s));
 }
+// Out of focus, the aperture integral already spreads a reflection over
+// the circle of confusion. The lobe of a nearby point is then sufficient.
+float matchRelax = 1.;
 bool matchGloss(uvec4 sampleData, Surf s, float t, out vec3 value) {
-    if (sampleData.w == 0u || (sampleData.w & 2047u) != classOf(s)) return false;
+    if (sampleData.w == 0u) return false;
+    uint have = sampleData.w & 2047u, want = classOf(s);
+    if (have != want) {
+        // Textured albedo under a defocused pixel: same metal class and
+        // neighbouring albedo bins only.
+        if (matchRelax <= 1. || (have >> 9u) != (want >> 9u)) return false;
+        ivec3 d = abs(ivec3(have & 7u, (have >> 3u) & 7u, (have >> 6u) & 7u) -
+                      ivec3(want & 7u, (want >> 3u) & 7u, (want >> 6u) & 7u));
+        if (max(d.x, max(d.y, d.z)) > 1) return false;
+    }
     float z = uintBitsToFloat(sampleData.w & 0xfffff800u);
-    if (abs(t - z) > .007 * t) return false;
+    if (abs(t - z) > .007 * t * min(matchRelax, 3.)) return false;
     vec2 b = unpackHalf2x16(sampleData.y);
-    if (abs(s.rough - b.y) > .050) return false;
+    if (abs(s.rough - b.y) > .050 * sqrt(matchRelax)) return false;
     #ifdef PASS_DIRECT
     float maxDeviation = clamp(.012 * s.rough * s.rough, .000004, .0002);
 #else
-    float maxDeviation = clamp(.175 * s.rough * s.rough, .0002, .009);
+    float maxDeviation = matchRelax > 1. ? min(.12, max(.175 * s.rough * s.rough, .002) * matchRelax)
+                                         : clamp(.175 * s.rough * s.rough, .0002, .009);
 #endif
     if (dot(s.n, decodeAxis(sampleData.z)) < 1. - maxDeviation) return false;
     value = vec3(unpackHalf2x16(sampleData.x), b.x);
@@ -386,7 +402,7 @@ bool sharesLobe(ivec2 ip, Surf m, float t, uvec4 data) {
     return true;
 }
 bool needsRay(ivec2 ip, ivec2 size) {
-    if (firstSample == 0) imageStore(response, ip, uvec4(0));
+    if (freshLobes != 0) imageStore(response, ip, uvec4(0));
     uvec4 data = imageLoad(normals,ip);
     if (data.z == 0u) return false;
     float t = uintBitsToFloat(data.z), fade;
@@ -399,12 +415,20 @@ bool needsRay(ivec2 ip, ivec2 size) {
     if (!glossy(m,d,vec3(1.),0)) return false;
     vec3 F = fresnel(mix(vec3(.04),m.albedo,m.metal), max(.0001,dot(-d,m.n)));
     vec3 value;
-    if (peak(F) < .054 && m.rough >= .13) {
+    bool field = peak(F) < .054 && m.rough >= .13;
+    // A pixel that took the field at the centre of the exposure keeps it
+    // while its Fresnel response stays close to the threshold.
+    if (!field && freshLobes == 0 && m.rough >= .13 && peak(F) < .09 &&
+        imageLoad(response, ip).w == 0u)
+        field = true;
+    if (field) {
         vec3 p = lens[0].xyz + dp + t*d;
         value = F * bounceLight(p,reflect(d,m.n));
     } else {
-        if (firstSample == 0) return !sharesLobe(ip,m,t,data);
+        if (freshLobes != 0) return !sharesLobe(ip,m,t,data);
         if (uniformLighting == 0) return true;
+        float coc = lens[2].w * abs(1. / t - 1. / lens[1].w) * float(size.x) * lens[0].w / 36.;
+        matchRelax = clamp(.25 * coc * coc, 1., 16.);
         bool found = matchGloss(imageLoad(response, ip), m, t, value);
         // A silhouette often moves by a fraction of a pixel. Search only
         // inside this exposure, then queue a real ray for disocclusions.
@@ -537,7 +561,7 @@ void main() {
         float power = mix(.23, 3.2, softer)*smoothstep(.055,.175,m.rough);
         value *= (1. + power*.19)/(1. + power*y);
     }
-    if (firstSample == 0 && m.trans == 0.) {
+    if (freshLobes != 0 && m.trans == 0.) {
         if (bad3(value)) {
             imageAtomicAdd(faults,ivec2(0),1u);
             value = vec3(0);

@@ -10,7 +10,7 @@ class Hybrid : Unique {
     struct Pass {
         Program program;
         int first = -1, count = -1, live = -1, row = -1, sensor = -1;
-        int low = -1, span = -1, sphere = -1, uniformLighting = -1;
+        int low = -1, span = -1, sphere = -1, uniformLighting = -1, freshLobes = -1;
         void compile(const std::filesystem::path&, const std::string&, const std::string&);
     };
     GLuint vao = 0, fbo = 0, shadowFbo = 0;
@@ -22,22 +22,40 @@ class Hybrid : Unique {
     Buffer environment, tickets;
     int ticketBinding = 7;
     Texture visibility, depth, irradiance, normals, properties, filmSample, atlas, response, primary;
-    Stage key{}, mapKey{}, centralLight{};
+    Stage key{}, mapKey{}, centralLight{}, lastLamps{};
     // Only the moving casters' projected rectangle needs restoration.
     struct Patch {
         int x = 0, y = 0, w = 0, h = 0;
     };
     std::array<Patch, 32 * 6> restore{};
+    // Contiguous triangle ranges of BVH subtrees. A depth-only map is
+    // order independent, so drawing just the clusters inside a face's
+    // clip volume gives exactly the same texels as drawing all of them.
+    struct Cluster {
+        V lo;
+        int first;
+        V hi;
+        int count;
+    };
+    std::vector<Cluster> fixedClusters, liveClusters;
+    std::vector<GLint> drawFirst;
+    std::vector<GLsizei> drawCount;
+    static void gather(const Hierarchy&, int target, std::vector<Cluster>&);
+    Patch project(V lo, V hi, Row lamp, int face) const;
+    Patch cull(const std::vector<Cluster>&, int base, Row lamp, int face);
+    void submit();
+    bool lampMoved(const Stage&, int lamp, bool exact) const;
+    bool similarLighting(const Stage&, const Stage&) const;
     Texture scenery;
     std::vector<Tri> centrePose;
-    bool mapsValid = false, changeWithinExposure = false, cutouts = false;
+    bool mapsValid = false, changeWithinExposure = false, lightingDrift = false, cutouts = false;
     bool movingShadow(const Hierarchy&) const;
     Patch coverage(const Hierarchy&, Row, int) const;
-    bool prepared = false;
+    bool prepared = false, strict = false;
     Program screen, bake, shadow, lens;
     float pupil = 1.f;
     Pass surface, direct, diffuse, reflection, resolve, select, smoothX, smoothY;
-    void maps(const Stage&, const Hierarchy&, Result&);
+    void maps(const Stage&, const Hierarchy&, Result&, bool casters, bool exact);
     void mark(int index) const;
     double duration(int index) const;
 
@@ -45,7 +63,7 @@ class Hybrid : Unique {
     static constexpr int cols = 12, rows = 12, layers = 8, directions = 128;
     static constexpr int paths = cols * rows * layers * directions;
     void compile(const Options&, const std::string& definitions);
-    void initialize(const Options&, const Mesh& fixed);
+    void initialize(const Options&, const Mesh& fixed, const Hierarchy* tree = nullptr);
     void bindVolume() const;
     // Returns true if the lighting changed. Called after publishing the pose.
     bool prepare(const Stage&, GLuint stage);

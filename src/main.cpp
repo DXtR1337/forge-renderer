@@ -77,6 +77,8 @@ Rendering
   --shaders DIR            Override the built-in shader set
   --audit                  Also read back and validate HDR signal on CPU
 
+  --strict-reuse           Compare lamps exactly inside an exposure, no flicker tolerance
+
 Output
   --out FILE               PNG or raw .rgba, '-' for packed RGBA8 stdout
   --pfm FILE               Scene-linear RGB before denoising and the film curve
@@ -257,6 +259,8 @@ Command parse(const std::vector<string>& args) {
             o.localStack = true;
         else if (key == "--count-rays")
             o.countRays = true;
+        else if (key == "--strict-reuse")
+            o.strictReuse = true;
         else if (key == "--audit")
             o.audit = true;
         else
@@ -311,6 +315,9 @@ Command parse(const std::vector<string>& args) {
         if (!c.negative.empty())
             throw runtime_error("--negative requires path tracing, use --path packed");
     }
+    for (auto key : {"--strict-reuse"})
+        if (o.path != Path::Film && seen.count(key))
+            throw runtime_error(string(key) + " requires --path film");
     if (o.shutter % 2 == 0 || o.shutter > o.spp)
         throw runtime_error("Use an odd shutter count no greater than spp");
     if ((o.motionWindow || o.poseAhead) && !isRaster(o.path))

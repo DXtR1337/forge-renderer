@@ -20,6 +20,8 @@ struct Options {
     bool poseAhead = false;
     // NV12 is exclusively a delivery path. The sink may swap a same-sized buffer.
     bool nv12 = false, profileSteps = false;
+    // Exact light comparison for reuse of maps and responses inside an exposure.
+    bool strictReuse = false;
     std::function<void(std::vector<u8>&)> videoSink;
     // Optional decoration of a verified display buffer, just before delivery.
     // Runs on the producer thread, never on a worker or on HDR data.

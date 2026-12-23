@@ -281,7 +281,7 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
         h0.build(world.fixed, world.materials, packed, o.builder);
         h0.releaseScratch();
         if (useField)
-            programs.hybrid.initialize(o, world.fixed);
+            programs.hybrid.initialize(o, world.fixed, &h0);
         if (o.consumeAssets)
             world.fixed = Mesh{};
         fixed.upload(h0, 0, false);

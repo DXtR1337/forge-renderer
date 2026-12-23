@@ -1,4 +1,7 @@
 #include "renderer.hpp"
+#include "video_pipe.hpp"
+#include <csignal>
+#include <memory>
 #include "negative.hpp"
 #include "gl.hpp"
 #include "image.hpp"
@@ -62,10 +65,11 @@ Rendering
   --refit                  Refit the moving BVH within each frame (render only)
   --motion-window N        Hybrid only. Refit across frames with guarded keys every N (2..64)
   --pose-ahead             Hybrid only. Prepare the next central pose during post
+  --pipe-nv12              Send centred limited BT.709 NV12 via --out - instead of RGBA
   --static-hub             Build Meridian's stationary hub once (render only)
   --local-stack            Profile the older per-call BVH stack in packed modes
   --rows N                 Dispatch height, multiple of 8 or 0 for automatic
-  --filter guided|off|oidn|cuda    Denoising pass (default guided)
+  --filter guided|off|oidn|cuda|shared   Denoising (shared uses NVIDIA OpenGL/CUDA interop)
   --oidn-lib FILE          Absolute path to a trusted OIDN 2 library
   --sequence               Stratify the first material choice
   --no-detail              Disable optional wet surface and textile detail
@@ -237,6 +241,8 @@ Command parse(const std::vector<string>& args) {
             o.refit = true;
         } else if (key == "--pose-ahead")
             o.poseAhead = true;
+        else if (key == "--pipe-nv12")
+            o.nv12 = true;
         else if (key == "--static-hub")
             c.staticHub = true;
         else if (key == "--discard")
@@ -269,8 +275,12 @@ Command parse(const std::vector<string>& args) {
         throw runtime_error("--count-rays requires --stats-json");
     if (o.refit && c.action != "render")
         throw runtime_error("--refit requires render");
-    if (o.poseAhead && c.action != "render")
-        throw runtime_error("--pose-ahead requires render");
+    if ((o.poseAhead || o.nv12) && c.action != "render")
+        throw runtime_error("Video options require render");
+    if (o.nv12 && (c.out != "-" || !c.negative.empty() || !c.pfm.empty() || !c.sums.empty() || o.audit ||
+                   o.width % 4 || o.height % 2))
+        throw runtime_error(
+            "--pipe-nv12 requires --out -, width divisible by 4, even height and no extra image outputs");
     if (o.poseAhead && c.input == "-")
         throw runtime_error("--pose-ahead needs an independent file or built-in scene");
     if (c.action == "check" || c.action == "info")
@@ -321,13 +331,15 @@ Command parse(const std::vector<string>& args) {
         o.denoise = Denoise::OidnCpu;
     else if (c.filter == "cuda")
         o.denoise = Denoise::OidnCuda;
+    else if (c.filter == "shared")
+        o.denoise = Denoise::OidnShared;
     else if (c.filter != "guided")
         throw runtime_error("Unknown filter " + c.filter);
-    bool oidn = c.filter == "oidn" || c.filter == "cuda";
+    bool oidn = c.filter == "oidn" || c.filter == "cuda" || c.filter == "shared";
     if (oidn && (!o.oidn.is_absolute() || !fs::is_regular_file(o.oidn)))
         throw runtime_error("Provide --oidn-lib with an absolute path to the OIDN 2 library");
     if (!oidn && !o.oidn.empty())
-        throw runtime_error("Choose --filter oidn or --filter cuda to use OIDN");
+        throw runtime_error("Choose --filter oidn, cuda or shared to use OIDN");
     if (!c.effect.empty() && c.input.empty())
         throw runtime_error("--effect requires --input");
     if (c.scene == "eclipse" || c.effect == "horizon")
@@ -415,10 +427,15 @@ class Report {
     std::ofstream out;
     int count = 0;
     bool closed = false;
+    VideoPipe::Stats delivered{};
     void finish(bool complete) {
         if (!out.is_open() || closed)
             return;
-        out << "\n],\"written\":" << count << ",\"complete\":" << (complete ? "true" : "false") << "}\n";
+        out << "\n]";
+        if (delivered.frames)
+            out << ",\"video_bytes\":" << delivered.bytes << ",\"video_frames\":" << delivered.frames
+                << ",\"video_write_ms\":" << delivered.writeMs;
+        out << ",\"written\":" << count << ",\"complete\":" << (complete ? "true" : "false") << "}\n";
         closed = true;
         out.close();
     }
@@ -441,11 +458,13 @@ class Report {
             << ",\"negative\":" << (o.capture ? "true" : "false")
             << ",\"instrumented\":" << (o.countRays ? "true" : "false")
             << ",\"static_hub\":" << (c.staticHub ? "true" : "false");
-        if (o.motionWindow || o.poseAhead)
+        if (o.motionWindow || o.poseAhead || o.nv12)
             out << ",\"motion_window\":" << o.motionWindow
-                << ",\"pose_ahead\":" << (o.poseAhead ? "true" : "false");
+                << ",\"pose_ahead\":" << (o.poseAhead ? "true" : "false")
+                << ",\"pipe_nv12\":" << (o.nv12 ? "true" : "false");
         out << ",\"frames\":[";
     }
+    void pipeSummary(VideoPipe::Stats v) { delivered = v; }
     void frame(const Result& r, double writeMs) {
         if (!out.is_open())
             return;
@@ -631,14 +650,25 @@ int run(const std::vector<string>& args) {
     if (o.spp % o.shutter != 0)
         std::cerr << "Note: shutter phases get unequal sample counts. For equal weights, use a multiple of "
                   << o.shutter << " spp.\n";
+    std::unique_ptr<VideoPipe> pipe;
+    if (o.nv12) {
+#ifdef SIGPIPE
+        std::signal(SIGPIPE, SIG_IGN);
+#endif
+        std::cin.tie(nullptr);
+        std::cerr.tie(nullptr);
+        pipe = std::make_unique<VideoPipe>(size_t(o.width) * o.height * 3 / 2);
+        o.videoSink = [&](std::vector<u8>& frame) { pipe->put(frame); };
+    }
     render(world, o, !c.pfm.empty() || !c.sums.empty() || o.audit, [&](const Result& r) {
         auto t = std::chrono::steady_clock::now();
-        save(framePath(c.out, r.index, o.frames), [&](std::ostream& out) {
-            if (c.out.extension() == ".png")
-                writePng(out, o.width, o.height, r.rgba);
-            else
-                writeRgba(out, r.rgba);
-        });
+        if (!o.nv12)
+            save(framePath(c.out, r.index, o.frames), [&](std::ostream& out) {
+                if (c.out.extension() == ".png")
+                    writePng(out, o.width, o.height, r.rgba);
+                else
+                    writeRgba(out, r.rgba);
+            });
         save(framePath(c.pfm, r.index, o.frames),
              [&](std::ostream& out) { writePfm(out, o.width, o.height, r.accum, o.spp); });
         save(framePath(c.sums, r.index, o.frames), [&](std::ostream& out) { writeFloat(out, r.accum); });
@@ -661,6 +691,13 @@ int run(const std::vector<string>& args) {
                   << " ms | post " << r.postMs << " ms | ready " << r.elapsedMs << " ms | write " << writeMs
                   << " ms\n";
     });
+    if (pipe) {
+        auto delivered = pipe->finish();
+        if (delivered.frames != o.frames ||
+            delivered.bytes != std::uint64_t(o.frames) * o.width * o.height * 3 / 2)
+            throw runtime_error("Incomplete NV12 output");
+        report.pipeSummary(delivered);
+    }
     report.close();
     return 0;
 }

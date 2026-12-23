@@ -1,7 +1,7 @@
 #pragma once
 #include "bvh.hpp"
 namespace forge {
-enum class Denoise { Guided, Off, OidnCpu, OidnCuda };
+enum class Denoise { Guided, Off, OidnCpu, OidnCuda, OidnShared };
 enum class Path { Reference, Packed, Tiles, Hybrid, Probe, Mapped, Gloss, Film };
 inline bool isRaster(Path p) {
     return p == Path::Hybrid || p == Path::Mapped || p == Path::Gloss || p == Path::Film;
@@ -18,7 +18,12 @@ struct Options {
     bool ring = false, autoBatch = false, phaseFlush = false, refit = false;
     int motionWindow = 0;
     bool poseAhead = false;
-    bool profileSteps = false;
+    // NV12 is exclusively a delivery path. The sink may swap a same-sized buffer.
+    bool nv12 = false, profileSteps = false;
+    std::function<void(std::vector<u8>&)> videoSink;
+    // Optional decoration of a verified display buffer, just before delivery.
+    // Runs on the producer thread, never on a worker or on HDR data.
+    std::function<void(std::vector<u8>&)> finishPixels;
     // A single-pose timeline may update the authored camera and lights
     // for the next shutter tap without replacing the mesh.
     std::function<void(Pose&, double)> restage;

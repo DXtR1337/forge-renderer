@@ -84,6 +84,7 @@ struct CounterBuffer {
 };
 struct Programs {
     Program trace, beam, reconstruct, finite, develop;
+    Program video;
     Hybrid hybrid;
     void init(const Options& o, bool masked, bool glass, bool guided) {
         std::string defs = "#define GGX_VISIBLE 1\n";
@@ -136,6 +137,8 @@ struct Programs {
                                 o.denoise == Denoise::Off ? "#define RAW_ONLY 1\n" : "");
         finite.compile(o.shaders, {"finite.glsl"});
         develop.compile(o.shaders, {"develop.glsl"});
+        if (o.nv12)
+            video.compile(o.shaders, {"nv12.glsl"});
     }
 };
 void uploadTextures(const Context& context, World& world, Texture* banks, bool consume) {
@@ -229,6 +232,8 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
         throw std::runtime_error("Motion window requires hybrid and refit with a span of 2 to 64 frames");
     if (o.poseAhead && (!hybrid || o.capture))
         throw std::runtime_error("Pose prefetch requires hybrid");
+    if (o.nv12 && (!o.videoSink || w % 4 || h % 2 || retainHdr || o.capture))
+        throw std::runtime_error("NV12 needs a raw output sink, width divisible by 4 and even height");
     if (o.path == Path::Probe && o.effect != Effect::None)
         throw std::runtime_error("Probe control does not include screen effects");
     if (useField && o.capture)
@@ -238,12 +243,15 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
     context.initialize();
     if (w > context.maxTexture || h > context.maxTexture)
         throw std::runtime_error("Requested frame exceeds texture limit");
+    if (o.nv12 && h + h / 2 > context.maxTexture)
+        throw std::runtime_error("NV12 height exceeds the driver's texture limit");
     if (o.path == Path::Film && context.computeImages < 8)
         throw std::runtime_error("The film path needs eight compute image units. Try --path hybrid-b");
     if (hybrid && (context.computeImages < 7 || context.maxLayers < Hybrid::layers * 3 ||
                    (shadowMaps(o.path) && context.maxLayers < 32 * 6)))
         throw std::runtime_error("Hybrid requires seven image units and sufficient array layers");
-    const bool external = o.denoise == Denoise::OidnCpu || o.denoise == Denoise::OidnCuda;
+    const bool external =
+        o.denoise == Denoise::OidnCpu || o.denoise == Denoise::OidnCuda || o.denoise == Denoise::OidnShared;
     const bool packed = o.path != Path::Reference;
     bool masked = false, glass = false;
     for (auto& m : world.materials) {
@@ -281,6 +289,7 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
                   << " | depth " << h0.maxDepth << "\n";
     }
     Texture accum, info, guide, aa[2], result, hints, faults;
+    Texture movie;
     accum.make(6, w, h, GL_RGBA32F);
     info.make(7, w, h, external ? GL_RGBA32F : GL_RGBA16F);
     guide.make(8, w, h, external ? GL_RGBA32F : GL_RGBA16F);
@@ -288,6 +297,8 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
     if (!external && o.denoise != Denoise::Off)
         aa[1].make(10, w, h, GL_RGBA16F);
     result.make(11, w, h, GL_RGBA8);
+    if (o.nv12)
+        movie.make(15, w / 4, h + h / 2, GL_R32UI);
     if (programs.beam.id)
         hints.make(13, (w + o.tile - 1) / o.tile, (h + o.tile - 1) / o.tile, GL_R32I);
     faults.make(14, 1, 1, GL_R32UI);
@@ -316,7 +327,12 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
     r.driver = context.version;
     r.rows = std::min(h, rows);
     r.batch = std::min(batch, (o.spp + o.shutter - 1) / o.shutter);
-    r.rgba.resize(size_t(w) * h * 4);
+    const size_t videoBytes = size_t(w) * h * 3 / 2;
+    std::vector<u8> output;
+    if (o.nv12)
+        output.resize(videoBytes);
+    else
+        r.rgba.resize(size_t(w) * h * 4);
     if (retainHdr)
         r.accum.resize(r.rgba.size());
     Hierarchy live;
@@ -562,12 +578,30 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
         dispatch(w, h);
         if (o.profileSteps)
             timer.stamp(42);
+        if (o.nv12) {
+            programs.video.use();
+            glClearTexImage(movie.id, 0, GL_RED_INTEGER, GL_UNSIGNED_INT, nullptr);
+            result.image(0, GL_READ_ONLY);
+            movie.image(1);
+            faults.image(4, GL_READ_WRITE);
+            dispatch(w / 4, h / 2);
+        }
         timer.stamp(19);
         // Blocking readback is the frame fence. Fetch timestamps only once the work has retired.
         auto read = Clock::now();
-        r.rgba[3] = r.rgba.back() = 0;
-        result.read(r.rgba.data());
-        r.deliveryBytes = r.rgba.size();
+        if (o.nv12) {
+            output.front() = output.back() = 0;
+            movie.read(output.data(), GL_RED_INTEGER, GL_UNSIGNED_INT);
+            // Every byte (both Y and UV) in limited range is non-zero. A missing
+            // workgroup cannot pass this check. Alpha was checked by nv12.glsl.
+            if (std::memchr(output.data(), 0, output.size()))
+                throw std::runtime_error("Incomplete NV12 frame " + std::to_string(r.index));
+            r.deliveryBytes = output.size();
+        } else {
+            r.rgba[3] = r.rgba.back() = 0;
+            result.read(r.rgba.data());
+            r.deliveryBytes = r.rgba.size();
+        }
         unsigned repaired = 0;
         faults.read(&repaired, GL_RED_INTEGER, GL_UNSIGNED_INT);
         if (o.profileSteps)
@@ -585,6 +619,8 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
                 throw std::runtime_error("Incomplete GPU frame " + std::to_string(r.index) + " at pixel " +
                                          std::to_string(i / 4) + ". Try --batch 1 --rows 64");
         r.readMs = elapsed(read);
+        if (o.finishPixels)
+            o.finishPixels(o.nv12 ? output : r.rgba);
         r.elapsedMs = elapsed(t);
         if (o.ring) {
             for (const auto& slot : slots)
@@ -605,6 +641,7 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
             // This span begins *after* the post passes on the GPU timeline.
             r.filterMs = timer.pair(40);
             r.gradeMs = timer.pair(41);
+            r.convertMs = o.nv12 ? timer.span(42, 19) : 0.;
             r.downloadMs = timer.span(19, 43);
         }
         if (hybrid) {
@@ -617,6 +654,13 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
             for (auto a : r.accum)
                 if (!std::isfinite(a))
                     throw std::runtime_error("Invalid HDR readback");
+        }
+        if (o.nv12) {
+            auto handoff = Clock::now();
+            o.videoSink(output);
+            if (output.size() != videoBytes)
+                throw std::runtime_error("Invalid replacement video buffer");
+            r.pipeWaitMs = elapsed(handoff);
         }
         submit(r);
     }

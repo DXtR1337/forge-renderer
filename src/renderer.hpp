@@ -2,7 +2,13 @@
 #include "bvh.hpp"
 namespace forge {
 enum class Denoise { Guided, Off, OidnCpu, OidnCuda };
-enum class Path { Reference, Packed, Tiles };
+enum class Path { Reference, Packed, Tiles, Hybrid, Probe, Mapped, Gloss, Film };
+inline bool isRaster(Path p) {
+    return p == Path::Hybrid || p == Path::Mapped || p == Path::Gloss || p == Path::Film;
+}
+inline bool shadowMaps(Path p) {
+    return p == Path::Mapped || p == Path::Gloss || p == Path::Film;
+}
 struct Options {
     int width = 960, height = 540, spp = 16, shutter = 1, frames = 1, start = 0, fps = 24, rows = 0,
         batch = 1, tile = 4;
@@ -10,6 +16,12 @@ struct Options {
     bool audit = false, detail = true, sequence = false, quickEdges = false;
     bool localStack = false, countRays = false;
     bool ring = false, autoBatch = false, phaseFlush = false, refit = false;
+    int motionWindow = 0;
+    bool poseAhead = false;
+    bool profileSteps = false;
+    // A single-pose timeline may update the authored camera and lights
+    // for the next shutter tap without replacing the mesh.
+    std::function<void(Pose&, double)> restage;
     // A bit identifies a lamp slot in the stage. Unassigned slots belong to the remainder.
     u32 groupA = 0x31u, groupB = ~0x31u;
     std::function<void(int, int, int, const Stage&, const std::vector<float>&)> capture;
@@ -32,10 +44,19 @@ struct RayCounts {
 };
 struct Result {
     RayCounts rays;
+    bool instrumented = false, usedField = false;
     int index = 0;
     double cpuMs = 0, rayMs = 0, postMs = 0, elapsedMs = 0;
-    double throttleMs = 0;
+    double bakeMs = 0, lensMs = 0, throttleMs = 0;
+    double downloadMs = -1, filterMs = 0, gradeMs = 0, convertMs = 0;
+    double rasterMs = 0, surfaceMs = 0, mapMs = 0, directMs = 0, diffuseMs = 0, reflectionMs = 0,
+           resolveMs = 0;
+    int mapFaces = 0;
+    int bakes = 0, rasterPasses = 0, probePaths = 0;
     int queueChecks = 0, queueWaits = 0;
+    bool reusing = false, rejected = false, rasterOnly = false;
+    double ratio = 1., prepWaitMs = 0., pipeWaitMs = 0.;
+    std::uint64_t deliveryBytes = 0;
     double buildMs = 0, uploadMs = 0, fenceMs = 0, readMs = 0;
     int rows = 0, batch = 0, launches = 0, flushes = 0, waits = 0, refits = 0;
     std::uint64_t uploaded = 0, reserved = 0, triangles = 0, nodes = 0;

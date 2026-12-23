@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+#include "gl.hpp"
+#include "renderer.hpp"
+
+namespace forge::gl {
+// The visibility buffer and light volume live in one render context.
+// All scene data already resides in the same SSBOs as the path tracer.
+class Hybrid : Unique {
+    struct Pass {
+        Program program;
+        int first = -1, count = -1, live = -1, row = -1, sensor = -1;
+        int low = -1, span = -1, sphere = -1, uniformLighting = -1;
+        void compile(const std::filesystem::path&, const std::string&, const std::string&);
+    };
+    GLuint vao = 0, fbo = 0, shadowFbo = 0;
+    int fixedCount = 0, side = 0, allocated = 0;
+    V low{}, span{};
+    Bounds bounds;
+    Row sun{};
+    std::vector<GLuint> timestamps;
+    Buffer environment, tickets;
+    int ticketBinding = 7;
+    Texture visibility, depth, irradiance, normals, properties, filmSample, atlas, response, primary;
+    Stage key{}, mapKey{}, centralLight{};
+    // Only the moving casters' projected rectangle needs restoration.
+    struct Patch {
+        int x = 0, y = 0, w = 0, h = 0;
+    };
+    std::array<Patch, 32 * 6> restore{};
+    Texture scenery;
+    std::vector<Tri> centrePose;
+    bool mapsValid = false, changeWithinExposure = false, cutouts = false;
+    bool movingShadow(const Hierarchy&) const;
+    Patch coverage(const Hierarchy&, Row, int) const;
+    bool prepared = false;
+    Program screen, bake, shadow, lens;
+    float pupil = 1.f;
+    Pass surface, direct, diffuse, reflection, resolve, select, smoothX, smoothY;
+    void maps(const Stage&, const Hierarchy&, Result&);
+    void mark(int index) const;
+    double duration(int index) const;
+
+  public:
+    static constexpr int cols = 12, rows = 12, layers = 8, directions = 128;
+    static constexpr int paths = cols * rows * layers * directions;
+    void compile(const Options&, const std::string& definitions);
+    void initialize(const Options&, const Mesh& fixed);
+    void bindVolume() const;
+    // Returns true if the lighting changed. Called after publishing the pose.
+    bool prepare(const Stage&, GLuint stage);
+    void draw(const Options&, const Stage&, const Hierarchy&, int sample, int strip, bool nextPose, Result&);
+    void develop(Texture& accum);
+    void collect(Result&) const;
+    ~Hybrid();
+};
+} // namespace forge::gl

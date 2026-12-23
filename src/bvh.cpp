@@ -195,6 +195,28 @@ void Hierarchy::pack(const Mesh& mesh, const std::vector<Material>& materials) {
     }
 }
 
+void Hierarchy::rasterOnly(const Mesh& mesh, const std::vector<Material>& materials) {
+    validateMesh(mesh, materials.size());
+    // Keep file order. Do not touch padding vertices without a face.
+    if (encoded || nodes.size() != 1 || refs.size() != mesh.faces.size()) {
+        refs.resize(mesh.faces.size());
+        for (size_t j = 0; j < refs.size(); ++j)
+            refs[j].idx = int(j);
+    }
+    encoded = false;
+    maxDepth = 0;
+    pack(mesh, materials);
+    Bounds b;
+    for (const auto& t : triangles) {
+        b.add(t.a);
+        b.add(t.b);
+        b.add(t.c);
+    }
+    if (triangles.empty())
+        b.lo = b.hi = V{1.e8f, 1.e8f, 1.e8f};
+    nodes.assign(1, Node{b.lo, 0, b.hi, 0});
+}
+
 bool Hierarchy::refit(const Mesh& mesh, const std::vector<Material>& materials, bool packed) {
     if (mesh.faces.empty() || mesh.faces.size() != refs.size() || encoded != packed || nodes.empty())
         return false;

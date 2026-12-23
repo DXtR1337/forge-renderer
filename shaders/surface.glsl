@@ -72,12 +72,23 @@ Surf surface(vec3 p, vec3 d, Hit h, float cone, bool detail) {
         return Surf(albedo, n, g, emit, rough, metal, m.surf.x, trans);
     float type = m.surf.x;
     if (type == 2.) { // etched and brushed metal
+#ifdef EXPOSURE_CACHE
+        // Projected tool marks follow the mesh rather than the world.
+        float pitch = cone / max(.12, abs(dot(g,d)));
+        float wear = h.dyn ? 0. : (noise(p*7.8)-.5)*.18 + (noise(p*23.)-.5)*.11 + (noise(p*68.)-.5)*.033;
+        float mark = (noise(vec3(uv.y*52., 3.*cos(6.2831853*uv.x),3.*sin(6.2831853*uv.x))) - .5)
+                    * (1.-smoothstep(.15,.80,pitch * f.ratio * 52.));
+        albedo *= .976 + wear + .04 * mark;
+        rough = clamp(rough*(1.015 -.45*wear) + .036*mark,.09,.75);
+        n = normalize(n + basis(n)[0] * (.006 * mark));
+#else
         vec3 loc = p * vec3(142, 68, 124);
         float patina = noise(p * 7.8) * .58 + noise(p * 23.) * .31 + noise(loc) * .11;
         float brush = noise(p * vec3(11, 17, 574));
         albedo *= .71 + .51 * patina;
         rough = clamp(rough * (1.34 - .72 * patina) + .109 * (brush - .5), .09, .75);
         n = normalize(n + vec3(.018 * (noise(loc) - .5), 0, .028 * (brush - .5)));
+#endif
     } else if (type == 3.) { // dark glass
         trans = .82;
     } else if (type == 4.) { // warm skin

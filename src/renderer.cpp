@@ -2,7 +2,11 @@
 #include "bvh.hpp"
 #include "denoise.hpp"
 #include "gl.hpp"
+#include "hybrid.hpp"
+#include "motion_window.hpp"
 #include <chrono>
+#include <future>
+#include <cstring>
 #include <cstdlib>
 #include <iostream>
 
@@ -37,14 +41,19 @@ struct UploadSlot : Unique {
     }
 };
 struct Timestamps : Unique {
-    GLuint q[20]{};
-    Timestamps() { glGenQueries(20, q); }
-    ~Timestamps() { glDeleteQueries(20, q); }
+    // Two per shutter phase, two for post and a pair per optional field pass.
+    GLuint q[46]{};
+    int count;
+    explicit Timestamps(bool hybrid, bool profile) : count(profile ? 46 : hybrid ? 40 : 20) {
+        glGenQueries(count, q);
+    }
+    ~Timestamps() { glDeleteQueries(count, q); }
     void stamp(int n) { glQueryCounter(q[n], GL_TIMESTAMP); }
-    double pair(int n) {
+    double pair(int n) { return span(n, n + 1); }
+    double span(int n, int m) {
         unsigned long long a = 0, b = 0;
         glGetQueryObjectui64v(q[n], GL_QUERY_RESULT, &a);
-        glGetQueryObjectui64v(q[n + 1], GL_QUERY_RESULT, &b);
+        glGetQueryObjectui64v(q[m], GL_QUERY_RESULT, &b);
         return b >= a ? double(b - a) * 1.e-6 : 0.;
     }
 };
@@ -75,6 +84,7 @@ struct CounterBuffer {
 };
 struct Programs {
     Program trace, beam, reconstruct, finite, develop;
+    Hybrid hybrid;
     void init(const Options& o, bool masked, bool glass, bool guided) {
         std::string defs = "#define GGX_VISIBLE 1\n";
         if (o.capture) {
@@ -108,10 +118,19 @@ struct Programs {
             defs += "#define STATIC_PREPASS 1\n#define TILING " + std::to_string(o.tile) + "\n";
             beam.compile(o.shaders, {"common.glsl", "beam.glsl"}, defs);
         }
+        if (isRaster(o.path) || o.path == Path::Probe)
+            hybrid.compile(o, defs);
         if (o.countRays)
             defs += "#define FORGE_COUNT_RAYS 1\n";
-        trace.compile(o.shaders,
-                      {"common.glsl", "intersect.glsl", "surface.glsl", "effects.glsl", "trace.glsl"}, defs);
+        if (o.path == Path::Probe) {
+            trace.compile(o.shaders,
+                          {"common.glsl", "intersect.glsl", "surface.glsl", "hybrid.glsl", "probe.glsl"},
+                          defs);
+        } else if (!isRaster(o.path)) {
+            trace.compile(o.shaders,
+                          {"common.glsl", "intersect.glsl", "surface.glsl", "effects.glsl", "trace.glsl"},
+                          defs);
+        }
         if (!guided)
             reconstruct.compile(o.shaders, {"reconstruct.glsl"},
                                 o.denoise == Denoise::Off ? "#define RAW_ONLY 1\n" : "");
@@ -150,7 +169,7 @@ void checkShaders(const std::filesystem::path& dir) {
     context.initialize();
     Options o;
     o.shaders = dir;
-    constexpr int variants = 11;
+    constexpr int variants = 17;
     for (int k = 0; k < variants; ++k) {
         o.path = k < 2 ? Path::Reference : k < 4 ? Path::Packed : Path::Tiles;
         o.tile = k == 5 ? 2 : k == 7 ? 8 : 4;
@@ -163,7 +182,7 @@ void checkShaders(const std::filesystem::path& dir) {
                    : k == 5         ? Effect::Jet
                                     : Effect::None;
         // Exercise both optional feature macros separately and together.
-        o.countRays = k >= 9;
+        o.countRays = k == 9 || k == 10 || k == 12;
         if (k == 8 || k == 10)
             o.capture = [](int, int, int, const Stage&, const std::vector<float>&) {};
         else
@@ -172,8 +191,22 @@ void checkShaders(const std::filesystem::path& dir) {
             o.path = Path::Packed;
         if (k == 9)
             o.path = Path::Reference;
+        if (k >= 11) {
+            o.path = Path::Hybrid;
+            o.sequence = k == 12;
+        }
+        if (k == 13)
+            o.path = Path::Probe;
+        if (k == 14)
+            o.path = Path::Mapped;
+        if (k == 15) {
+            o.path = Path::Gloss;
+            o.effect = Effect::Horizon;
+        }
+        if (k == 16)
+            o.path = Path::Film;
         Programs p;
-        p.init(o, k != 0, k > 1, k == 3 || k == 6 || k == 10);
+        p.init(o, k != 0, k > 1, k == 3 || k == 6 || k == 10 || k == 12 || k == 15);
         std::cerr << "Shader variant " << k + 1 << "/" << variants << " linked\n";
     }
 }
@@ -190,11 +223,26 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
         throw std::runtime_error("Light groups must be disjoint");
     if (o.capture && (o.effect == Effect::Embers || o.effect == Effect::Jet))
         throw std::runtime_error("Screen-space particles cannot be decomposed into lamp groups");
+    const bool hybrid = isRaster(o.path);
+    const bool useField = hybrid || o.path == Path::Probe;
+    if (o.motionWindow && (!hybrid || o.motionWindow < 2 || o.motionWindow > 64 || !o.refit))
+        throw std::runtime_error("Motion window requires hybrid and refit with a span of 2 to 64 frames");
+    if (o.poseAhead && (!hybrid || o.capture))
+        throw std::runtime_error("Pose prefetch requires hybrid");
+    if (o.path == Path::Probe && o.effect != Effect::None)
+        throw std::runtime_error("Probe control does not include screen effects");
+    if (useField && o.capture)
+        throw std::runtime_error("Negative output requires path tracing");
     validateAssets(world);
     Context context;
     context.initialize();
     if (w > context.maxTexture || h > context.maxTexture)
         throw std::runtime_error("Requested frame exceeds texture limit");
+    if (o.path == Path::Film && context.computeImages < 8)
+        throw std::runtime_error("The film path needs eight compute image units. Try --path hybrid-b");
+    if (hybrid && (context.computeImages < 7 || context.maxLayers < Hybrid::layers * 3 ||
+                   (shadowMaps(o.path) && context.maxLayers < 32 * 6)))
+        throw std::runtime_error("Hybrid requires seven image units and sufficient array layers");
     const bool external = o.denoise == Denoise::OidnCpu || o.denoise == Denoise::OidnCuda;
     const bool packed = o.path != Path::Reference;
     bool masked = false, glass = false;
@@ -224,6 +272,8 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
         Hierarchy h0;
         h0.build(world.fixed, world.materials, packed, o.builder);
         h0.releaseScratch();
+        if (useField)
+            programs.hybrid.initialize(o, world.fixed);
         if (o.consumeAssets)
             world.fixed = Mesh{};
         fixed.upload(h0, 0, false);
@@ -253,11 +303,15 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
     }
     const int rows = o.rows ? o.rows : (w > 1152 ? 272 : h);
     // Restrict work per dispatch on large frames. Auto never combines different shutter poses.
-    const int batch = o.autoBatch ? std::clamp(2097152 / (w * std::min(h, rows)), 1, 8) : o.batch;
+    const int batch = hybrid        ? 1
+                      : o.autoBatch ? std::clamp(2097152 / (w * std::min(h, rows)), 1, 8)
+                                    : o.batch;
     std::array<UploadSlot, 3> slots;
     size_t cursor = 0;
-    Timestamps timer;
+    Timestamps timer(useField, o.profileSteps);
     Result r;
+    r.instrumented = o.countRays;
+    r.usedField = useField;
     r.renderer = context.renderer;
     r.driver = context.version;
     r.rows = std::min(h, rows);
@@ -268,18 +322,62 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
     Hierarchy live;
     Pose pose;
     Stage center;
+    // One writer, no GL on this thread. When the central pose is built ahead it uses
+    // the same storage already copied to the driver. No extra hierarchy or mesh.
+    MotionWindow motion;
+    motion.window = o.motionWindow;
+    // In A the field only walks the fixed tree. Alpha holes and bent rays can
+    // still require a dynamic continuation, so retain the tree in either case.
+    r.rasterOnly =
+        o.motionWindow && o.path == Path::Mapped && !masked && !glass && o.effect != Effect::Horizon;
+    struct Prep {
+        double ms, build, ratio;
+        bool updated, cached, rejected;
+    };
+    auto prepare = [&](int index, int sub) {
+        auto prep = Clock::now();
+        if (sub && o.restage) {
+            // Held geometry is already in live and the same GL storage. Keep
+            // camera, lighting, focus and time continuous over the exposure.
+            o.restage(pose, shutterTime(sub, o.shutter, index, o.exposureTime));
+            validateStage(pose.stage);
+            return Prep{elapsed(prep), 0., 1., false, false, false};
+        }
+        pose.stage = Stage{};
+        pose.moving.faces.clear();
+        pose.moving.vertices.clear();
+        world.animate(pose, shutterTime(sub, o.shutter, index, o.exposureTime) / o.fps);
+        validateStage(pose.stage);
+        auto build = Clock::now();
+        bool updated = false;
+        if (r.rasterOnly)
+            live.rasterOnly(pose.moving, world.materials);
+        else if (motion.window)
+            updated = motion.prepare(live, pose.moving, world.materials, o.builder, index, sub);
+        else if (o.refit && sub > 0 && live.refit(pose.moving, world.materials, packed))
+            updated = true;
+        else
+            live.build(pose.moving, world.materials, packed, o.builder);
+        const double buildMs = elapsed(build);
+        return Prep{elapsed(prep), buildMs, motion.ratio, updated, motion.refreshed, motion.forced};
+    };
+    std::future<Prep> ahead;
     for (int frame = 0; frame < o.frames; ++frame) {
         auto t = Clock::now();
         r.index = o.frameIndices.empty() ? o.start + frame : o.frameIndices[frame];
         r.cpuMs = r.buildMs = r.uploadMs = r.fenceMs = r.readMs = 0;
         r.uploaded = r.reserved = r.triangles = r.nodes = 0;
         r.launches = r.flushes = r.waits = r.refits = 0;
+        r.prepWaitMs = r.pipeWaitMs = 0.;
         // Bound the amount of outstanding work even when long, single-frame
         // captures have no host readbacks between phases. A flush alone does
         // not wait for retirement. Keep one block of overlap across the fence.
         Fence progress;
         constexpr std::uint64_t interval = 32ull << 20;
         std::uint64_t submitted = 0;
+        r.mapFaces = r.bakes = r.probePaths = r.rasterPasses = 0;
+        r.bakeMs = 0;
+        std::array<bool, 9> rebaked{};
         r.throttleMs = 0;
         r.queueChecks = r.queueWaits = 0;
         if (o.countRays)
@@ -291,26 +389,26 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
         int nextSample = 0;
         for (int sub = 0; sub < o.shutter; ++sub) {
             // Generate the next pose before touching the prior dispatch's buffers.
-            auto prep = Clock::now();
-            pose.stage = Stage{};
-            pose.moving.faces.clear();
-            pose.moving.vertices.clear();
-            world.animate(pose, shutterTime(sub, o.shutter, r.index, o.exposureTime) / o.fps);
-            validateStage(pose.stage);
-            if (sub == 0)
+            auto waiting = Clock::now();
+            Prep work = ahead.valid() ? ahead.get() : prepare(r.index, sub);
+            r.prepWaitMs += elapsed(waiting);
+            if (sub == 0) {
                 center = pose.stage;
-            auto build = Clock::now();
-            // The central phase is always rebuilt so a resumed frame has the same topology.
-            if (o.refit && sub > 0 && live.refit(pose.moving, world.materials, packed))
+                r.reusing = work.cached;
+                r.rejected = work.rejected;
+                r.ratio = work.ratio;
+            }
+            if (work.updated)
                 ++r.refits;
-            else
-                live.build(pose.moving, world.materials, packed, o.builder);
-            r.buildMs += elapsed(build);
-            r.cpuMs += elapsed(prep);
+            r.buildMs += work.build;
+            r.cpuMs += work.ms;
             r.triangles += live.triangles.size();
             r.nodes += live.nodes.size();
-            r.uploaded += live.nodes.size() * sizeof(Node) +
-                          live.triangles.size() * (sizeof(Tri) + sizeof(Data)) + sizeof(Stage);
+            const bool publishMesh = !sub || !o.restage || o.ring;
+            r.uploaded += sizeof(Stage);
+            if (publishMesh)
+                r.uploaded +=
+                    live.nodes.size() * sizeof(Node) + live.triangles.size() * (sizeof(Tri) + sizeof(Data));
             auto transfer = Clock::now();
             auto& current = slots[cursor];
             if (o.ring) {
@@ -320,45 +418,67 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
                 }
                 current.publish(live, pose.stage);
             } else {
-                moving.upload(live, 3, packed);
+                if (publishMesh)
+                    moving.upload(live, 3, packed);
                 stage.put(0, &pose.stage, sizeof(Stage), packed, GL_UNIFORM_BUFFER);
             }
             r.uploadMs += elapsed(transfer);
             timer.stamp(2 * sub);
+            if (useField) {
+                timer.stamp(20 + 2 * sub);
+                if (programs.hybrid.prepare(pose.stage, o.ring ? current.stage.id : stage.id)) {
+                    rebaked[sub] = true;
+                    ++r.bakes;
+                    r.probePaths += Hybrid::paths;
+                }
+                timer.stamp(21 + 2 * sub);
+            }
             if (programs.beam.id) {
                 programs.beam.use();
                 hints.image(3);
                 dispatch(hints.w, hints.h);
                 hints.image(3, GL_READ_ONLY);
             }
-            programs.trace.use();
-            if (external)
-                glUniform1i(1, o.spp);
-            glUniform1i(3, int(live.triangles.size()));
+            if (!hybrid) {
+                programs.trace.use();
+                if (o.path == Path::Probe)
+                    programs.hybrid.bindVolume();
+                if (external)
+                    glUniform1i(1, o.spp);
+                glUniform1i(3, int(live.triangles.size()));
+            }
             const int begin = nextSample;
             const int end = begin + shutterSamples(sub, o.shutter, o.spp);
             nextSample = end;
             if (o.capture)
                 glUniform1i(6, begin);
+            auto throttle = [&](std::uint64_t samples) {
+                submitted += samples;
+                if (submitted < interval)
+                    return;
+                auto tick = Clock::now();
+                if (progress.handle) {
+                    ++r.queueChecks;
+                    if (progress.acquire())
+                        ++r.queueWaits;
+                }
+                progress.signal();
+                submitted = 0;
+                r.throttleMs += elapsed(tick);
+            };
             for (int j = begin; j < end; j += batch) {
+                if (hybrid) {
+                    programs.hybrid.draw(o, pose.stage, live, j, rows, j == begin && !o.restage, r);
+                    throttle(std::uint64_t(w) * h);
+                    continue;
+                }
                 glUniform1i(0, j);
                 glUniform1i(5, std::min(j + batch, end));
                 for (int y = 0; y < h; y += rows) {
                     glUniform1i(4, y);
                     glDispatchCompute((w + 7) / 8, (std::min(rows, h - y) + 7) / 8, 1);
                     ++r.launches;
-                    submitted += std::uint64_t(w) * std::min(h - y, rows) * std::min(batch, end - j);
-                    if (submitted >= interval) {
-                        auto tick = Clock::now();
-                        if (progress.handle) {
-                            ++r.queueChecks;
-                            if (progress.acquire())
-                                ++r.queueWaits;
-                        }
-                        progress.signal();
-                        submitted = 0;
-                        r.throttleMs += elapsed(tick);
-                    }
+                    throttle(std::uint64_t(w) * std::min(h - y, rows) * std::min(batch, end - j));
                     if (rows < h && !o.phaseFlush) {
                         ++r.flushes;
                         glFlush();
@@ -377,7 +497,8 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
                     } else {
                         // Read just this slice. Keep the CPU staging budget to a single RGB plane.
                         glGetTextureSubImage(lightLayers.id, 0, 0, 0, layer - 1, w, h, 1, GL_RGB, GL_FLOAT,
-                                             GLsizei(capturePlane.size() * sizeof(float)), capturePlane.data());
+                                             GLsizei(capturePlane.size() * sizeof(float)),
+                                             capturePlane.data());
                     }
                     check("negative readback");
                     o.capture(r.index, sub, layer, pose.stage, capturePlane);
@@ -394,10 +515,22 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
         }
         glMemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT | GL_TEXTURE_UPDATE_BARRIER_BIT |
                         GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
+        if (o.poseAhead && frame + 1 < o.frames) {
+            const int next = o.frameIndices.empty() ? o.start + frame + 1 : o.frameIndices[frame + 1];
+            ahead = std::async(std::launch::async, prepare, next, 0);
+        }
         timer.stamp(18);
         // Depth, focus and screen-space lights must all refer to the central phase.
         if (o.shutter > 1)
             stage.put(0, &center, sizeof(Stage), true, GL_UNIFORM_BUFFER);
+        if (hybrid) {
+            timer.stamp(38);
+            if (center.rows[2].w > 0.f)
+                programs.hybrid.develop(accum);
+            timer.stamp(39);
+        }
+        if (o.profileSteps)
+            timer.stamp(40);
         if (external)
             denoiser->apply(accum, guide, info, aa[0]);
         else {
@@ -412,6 +545,8 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
                 dispatch(w, h);
             }
         }
+        if (o.profileSteps)
+            timer.stamp(41);
         programs.finite.use();
         aa[0].image(0, GL_READ_WRITE);
         dispatch(w, h);
@@ -425,25 +560,30 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
         result.image(0);
         glUniform1i(0, r.index);
         dispatch(w, h);
+        if (o.profileSteps)
+            timer.stamp(42);
         timer.stamp(19);
         // Blocking readback is the frame fence. Fetch timestamps only once the work has retired.
         auto read = Clock::now();
         r.rgba[3] = r.rgba.back() = 0;
         result.read(r.rgba.data());
+        r.deliveryBytes = r.rgba.size();
         unsigned repaired = 0;
         faults.read(&repaired, GL_RED_INTEGER, GL_UNSIGNED_INT);
+        if (o.profileSteps)
+            timer.stamp(43);
         if (repaired)
             throw std::runtime_error("Non-finite samples detected: " + std::to_string(repaired));
         if (o.countRays) {
             counters.read(r.rays);
-            if (r.rays.totals[0] != std::uint64_t(w) * h * o.spp)
+            if (r.rays.totals[0] != (hybrid ? 0 : std::uint64_t(w) * h * o.spp))
                 throw std::runtime_error("Unexpected number of primary rays");
         }
         check("frame readback");
         for (size_t i = 3; i < r.rgba.size(); i += 4)
             if (r.rgba[i] != 255)
-                throw std::runtime_error("Incomplete GPU frame " + std::to_string(r.index) +
-                                         " at pixel " + std::to_string(i / 4) + ". Try --batch 1 --rows 64");
+                throw std::runtime_error("Incomplete GPU frame " + std::to_string(r.index) + " at pixel " +
+                                         std::to_string(i / 4) + ". Try --batch 1 --rows 64");
         r.readMs = elapsed(read);
         r.elapsedMs = elapsed(t);
         if (o.ring) {
@@ -454,9 +594,23 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
                          stage.capacity;
         }
         r.rayMs = 0;
-        for (int sub = 0; sub < o.shutter; ++sub)
+        for (int sub = 0; sub < o.shutter; ++sub) {
             r.rayMs += timer.pair(sub * 2);
+            if (rebaked[sub])
+                r.bakeMs += timer.pair(20 + 2 * sub);
+        }
         r.postMs = timer.pair(18);
+        if (o.profileSteps) {
+            // readback_ms also includes waiting for any work still queued.
+            // This span begins *after* the post passes on the GPU timeline.
+            r.filterMs = timer.pair(40);
+            r.gradeMs = timer.pair(41);
+            r.downloadMs = timer.span(19, 43);
+        }
+        if (hybrid) {
+            programs.hybrid.collect(r);
+            r.lensMs = timer.pair(38);
+        }
         if (retainHdr) {
             accum.read(r.accum.data(), GL_RGBA, GL_FLOAT);
             check("HDR readback");

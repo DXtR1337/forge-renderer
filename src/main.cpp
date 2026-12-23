@@ -48,13 +48,20 @@ Scene and motion
   --effect none|horizon|embers|jet  Volume or lens effect for a scene stream
 
 Rendering
-  --path reference|packed|tiles    Traversal mode (default packed)
+  --path reference|packed|tiles|hybrid    Hybrid uses raster visibility and cached diffuse light
+  --path film              Raster motion and exposure-local reflection reuse
+  --path hybrid-a          Cached diffuse light and shadow maps
+  --path hybrid-b          As above with selective reflections and refraction
+  --path hybrid            Selective glossy transport and traced soft shadows
+  --path probe             Control with primary and shadow rays and cached diffuse light
   --tile 2|4|8             Primary-ray tile edge, for tiles only (default 4)
   --batch N|auto           Samples per compute dispatch, 1..16 or bounded auto (default 1)
   --upload driver|ring     Dynamic buffers or three persistent slots (default driver)
   --flush phase            Flush once per phase instead of after every strip
   --builder auto|scalar|avx2 Choose the CPU tree builder (default auto)
   --refit                  Refit the moving BVH within each frame (render only)
+  --motion-window N        Hybrid only. Refit across frames with guarded keys every N (2..64)
+  --pose-ahead             Hybrid only. Prepare the next central pose during post
   --static-hub             Build Meridian's stationary hub once (render only)
   --local-stack            Profile the older per-call BVH stack in packed modes
   --rows N                 Dispatch height, multiple of 8 or 0 for automatic
@@ -190,7 +197,9 @@ Command parse(const std::vector<string>& args) {
             const string& builder = value();
             if (builder != "auto" && builder != "scalar" && builder != "avx2")
                 throw runtime_error("Expected --builder auto, scalar or avx2");
-            o.builder = chooseBuilder(builder=="scalar"?Builder::Scalar:builder=="avx2"?Builder::Avx2:Builder::Auto);
+            o.builder = chooseBuilder(builder == "scalar" ? Builder::Scalar
+                                      : builder == "avx2" ? Builder::Avx2
+                                                          : Builder::Auto);
         } else if (key == "--flush") {
             if (value() != "phase")
                 throw runtime_error("Expected --flush phase");
@@ -223,6 +232,11 @@ Command parse(const std::vector<string>& args) {
             c.json = fs::u8path(value());
         else if (key == "--refit")
             o.refit = true;
+        else if (key == "--motion-window") {
+            o.motionWindow = number(2, 64);
+            o.refit = true;
+        } else if (key == "--pose-ahead")
+            o.poseAhead = true;
         else if (key == "--static-hub")
             c.staticHub = true;
         else if (key == "--discard")
@@ -250,10 +264,15 @@ Command parse(const std::vector<string>& args) {
         throw runtime_error("Lamp masks overlap");
     if (c.staticHub && (c.action != "render" || c.scene != "meridian" || !c.input.empty() || !c.obj.empty()))
         throw runtime_error("--static-hub requires rendering the built-in Meridian scene");
+    o.profileSteps = !c.json.empty();
     if (o.countRays && c.json.empty())
         throw runtime_error("--count-rays requires --stats-json");
     if (o.refit && c.action != "render")
         throw runtime_error("--refit requires render");
+    if (o.poseAhead && c.action != "render")
+        throw runtime_error("--pose-ahead requires render");
+    if (o.poseAhead && c.input == "-")
+        throw runtime_error("--pose-ahead needs an independent file or built-in scene");
     if (c.action == "check" || c.action == "info")
         return c;
     if (int(!c.input.empty()) + int(!c.obj.empty()) + int(c.sceneFlag) > 1)
@@ -270,13 +289,27 @@ Command parse(const std::vector<string>& args) {
         throw runtime_error("Choose --tile 2, 4 or 8");
     if (o.width * o.height > 33554432)
         throw runtime_error("Maximum frame size is 33554432 pixels");
+    if (c.mode == "film" || c.mode == "hybrid" || c.mode == "hybrid-a" || c.mode == "hybrid-b" ||
+        c.mode == "probe") {
+        o.path = c.mode == "film"       ? Path::Film
+                 : c.mode == "probe"    ? Path::Probe
+                 : c.mode == "hybrid-a" ? Path::Mapped
+                 : c.mode == "hybrid-b" ? Path::Gloss
+                                        : Path::Hybrid;
+        if (!seen.count("--spp"))
+            o.spp = std::max(5, o.shutter);
+        if (!c.negative.empty())
+            throw runtime_error("--negative requires path tracing, use --path packed");
+    }
     if (o.shutter % 2 == 0 || o.shutter > o.spp)
         throw runtime_error("Use an odd shutter count no greater than spp");
+    if ((o.motionWindow || o.poseAhead) && !isRaster(o.path))
+        throw runtime_error("Motion window and pose prefetch require a hybrid path");
     if (c.mode == "reference")
         o.path = Path::Reference;
     else if (c.mode == "tiles")
         o.path = Path::Tiles;
-    else if (c.mode != "packed")
+    else if (c.mode != "packed" && !isRaster(o.path) && o.path != Path::Probe)
         throw runtime_error("Unknown path " + c.mode);
     if (o.localStack && o.path == Path::Reference)
         throw runtime_error("The reference path already uses a local stack");
@@ -404,10 +437,14 @@ class Report {
             << ",\"tile\":" << (o.path == Path::Tiles ? o.tile : 0) << ",\"filter\":" << jsonText(c.filter)
             << ",\"upload\":\"" << (o.ring ? "ring" : "driver") << "\",\"flush\":\""
             << (o.phaseFlush ? "phase" : "default") << "\",\"refit\":" << (o.refit ? "true" : "false")
-            << ",\"builder\":" << jsonText(chooseBuilder(o.builder)==Builder::Avx2?"avx2":"scalar")
+            << ",\"builder\":" << jsonText(chooseBuilder(o.builder) == Builder::Avx2 ? "avx2" : "scalar")
             << ",\"negative\":" << (o.capture ? "true" : "false")
             << ",\"instrumented\":" << (o.countRays ? "true" : "false")
-            << ",\"static_hub\":" << (c.staticHub ? "true" : "false") << ",\"frames\":[";
+            << ",\"static_hub\":" << (c.staticHub ? "true" : "false");
+        if (o.motionWindow || o.poseAhead)
+            out << ",\"motion_window\":" << o.motionWindow
+                << ",\"pose_ahead\":" << (o.poseAhead ? "true" : "false");
+        out << ",\"frames\":[";
     }
     void frame(const Result& r, double writeMs) {
         if (!out.is_open())
@@ -420,13 +457,32 @@ class Report {
             << ",\"cpu_pose_ms\":" << r.cpuMs << ",\"cpu_build_ms\":" << r.buildMs
             << ",\"upload_ms\":" << r.uploadMs << ",\"waits\":" << r.waits
             << ",\"queue_checks\":" << r.queueChecks << ",\"queue_waits\":" << r.queueWaits
-            << ",\"queue_throttle_ms\":" << r.throttleMs
-            << ",\"fence_wait_ms\":" << r.fenceMs << ",\"gpu_trace_ms\":" << r.rayMs
-            << ",\"gpu_post_ms\":" << r.postMs << ",\"readback_ms\":" << r.readMs
-            << ",\"frame_ms\":" << r.elapsedMs << ",\"write_ms\":" << writeMs;
-        if (r.rays.totals[0]) {
-            constexpr const char* labels[] = {"primary", "continuation", "shadow", "occluded",
-                "static_walks", "moving_walks", "boxes", "triangles", "surfaces", "lamps", "weighted_lamps"};
+            << ",\"queue_throttle_ms\":" << r.throttleMs << ",\"fence_wait_ms\":" << r.fenceMs
+            << ",\"gpu_trace_ms\":" << r.rayMs << ",\"gpu_post_ms\":" << r.postMs
+            << ",\"readback_ms\":" << r.readMs << ",\"frame_ms\":" << r.elapsedMs
+            << ",\"write_ms\":" << writeMs;
+        if (r.downloadMs >= 0.)
+            out << ",\"gpu_filter_ms\":" << r.filterMs << ",\"gpu_grade_ms\":" << r.gradeMs
+                << ",\"gpu_conversion_ms\":" << r.convertMs << ",\"download_ms\":" << r.downloadMs;
+        if (r.rasterPasses || r.pipeWaitMs)
+            out << ",\"center_refit\":" << (r.reusing ? "true" : "false")
+                << ",\"cost_rebuild\":" << (r.rejected ? "true" : "false")
+                << ",\"raster_only\":" << (r.rasterOnly ? "true" : "false") << ",\"cost_ratio\":" << r.ratio
+                << ",\"pose_wait_ms\":" << r.prepWaitMs << ",\"sink_wait_ms\":" << r.pipeWaitMs
+                << ",\"read_bytes\":" << r.deliveryBytes;
+        if (r.usedField)
+            out << ",\"raster_passes\":" << r.rasterPasses << ",\"field_bakes\":" << r.bakes
+                << ",\"field_paths\":" << r.probePaths << ",\"gpu_field_ms\":" << r.bakeMs;
+        if (r.rasterPasses)
+            out << ",\"map_faces\":" << r.mapFaces << ",\"gpu_visibility_ms\":" << r.rasterMs
+                << ",\"gpu_material_ms\":" << r.surfaceMs << ",\"gpu_maps_ms\":" << r.mapMs
+                << ",\"gpu_direct_ms\":" << r.directMs << ",\"gpu_diffuse_ms\":" << r.diffuseMs
+                << ",\"gpu_reflection_ms\":" << r.reflectionMs << ",\"gpu_resolve_ms\":" << r.resolveMs
+                << ",\"gpu_aperture_ms\":" << r.lensMs;
+        if (r.instrumented) {
+            constexpr const char* labels[] = {"primary",      "continuation", "shadow",        "occluded",
+                                              "static_walks", "moving_walks", "boxes",         "triangles",
+                                              "surfaces",     "lamps",        "weighted_lamps"};
             out << ",\"rays\":{\"peak_stack\":" << r.rays.stackPeak;
             for (size_t i = 0; i < r.rays.totals.size(); ++i)
                 out << ",\"" << labels[i] << "\":" << r.rays.totals[i];
@@ -477,8 +533,8 @@ int run(const std::vector<string>& args) {
 #endif
     World world;
     const auto ext = c.input.extension().u8string();
-    const bool photo = ext.size() == 4 && ext[0] == '.' && (ext[1] | 32) == 'p' &&
-                       (ext[2] | 32) == 'n' && (ext[3] | 32) == 'g';
+    const bool photo = ext.size() == 4 && ext[0] == '.' && (ext[1] | 32) == 'p' && (ext[2] | 32) == 'n' &&
+                       (ext[3] | 32) == 'g';
     if (photo) {
         if (o.frames != 1)
             throw runtime_error("A Stage PNG contains one exposure");
@@ -486,6 +542,8 @@ int run(const std::vector<string>& args) {
         if (c.given.count("--shutter") && o.shutter != shot.shutter)
             throw runtime_error("Shutter count differs from the embedded scene");
         o.shutter = shot.shutter;
+        if ((isRaster(o.path) || o.path == Path::Probe) && !c.given.count("--spp"))
+            o.spp = std::max(o.spp, o.shutter);
         if (o.spp < o.shutter)
             throw runtime_error("Need at least one sample for each shutter phase");
         if (!c.given.count("--start"))

@@ -41,12 +41,12 @@ struct UploadSlot : Unique {
     }
 };
 struct Timestamps : Unique {
-    // Two per shutter phase, two for post and a pair per optional field pass.
-    GLuint q[46]{};
-    int count;
-    explicit Timestamps(bool hybrid, bool profile) : count(profile ? 46 : hybrid ? 40 : 20) {
-        glGenQueries(count, q);
-    }
+    // Two per shutter phase (up to 15), a pair per optional field pass, then
+    // post (60,61), aperture (62,63) and the profiled post steps (64..67).
+    static constexpr int phases = 15, field = 2 * phases, post = 4 * phases;
+    GLuint q[post + 10]{};
+    int count = post + 10;
+    explicit Timestamps(bool, bool) { glGenQueries(count, q); }
     ~Timestamps() { glDeleteQueries(count, q); }
     void stamp(int n) { glQueryCounter(q[n], GL_TIMESTAMP); }
     double pair(int n) { return span(n, n + 1); }
@@ -195,6 +195,7 @@ constexpr LookField lookFields[] = {
     {"aberration", &FilmLook::aberration, 1.f, 1.f},
     {"anisotropy", &FilmLook::anisotropy, .45f, .45f},
     {"reach", &FilmLook::reach, 40.f, 40.f},
+    {"smear", &FilmLook::smear, 1.f, 0.f},
 };
 } // namespace
 FilmLook filmLook(const Options& o) {
@@ -205,7 +206,7 @@ FilmLook filmLook(const Options& o) {
             r.*f.field = on ? f.on : f.off;
     // The film-only stages need the film path's buffers.
     if (o.path != Path::Film)
-        r.ao = r.contact = r.air = r.skin = 0.f, r.haze = 1.f;
+        r.ao = r.contact = r.air = r.skin = r.smear = 0.f, r.haze = 1.f;
     return r;
 }
 void parseLook(const std::string& text, FilmLook& look) {
@@ -295,8 +296,8 @@ void checkShaders(const std::filesystem::path& dir) {
 void render(World& world, const Options& o, bool retainHdr, const Submit& submit) {
     const int w = o.width, h = o.height;
     if (w < 1 || h < 1 || w > 16384 || h > 16384 || int64_t(w) * h > 33554432 || o.spp < 1 || o.spp > 4096 ||
-        o.shutter < 1 || o.shutter > 9 || !(o.shutter & 1) || o.spp < o.shutter || o.frames < 1 ||
-        o.fps < 1 || o.batch < 1 || o.rows < 0 || (o.rows % 8) ||
+        o.shutter < 1 || o.shutter > Timestamps::phases || !(o.shutter & 1) || o.spp < o.shutter ||
+        o.frames < 1 || o.fps < 1 || o.batch < 1 || o.rows < 0 || (o.rows % 8) ||
         !(o.tile == 2 || o.tile == 4 || o.tile == 8))
         throw std::runtime_error("Invalid render dimensions or sampling parameters");
     if (!o.frameIndices.empty() && o.frameIndices.size() != size_t(o.frames))
@@ -401,7 +402,8 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
     const int batch = hybrid        ? 1
                       : o.autoBatch ? std::clamp(2097152 / (w * std::min(h, rows)), 1, 8)
                                     : o.batch;
-    std::array<UploadSlot, 3> slots;
+    // The motion pass still reads the mesh of the phase before the current one.
+    std::array<UploadSlot, 4> slots;
     size_t cursor = 0;
     Timestamps timer(useField, o.profileSteps);
     Result r;
@@ -477,7 +479,7 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
         std::uint64_t submitted = 0;
         r.mapFaces = r.bakes = r.probePaths = r.rasterPasses = 0;
         r.bakeMs = 0;
-        std::array<bool, 9> rebaked{};
+        std::array<bool, Timestamps::phases> rebaked{};
         r.throttleMs = 0;
         r.queueChecks = r.queueWaits = 0;
         if (o.countRays)
@@ -512,7 +514,11 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
             auto transfer = Clock::now();
             auto& current = slots[cursor];
             if (o.ring) {
-                if (current.ready.acquire()) {
+                auto& before = slots[(cursor + slots.size() - 1) % slots.size()];
+                programs.hybrid.follow(sub ? before.triangles.id : 0, work.updated);
+                // This slot was last read by the phase after its own.
+                const bool late = slots[(cursor + 1) % slots.size()].ready.acquire();
+                if (current.ready.acquire() || late) {
                     r.fenceMs += elapsed(transfer);
                     ++r.waits;
                 }
@@ -525,13 +531,13 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
             r.uploadMs += elapsed(transfer);
             timer.stamp(2 * sub);
             if (useField) {
-                timer.stamp(20 + 2 * sub);
+                timer.stamp(Timestamps::field + 2 * sub);
                 if (programs.hybrid.prepare(pose.stage, o.ring ? current.stage.id : stage.id)) {
                     rebaked[sub] = true;
                     ++r.bakes;
                     r.probePaths += Hybrid::paths;
                 }
-                timer.stamp(21 + 2 * sub);
+                timer.stamp(Timestamps::field + 1 + 2 * sub);
             }
             if (programs.beam.id) {
                 programs.beam.use();
@@ -568,7 +574,7 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
             };
             for (int j = begin; j < end; j += batch) {
                 if (hybrid) {
-                    programs.hybrid.draw(o, pose.stage, live, j, rows, j == begin && !o.restage, r);
+                    programs.hybrid.draw(o, pose.stage, live, j, sub, rows, j == begin, r);
                     throttle(std::uint64_t(w) * h);
                     continue;
                 }
@@ -619,20 +625,23 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
             const int next = o.frameIndices.empty() ? o.start + frame + 1 : o.frameIndices[frame + 1];
             ahead = std::async(std::launch::async, prepare, next, 0);
         }
-        timer.stamp(18);
+        timer.stamp(Timestamps::post);
         // Depth, focus and screen-space lights must all refer to the central phase.
         if (o.shutter > 1)
             stage.put(0, &center, sizeof(Stage), true, GL_UNIFORM_BUFFER);
         if (hybrid) {
-            timer.stamp(38);
+            timer.stamp(Timestamps::post + 2);
+            programs.hybrid.join(accum, guide);
             if (center.rows[2].w > 0.f)
                 programs.hybrid.develop(accum);
+            timer.stamp(Timestamps::post + 3);
+            timer.stamp(Timestamps::post + 8);
             programs.hybrid.march(o, r.index);
+            timer.stamp(Timestamps::post + 9);
             accum.image(0, GL_READ_WRITE);
-            timer.stamp(39);
         }
         if (o.profileSteps)
-            timer.stamp(40);
+            timer.stamp(Timestamps::post + 4);
         if (external)
             denoiser->apply(accum, guide, info, aa[0]);
         else {
@@ -661,7 +670,7 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
             }
         }
         if (o.profileSteps)
-            timer.stamp(41);
+            timer.stamp(Timestamps::post + 5);
         if (hybrid && look.air > 0.f && programs.air.id) {
             programs.air.use();
             glUniform1f(0, std::max(1.f, look.reach));
@@ -686,7 +695,7 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
         }
         dispatch(w, h);
         if (o.profileSteps)
-            timer.stamp(42);
+            timer.stamp(Timestamps::post + 6);
         if (video) {
             programs.video.use();
             glClearTexImage(movie.id, 0, GL_RED_INTEGER, GL_UNSIGNED_INT, nullptr);
@@ -695,7 +704,7 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
             faults.image(4, GL_READ_WRITE);
             dispatch(w / wordPixels, h / 2);
         }
-        timer.stamp(19);
+        timer.stamp(Timestamps::post + 1);
         // Blocking readback is the frame fence. Fetch timestamps only once the work has retired.
         auto read = Clock::now();
         if (video) {
@@ -720,7 +729,7 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
         unsigned repaired = 0;
         faults.read(&repaired, GL_RED_INTEGER, GL_UNSIGNED_INT);
         if (o.profileSteps)
-            timer.stamp(43);
+            timer.stamp(Timestamps::post + 7);
         if (repaired)
             throw std::runtime_error("Non-finite samples detected: " + std::to_string(repaired));
         if (o.countRays) {
@@ -748,20 +757,22 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
         for (int sub = 0; sub < o.shutter; ++sub) {
             r.rayMs += timer.pair(sub * 2);
             if (rebaked[sub])
-                r.bakeMs += timer.pair(20 + 2 * sub);
+                r.bakeMs += timer.pair(Timestamps::field + 2 * sub);
         }
-        r.postMs = timer.pair(18);
+        r.postMs = timer.pair(Timestamps::post);
         if (o.profileSteps) {
             // readback_ms also includes waiting for any work still queued.
             // This span begins *after* the post passes on the GPU timeline.
-            r.filterMs = timer.pair(40);
-            r.gradeMs = timer.pair(41);
-            r.convertMs = video ? timer.span(42, 19) : 0.;
-            r.downloadMs = timer.span(19, 43);
+            constexpr int P = Timestamps::post;
+            r.filterMs = timer.pair(P + 4);
+            r.gradeMs = timer.pair(P + 5);
+            r.convertMs = video ? timer.span(P + 6, P + 1) : 0.;
+            r.downloadMs = timer.span(P + 1, P + 7);
         }
         if (hybrid) {
             programs.hybrid.collect(r);
-            r.lensMs = timer.pair(38);
+            r.lensMs = timer.pair(Timestamps::post + 2);
+            r.airMs = timer.pair(Timestamps::post + 8);
         }
         if (retainHdr) {
             accum.read(r.accum.data(), GL_RGBA, GL_FLOAT);

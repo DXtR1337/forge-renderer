@@ -39,8 +39,8 @@ const char* usage = R"(Forge 0.1.0   |   C++ / OpenGL cinematic renderer
 
 Scene and motion
   --width N --height N    Pixel dimensions (default 960 by 540)
-  --spp N                  Paths per pixel, 1..4096 (default 16)
-  --shutter N              Temporal phases, odd 1..9, at most spp (default 1)
+  --spp N                  Paths per pixel, 1..4096 (default 16, film and hybrid: phases, at least 5)
+  --shutter N              Temporal phases, odd 1..15, at most spp (default 1)
   --exposure N             Fraction of one frame, 0..1 (default 0.5)
   --frames N --start N     Frame count and first frame index (default 1 and 0)
   --fps N                  Time base of procedural animation (default 24)
@@ -59,10 +59,10 @@ Rendering
   --path probe             Control with primary and shadow rays and cached diffuse light
   --tile 2|4|8             Primary-ray tile edge, for tiles only (default 4)
   --batch N|auto           Samples per compute dispatch, 1..16 or bounded auto (default 1)
-  --upload driver|ring     Dynamic buffers or three persistent slots (default driver)
+  --upload driver|ring     Dynamic buffers or persistent slots (default driver, ring for film)
   --flush phase            Flush once per phase instead of after every strip
   --builder auto|scalar|avx2 Choose the CPU tree builder (default auto)
-  --refit                  Refit the moving BVH within each frame (render only)
+  --refit                  Refit the moving BVH within each frame (render only, always on for film)
   --motion-window N        Hybrid only. Refit across frames with guarded keys every N (2..64)
   --pose-ahead             Hybrid only. Prepare the next central pose during post
   --pipe-nv12              Send centred limited BT.709 NV12 via --out - instead of RGBA
@@ -82,8 +82,8 @@ Film look, for --path film
   --look film|classic      The film chain or the plain one of the path tracer (default film)
   --film KEY=N[,KEY=N]     Set single controls, 0 turns one off. Keys and defaults:
                            ao 1, contact 1, air .25, haze .36, anisotropy .45, reach 40,
-                           skin 1, print 1, halation 1, flare 1, grain 1, mist .5,
-                           vignette 1, aberration 1
+                           skin 1, smear 1, print 1, halation 1, flare 1, grain 1,
+                           mist .5, vignette 1, aberration 1
   --strict-reuse           Compare lamps exactly inside an exposure, no flicker tolerance
 
 Output
@@ -155,7 +155,7 @@ Command parse(const std::vector<string>& args) {
         else if (key == "--up")
             c.up = value();
         else if (key == "--shutter")
-            o.shutter = number(1, 9);
+            o.shutter = number(1, 15);
         else if (key == "--frames")
             o.frames = number(1, 1000000);
         else if (key == "--start")
@@ -334,6 +334,12 @@ Command parse(const std::vector<string>& args) {
         if (!c.negative.empty())
             throw runtime_error("--negative requires path tracing, use --path packed");
     }
+    // Shutter streaks follow each triangle from phase to phase. That takes the
+    // earlier mesh still in the ring and the same order of triangles in both.
+    if (o.path == Path::Film && !seen.count("--upload"))
+        o.ring = true;
+    if (o.path == Path::Film && c.action == "render")
+        o.refit = true;
     for (auto key : {"--look", "--film", "--strict-reuse"})
         if (o.path != Path::Film && seen.count(key))
             throw runtime_error(string(key) + " requires --path film");
@@ -396,6 +402,8 @@ Command parse(const std::vector<string>& args) {
             throw runtime_error("Expected .fneg extension");
         if (!c.negative.empty() && (o.effect == Effect::Embers || o.effect == Effect::Jet))
             throw runtime_error("--negative does not support jet or embers");
+        if (!c.negative.empty() && o.shutter > 9)
+            throw runtime_error("--negative takes at most nine shutter phases");
         if (!c.json.empty() && c.json.extension() != ".json")
             throw runtime_error("Expected .json extension");
     }
@@ -524,7 +532,7 @@ class Report {
                 << ",\"gpu_material_ms\":" << r.surfaceMs << ",\"gpu_maps_ms\":" << r.mapMs
                 << ",\"gpu_direct_ms\":" << r.directMs << ",\"gpu_diffuse_ms\":" << r.diffuseMs
                 << ",\"gpu_reflection_ms\":" << r.reflectionMs << ",\"gpu_resolve_ms\":" << r.resolveMs
-                << ",\"gpu_aperture_ms\":" << r.lensMs;
+                << ",\"gpu_aperture_ms\":" << r.lensMs << ",\"gpu_air_ms\":" << r.airMs;
         if (r.instrumented) {
             constexpr const char* labels[] = {"primary",      "continuation", "shadow",        "occluded",
                                               "static_walks", "moving_walks", "boxes",         "triangles",

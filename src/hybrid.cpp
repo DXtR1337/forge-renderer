@@ -35,6 +35,14 @@ void Hybrid::compile(const Options& o, const std::string& definitions) {
         throw std::runtime_error("Hybrid requires two vertex storage blocks");
     screen.compile(o.shaders, {"raster.glsl"}, "", true);
     lens.compile(o.shaders, {"hybrid_lens.glsl"});
+    if (o.path == Path::Film) {
+        const std::string format =
+            std::string("#define GUIDE_FORMAT ") +
+            (definitions.find("GUIDE_FILTER") != std::string::npos ? "rgba32f" : "rgba16f") + "\n";
+        velocity.compile(o.shaders, {"velocity.glsl"});
+        tiler.compile(o.shaders, {"smear.glsl"}, "#define TILES 1\n");
+        smear.compile(o.shaders, {"smear.glsl"}, format);
+    }
     strict = o.strictReuse;
     look = filmLook(o);
     // Keep the five physical thin-lens samples in the reference variants.
@@ -45,7 +53,8 @@ void Hybrid::compile(const Options& o, const std::string& definitions) {
         glGetIntegerv(GL_MAX_COMPUTE_SHADER_STORAGE_BLOCKS, &perStage);
         glGetIntegerv(GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS, &slots);
         ticketBinding = o.countRays ? 8 : 7;
-        if (std::min(perStage, slots) <= ticketBinding)
+        // The streaks read the mesh of the phase before from binding 9.
+        if (perStage <= ticketBinding || slots <= 9)
             throw std::runtime_error(
                 "Not enough storage bindings for film. Disable counters or use hybrid-b");
         defs += "#define EXPOSURE_CACHE 1\n#define TICKET_SLOT " + std::to_string(ticketBinding) + "\n";
@@ -130,6 +139,9 @@ void Hybrid::initialize(const Options& o, const Mesh& fixed, const Hierarchy* tr
         tickets.put(ticketBinding, nullptr, sizeof(u32) * (4 + size_t(w) * h), true);
         occlusionMap.make(16, (w + 3) / 4, (h + 3) / 4, GL_RGBA16F);
         airMap.make(17, (w + 3) / 4, (h + 3) / 4, GL_RGBA16F);
+        motionMap.make(15, w, h, GL_RGBA16F);
+        const int edge = tile = std::max(8, w / 120);
+        motionTiles.make(15, (w + edge - 1) / edge, (h + edge - 1) / edge, GL_RGBA16F);
         const float one[4]{1.f, 0.f, 0.f, 0.f}, none[4]{};
         glClearTexImage(occlusionMap.id, 0, GL_RGBA, GL_FLOAT, one);
         glClearTexImage(airMap.id, 0, GL_RGBA, GL_FLOAT, none);
@@ -524,6 +536,29 @@ void Hybrid::develop(Texture& accum) {
     check("hybrid aperture");
 }
 
+void Hybrid::join(Texture& accum, Texture& guide) {
+    if (!moved || look.smear <= 0.f)
+        return;
+    glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT);
+    tiler.use();
+    motionMap.unit(13);
+    motionTiles.image(7);
+    dispatch(motionTiles.w, motionTiles.h);
+    smear.use();
+    motionTiles.unit(14);
+    guide.image(2, GL_READ_WRITE);
+    filmSample.image(6);
+    dispatch(accum.w, accum.h);
+    std::swap(accum.id, filmSample.id);
+    accum.unit(6);
+    accum.image(0, GL_READ_WRITE);
+    visibility.unit(13);
+    if (atlas.id)
+        atlas.unit(14);
+    glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT);
+    check("shutter streaks");
+}
+
 void Hybrid::march(const Options& o, int frame) {
     if (!air.program.id || look.air <= 0.f)
         return;
@@ -564,8 +599,10 @@ void Hybrid::collect(Result& r) const {
     }
 }
 
-void Hybrid::draw(const Options& o, const Stage& stage, const Hierarchy& live, int sample, int strip,
-                  bool nextPose, Result& r) {
+void Hybrid::draw(const Options& o, const Stage& stage, const Hierarchy& live, int sample, int phase,
+                  int strip, bool opens, Result& r) {
+    // Held geometry still needs its camera streaks, but no new maps or poses.
+    const bool nextPose = opens && !o.restage;
     const int count = o.spp, moving = int(live.triangles.size());
     const int k = sample * 8;
     ++r.rasterPasses;
@@ -608,6 +645,26 @@ void Hybrid::draw(const Options& o, const Stage& stage, const Hierarchy& live, i
     // An RGBA32F record holds barycentrics, signed face+1, and axial depth.
     if (fixedCount > 16777216 || moving > 16777216)
         throw std::runtime_error("Hybrid supports up to 2^24 faces per mesh");
+    // Screen motion between two phases, for the streaks. The first time it runs
+    // twice: once for what the central phase still shows, once for the new phase.
+    const bool drift = velocity.id && look.smear > 0.f && sample && opens && earlierMesh;
+    auto track = [&](bool central) {
+        velocity.use();
+        glUniform1i(0, phase);
+        glUniform1i(1, sameOrder);
+        for (int i = 0; i < 4; ++i) {
+            const Row& e = earlier.rows[i];
+            glUniform4f(2 + i, e.xyz.x, e.xyz.y, e.xyz.z, e.w);
+        }
+        glUniform1i(6, central);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 9, earlierMesh);
+        motionMap.image(7, GL_READ_WRITE);
+        dispatch(motionMap.w, motionMap.h);
+    };
+    if (!sample)
+        moved = false;
+    if (drift && !moved)
+        track(true);
     screen.use();
     glViewport(0, 0, visibility.w, visibility.h);
     glBindVertexArray(vao);
@@ -621,6 +678,11 @@ void Hybrid::draw(const Options& o, const Stage& stage, const Hierarchy& live, i
     glDrawArrays(GL_TRIANGLES, 0, (fixedCount + moving) * 3);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glMemoryBarrier(GL_FRAMEBUFFER_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT);
+    if (drift) {
+        track(false);
+        moved = true;
+    }
+    earlier = stage;
     mark(k + 2);
     if (response.id) {
         if (!sample) {

@@ -14,7 +14,7 @@ import sys
 from contextlib import nullcontext
 
 BLOCK = 65536
-SHUTTERS = (1, 3, 5, 7, 9)
+SHUTTERS = tuple(range(1, 16, 2))
 _F32 = struct.Struct("<f")
 
 
@@ -39,7 +39,7 @@ class SceneError(ValueError):
 def inspect_scene(source, shutter=1, frames=None):
     """Return a JSON-compatible summary or raise SceneError at the first bad record."""
     if shutter not in SHUTTERS or (frames is not None and frames < 1):
-        raise ValueError("Expected an odd shutter from 1 to 9 and a positive frame count")
+        raise ValueError("Expected an odd shutter from 1 to 15 and a positive frame count")
     offset, pose = 0, None
 
     def check(condition, message, at=None):

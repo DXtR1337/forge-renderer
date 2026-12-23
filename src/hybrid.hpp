@@ -53,11 +53,15 @@ class Hybrid : Unique {
     bool movingShadow(const Hierarchy&) const;
     Patch coverage(const Hierarchy&, Row, int) const;
     bool prepared = false, strict = false;
-    Program screen, bake, shadow, lens;
+    Program screen, bake, shadow, lens, velocity, tiler, smear;
     float pupil = 1.f;
     Pass surface, direct, diffuse, reflection, resolve, select, smoothX, smoothY, occlusion, air;
     FilmLook look{};
-    Texture occlusionMap, airMap;
+    Texture occlusionMap, airMap, motionMap, motionTiles;
+    int tile = 8;
+    Stage earlier{};
+    GLuint earlierMesh = 0;
+    bool sameOrder = false, moved = false;
     int lastMoving = 0;
     void maps(const Stage&, const Hierarchy&, Result&, bool casters, bool exact);
     void mark(int index) const;
@@ -71,8 +75,16 @@ class Hybrid : Unique {
     void bindVolume() const;
     // Returns true if the lighting changed. Called after publishing the pose.
     bool prepare(const Stage&, GLuint stage);
-    void draw(const Options&, const Stage&, const Hierarchy&, int sample, int strip, bool nextPose, Result&);
+    void draw(const Options&, const Stage&, const Hierarchy&, int sample, int phase, int strip, bool opens,
+              Result&);
     void develop(Texture& accum);
+    // The mesh of the phase before this one, still resident in the upload ring.
+    void follow(GLuint mesh, bool order) {
+        earlierMesh = mesh;
+        sameOrder = order;
+    }
+    // Join the shutter phases into continuous streaks. Once per frame.
+    void join(Texture& accum, Texture& guide);
     // Light in the air, once per frame after the last phase.
     void march(const Options&, int frame);
     void collect(Result&) const;

@@ -196,6 +196,7 @@ void renderSource(const Timeline& movie, const std::vector<Draw>& draws, const J
         o.path = current().fastFilm ? Path::Film : Path::Hybrid;
         o.refit = true;
         o.sequence = true;
+        o.ring = current().fastFilm;
         o.poseAhead = job.mode != "preview" && draws.size() > 1;
         if (hold) {
             o.restage = [&](Pose& pose, double tick) {

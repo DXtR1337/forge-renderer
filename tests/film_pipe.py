@@ -63,7 +63,7 @@ class FilmPipe(unittest.TestCase):
     def test_stream(self):
         # The stream is independent of the renderer. Use the actual Forge scene format.
         make = runpy.run_path(str(ROOT / 'examples' / 'scene.py'))['scene']
-        for shutter in (1, 3, 5, 7, 9):
+        for shutter in range(1, 16, 2):
             with self.subTest(shutter=shutter):
                 f = io.BytesIO()
                 make(f, 3, shutter)

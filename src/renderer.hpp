@@ -13,7 +13,7 @@ inline bool shadowMaps(Path p) {
 // --path film, off elsewhere and with --look classic. Zero turns a stage off.
 struct FilmLook {
     float ao = -1, contact = -1, air = -1, haze = -1, skin = -1, flare = -1, halation = -1, grain = -1,
-          print = -1, mist = -1, vignette = -1, aberration = -1, anisotropy = -1, reach = -1;
+          print = -1, mist = -1, vignette = -1, aberration = -1, anisotropy = -1, reach = -1, smear = -1;
 };
 struct Options {
     int width = 960, height = 540, spp = 16, shutter = 1, frames = 1, start = 0, fps = 24, rows = 0,
@@ -65,6 +65,7 @@ struct Result {
     double cpuMs = 0, rayMs = 0, postMs = 0, elapsedMs = 0;
     double bakeMs = 0, lensMs = 0, throttleMs = 0;
     double downloadMs = -1, filterMs = 0, gradeMs = 0, convertMs = 0;
+    double airMs = 0;
     double rasterMs = 0, surfaceMs = 0, mapMs = 0, directMs = 0, diffuseMs = 0, reflectionMs = 0,
            resolveMs = 0;
     int mapFaces = 0;

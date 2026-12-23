@@ -238,7 +238,7 @@ Timeline::Timeline(const Json& input, const Job& job) {
         rows = &a.list;
         fps = input.getInt("fps", fps, 1, 120);
         spp = input.getInt("spp", spp, 1, 4096);
-        shutter = input.getInt("shutter", spp >= 3 ? 3 : 1, 1, 9);
+        shutter = input.getInt("shutter", spp >= 3 ? 3 : 1, 1, 15);
         if (shutter > spp || !(shutter & 1))
             throw runtime_error("shutter must be odd and no greater than spp");
         if (input.has("exposure"))

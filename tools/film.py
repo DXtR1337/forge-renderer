@@ -66,7 +66,7 @@ def main():
     parser.add_argument("--width", type=int, default=1280)
     parser.add_argument("--height", type=int, default=720)
     parser.add_argument("--spp", type=int, help="default 24, or max(5, shutter) on the film path")
-    parser.add_argument("--shutter", type=int, choices=(1, 3, 5, 7, 9), help="default 3, or 5 on the film path")
+    parser.add_argument("--shutter", type=int, choices=range(1, 16, 2), help="odd, default 3, or 5 on the film path")
     parser.add_argument("--path", choices=["reference", "packed", "tiles", "film"], default="packed")
     video = parser.add_mutually_exclusive_group()
     video.add_argument("--pipe-nv12", action="store_true", help="GPU conversion to BT.709 NV12, width divisible by four")

@@ -12,7 +12,7 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
 
-add_library(forge_core STATIC src/bvh.cpp src/eclipse.cpp src/scene.cpp src/stream.cpp src/image.cpp src/print.cpp src/obj.cpp)
+add_library(forge_core STATIC src/bvh.cpp src/eclipse.cpp src/keeper.cpp src/scene.cpp src/stream.cpp src/image.cpp src/print.cpp src/obj.cpp)
 target_compile_features(forge_core PUBLIC cxx_std_17)
 if(WIN32)
   target_link_libraries(forge_core PRIVATE bcrypt)

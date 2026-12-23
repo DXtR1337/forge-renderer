@@ -106,6 +106,21 @@ class FilmPipe(unittest.TestCase):
         self.assertIn('chroma_sample_loc_type=1',value(e,'-bsf:v'))
         self.assertEqual(e.count('center'),2)
 
+    def test_ten_bits(self):
+        look = 'smear=0,grain=.5'
+        for flags, codec, fmt in (((), 'libx265', 'yuv420p10le'), (('--nvenc',), 'hevc_nvenc', 'p010le')):
+            p = plan('--scene','keeper','--path','film','--shutter','15','--film',look,'--pipe-p010',*flags)
+            a, e = p['renderer'], p['encoder']
+            self.assertEqual((p['pixel_format'],p['bytes_per_frame']),('p010le',1280*720*3))
+            self.assertEqual((value(a,'--spp'),value(a,'--film')),('15',look))
+            self.assertEqual((value(e,'-c:v'),value(e,'-pix_fmt'),value(e,'-pixel_format')),(codec,fmt,'p010le'))
+            self.assertIn('--pipe-p010',a)
+            self.assertNotIn('-vf',e)
+            self.assertIn('hevc_metadata',value(e,'-bsf:v'))
+        for bad in (('--film',look),('--look','classic'),('--path','film','--pipe-nv12','--pipe-p010')):
+            with self.assertRaises(SystemExit):
+                plan(*bad)
+
     def test_stream_stdin(self):
         p = plan('--path','film','--input','-','--width','1080','--height','1920','--pipe-nv12')
         self.assertNotIn('--pose-ahead',p['renderer'])

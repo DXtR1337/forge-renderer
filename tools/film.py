@@ -50,7 +50,7 @@ def main():
     parser.add_argument("executable", type=Path)
     parser.add_argument("output", type=Path, help="new .mp4 file")
     source = parser.add_mutually_exclusive_group()
-    source.add_argument("--scene", choices=["meridian", "eclipse"])
+    source.add_argument("--scene", choices=["keeper", "chronometer", "meridian", "eclipse"])
     source.add_argument("--obj", type=Path)
     source.add_argument("--input", type=Path, help="Forge file or - for stdin, one pose per shutter phase from the first pose. --start does not seek.")
     parser.add_argument("--up", choices=("y", "z"), help="vertical axis for an OBJ")

@@ -14,7 +14,7 @@ using std::runtime_error;
 // Project paths, runtime limits, shaders, libraries and codec flags are not model-controlled.
 constexpr char tool[] = R"tool({
 "name":"forge_film",
-"description":"3D film. Send project once {id:'a',path:'film',seconds:2,orbit:[0,80]} or {fps,size:[w,h],shots:[...]}. Scene meridian, chronometer, eclipse, OBJ, .forge or Stage PNG. Path film=fast, hybrid=soft shadows, packed=full tracing. Animate zoom/orbit/roll/focus/fstop/ev/light by value, pair or {to,last}. Track core, lamp or XYZ. macro:[x,y,scale,frame] picks original surface (defaults 3x, frame 0). Place with at:[x,y]. XY in 0..1 from top left. Null clears. Scout checks framing. Film reuses frames.",
+"description":"3D film. Send project once {id:'a',path:'film',seconds:2,orbit:[0,80]} or {fps,size:[w,h],shots:[...]}. Scene keeper, meridian, chronometer, eclipse, OBJ, .forge or Stage PNG. Path film=fast, hybrid=soft shadows, packed=full tracing. Animate zoom/orbit/roll/focus/fstop/ev/light by value, pair or {to,last}. Track core, lamp or XYZ. macro:[x,y,scale,frame] picks original surface (defaults 3x, frame 0). Place with at:[x,y]. XY in 0..1 from top left. Null clears. Scout checks framing. Film reuses frames.",
 "inputSchema":{"type":"object","additionalProperties":false,"properties":{
 "project":{"type":["string","object"]},
 "action":{"type":"string","enum":["plan","scout","preview","compare","film","save","show","undo"]},

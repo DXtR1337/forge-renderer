@@ -151,14 +151,15 @@ string stageId(const Exposure& shot) {
 
 std::shared_ptr<Source> probe(const string& value, const fs::path& root) {
     auto s = std::make_shared<Source>();
-    if (value == "meridian" || value == "chronometer" || value == "eclipse") {
+    if (value == "meridian" || value == "chronometer" || value == "eclipse" || value == "keeper") {
         s->kind = s->id = value;
         s->lights = 6;
         return s;
     }
     auto ext = fs::u8path(value).extension().u8string();
     if (ext != ".png" && ext != ".obj" && ext != ".forge")
-        throw runtime_error("scene must be meridian, chronometer, eclipse, a Stage PNG, OBJ or .forge");
+        throw runtime_error(
+            "scene must be meridian, chronometer, eclipse, keeper, a Stage PNG, OBJ or .forge");
     s->file = localAsset(root, value);
     s->kind = ext;
     if (ext == ".forge") {
@@ -501,6 +502,8 @@ World Timeline::open(const Shot& initial, std::shared_ptr<std::istream>& keep,
         w = chronometer();
     else if (src.kind == "eclipse")
         w = eclipse();
+    else if (src.kind == "keeper")
+        w = keeper();
     else if (src.kind == ".obj") {
         std::ifstream in(src.file);
         w = studio(readObj(in));

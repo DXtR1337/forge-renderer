@@ -100,6 +100,7 @@ struct Effect {
 World meridian();
 World meridianStaticHub();
 World chronometer();
+World keeper();
 World eclipse();
 World studio(Mesh model);
 Mesh readObj(std::istream& in, bool yUp = true);

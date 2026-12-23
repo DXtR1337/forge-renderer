@@ -83,7 +83,7 @@ struct CounterBuffer {
     }
 };
 struct Programs {
-    Program trace, beam, reconstruct, finite, develop, air;
+    Program trace, beam, reconstruct, finite, develop, skin, air;
     Program video;
     Hybrid hybrid;
     void init(const Options& o, bool masked, bool glass, bool guided) {
@@ -140,6 +140,7 @@ struct Programs {
                         std::string(o.path == Path::Film ? "#define FILM_PRINT 1\n" : "") +
                             (o.p010 ? "#define OUTPUT_FORMAT rgba16f\n" : ""));
         if (o.path == Path::Film) {
+            skin.compile(o.shaders, {"skin.glsl"});
             air.compile(o.shaders, {"air.glsl"});
         }
         if (o.nv12 || o.p010)
@@ -184,6 +185,7 @@ constexpr LookField lookFields[] = {
     {"contact", &FilmLook::contact, 1.f, 0.f},
     {"air", &FilmLook::air, .25f, 0.f},
     {"haze", &FilmLook::haze, .36f, 1.f},
+    {"skin", &FilmLook::skin, 1.f, 0.f},
     {"flare", &FilmLook::flare, 1.f, 0.f},
     {"halation", &FilmLook::halation, 1.f, 0.f},
     {"grain", &FilmLook::grain, 1.f, 0.f},
@@ -203,7 +205,7 @@ FilmLook filmLook(const Options& o) {
             r.*f.field = on ? f.on : f.off;
     // The film-only stages need the film path's buffers.
     if (o.path != Path::Film)
-        r.ao = r.contact = r.air = 0.f, r.haze = 1.f;
+        r.ao = r.contact = r.air = r.skin = 0.f, r.haze = 1.f;
     return r;
 }
 void parseLook(const std::string& text, FilmLook& look) {
@@ -334,7 +336,7 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
     const bool packed = o.path != Path::Reference;
     bool masked = false, glass = false;
     for (auto& m : world.materials) {
-        masked |= m.maps[0] >= 0 && m.cutoff > .001f;
+        masked |= (m.maps[0] >= 0 && m.cutoff > .001f) || m.kind == 9; // a glow casts no shadow
         glass |= m.kind == 3 || m.kind == 7;
     }
     CounterBuffer counters;
@@ -638,6 +640,19 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
             uniform(programs.reconstruct.id, "samples", o.spp);
             const int passes = o.denoise == Denoise::Off ? 1 : 5;
             for (int j = 0; j < passes; j++) {
+                if (j == 4 && look.skin > 0.f && programs.skin.id) {
+                    // Subsurface scattering on the demodulated irradiance.
+                    programs.skin.use();
+                    glUniform1f(1, look.skin);
+                    for (int a = 0; a < 2; ++a) {
+                        glUniform1i(0, a);
+                        aa[a == 0 ? 0 : 1].image(0);
+                        aa[a == 0 ? 1 : 0].unit(12);
+                        dispatch(w, h);
+                    }
+                    programs.reconstruct.use();
+                    uniform(programs.reconstruct.id, "samples", o.spp);
+                }
                 glUniform1i(0, j);
                 aa[j % 2].image(0);
                 if (j)

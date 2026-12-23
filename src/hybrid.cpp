@@ -537,7 +537,7 @@ void Hybrid::march(const Options& o, int frame) {
     glUniform4f(air.span, span.x, span.y, span.z, 0.f);
     glUniform4f(air.sphere, sun.xyz.x, sun.xyz.y, sun.xyz.z, sun.w);
     if (air.filmLight != -1)
-        glUniform4f(air.filmLight, look.ao, look.contact, 0.f, look.haze);
+        glUniform4f(air.filmLight, look.ao, look.contact, look.skin, look.haze);
     if (air.filmAir != -1)
         glUniform4f(air.filmAir, look.air, std::clamp(look.anisotropy, 0.f, .9f), std::max(1.f, look.reach),
                     0.f);
@@ -648,7 +648,7 @@ void Hybrid::draw(const Options& o, const Stage& stage, const Hierarchy& live, i
         glUniform4f(pass.span, span.x, span.y, span.z, 0.f);
         glUniform4f(pass.sphere, sun.xyz.x, sun.xyz.y, sun.xyz.z, sun.w);
         if (pass.filmLight != -1)
-            glUniform4f(pass.filmLight, look.ao, look.contact, 0.f, look.haze);
+            glUniform4f(pass.filmLight, look.ao, look.contact, look.skin, look.haze);
         if (indirect) {
             glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_COMMAND_BARRIER_BIT);
             glBindBuffer(GL_DISPATCH_INDIRECT_BUFFER, tickets.id);

@@ -13,7 +13,7 @@ void main() {
     ivec2 ip = ivec2(gl_GlobalInvocationID.xy), size = imageSize(result);
     if (any(greaterThanEqual(ip,size))) return;
     vec4 middle = texelFetch(total,ip,0);
-    float radius = max(.69, scale * texelFetch(material,ip,0).w);
+    float radius = max(.69, scale * abs(texelFetch(material,ip,0).w));
     if (radius < .30) { imageStore(result, ip, middle); return; }
     float z = texelFetch(geometry,ip,0).w;
     vec2 uv = (vec2(ip)+.5) / vec2(size);
@@ -29,7 +29,7 @@ void main() {
         vec2 integral = p * vec2(size);
         ivec2 other = clamp(ivec2(integral), ivec2(0), size-1);
         float otherZ = texelFetch(geometry,other,0).w;
-        float otherBlur = scale * texelFetch(material,other,0).w;
+        float otherBlur = scale * abs(texelFetch(material,other,0).w);
         // Don't wash a sharp foreground silhouette into the far layer.
         float w = smoothstep(-.45, .55, otherBlur - a * radius + .37);
         if (otherZ < z * .962)

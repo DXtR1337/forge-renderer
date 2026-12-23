@@ -35,7 +35,7 @@ void main() {
     int stepSize = 1 << (pass - 1);
     vec4 s = c * 1.25;
     float w = 1.25;
-    float defocus = smoothstep(.75, 4., guide.w);
+    float defocus = smoothstep(.75, 4., abs(guide.w));
     for (int j = -1; j <= 1; j++)
         for (int i = -1; i <= 1; i++) {
             if (i == 0 && j == 0)

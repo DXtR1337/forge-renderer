@@ -174,7 +174,7 @@ void Hierarchy::pack(const Mesh& mesh, const std::vector<Material>& materials) {
     std::array<u32, 8192> visibility{};
     for (size_t i = 0; i < materials.size(); ++i) {
         auto& m = materials[i];
-        if (m.maps[0] >= 0 && m.cutoff > .001f)
+        if ((m.maps[0] >= 0 && m.cutoff > .001f) || m.kind == 9)
             visibility[i] |= 0x80000000u;
         if (m.kind == 3 || m.kind == 7)
             visibility[i] |= 0x40000000u;

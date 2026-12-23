@@ -75,7 +75,7 @@ void main() {
         Data f = tag > 0 ? data0[tag-1] : data1[-tag-1];
         Material m = mat[f.id & 8191u];
         vec2 uv = f.a * (1. - bary.x - bary.y) + f.b * bary.x + f.c * bary.y;
-        if (alpha(int(m.maps.x + .5), uv) < m.surf.y)
+        if (m.surf.x == 9. || alpha(int(m.maps.x + .5), uv) < m.surf.y)
             discard;
     }
 #endif

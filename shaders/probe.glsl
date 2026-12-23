@@ -30,6 +30,8 @@ vec3 trace(vec3 o, vec3 d, float px, vec2 lensSample, vec2 sunSample, out vec4 g
 #endif
         Surf m = surface(p, d, h, cone, true);
         if (m.trans >= .999) {
+            if (m.type == 9.)
+                col += weight * m.emit;
             o = p + d * .00029;
             continue;
         }

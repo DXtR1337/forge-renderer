@@ -212,6 +212,8 @@ void evaluateSurface(ivec2 ip, vec3 o, vec3 d, float px) {
 #endif
         Surf m = surface(p, d, h, max(.00001, flight * px), true);
         if (m.trans >= .999) {
+            // Kind 9, a glow: adds light and stops nothing.
+            if (m.type == 9.) c += weight * m.emit;
             o = p + d * .00029;
             flight += .00029;
             h = hitScene(o,d);
@@ -243,6 +245,10 @@ void evaluateSurface(ivec2 ip, vec3 o, vec3 d, float px) {
 #endif
             alb = vec4(clamp(sqrt(m.albedo + .038) * .86 + .11, vec3(.18), vec3(1.)), min(most, coc));
             if (peak(m.emit) > .08 || m.trans > .01) alb.xyz = vec3(1.);
+#ifdef FILM_LOOK
+            // The sign of the guide's blur radius marks skin for the SSS pass.
+            if (m.type == 4. && filmLight.z > 0.) alb.w = -(alb.w + .004);
+#endif
         }
         c += weight * m.emit;
         if (m.type == 1. || m.type == 8.) break;
@@ -383,6 +389,7 @@ vec3 secondary(vec3 p, vec3 d, float dist, float px, Surf m, vec2 xi) {
 #endif
             m = surface(p, d, h, max(.00001,dist * px), shinyHits < 2);
             if (m.trans < .999) break;
+            if (m.type == 9.) result += weight * min(m.emit, vec3(6.));
             o = p + d * .00029;
         }
         if (m.trans >= .999) break;

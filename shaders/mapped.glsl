@@ -177,6 +177,17 @@ vec3 mappedDirect(vec3 p, vec3 v, Surf s, vec2 xi) {
         if (s.type == 4.)
             nlD = .83 * max(nlm + .32, 0.);
         vec3 df = (1. - s.metal) * s.albedo * (nlD / PI);
+#ifdef FILM_LOOK
+        if (s.type == 4.)
+            df = (1. - s.metal) * s.albedo * (skinWrap(nlm) / PI);
+        if (s.type == 4. && filmLight.z > 0.) {
+            float t = .30 * .30, t1 = clamp(t + .54 * radius / r, .02, 1.);
+            float dt = sq(1. + nh * nh * (t * t - 1.));
+            vec3 oil = fresnel(vec3(.028), lh) * ((t * t) / (PI * dt + .0000001) * sq(t / t1)) * snl /
+                       (4. * mix(nv, 1., t * .5) * mix(snl, 1., t * .5) + .00001);
+            sp = mix(sp, .72 * sp + .30 * oil, filmLight.z);
+        }
+#endif
 #ifdef MATERIAL_DETAIL
         // Charlie fabric sheen with Neubelt visibility for grazing light.
         if ((s.type == 10. || s.type == 11.) && nlD > .0) {
@@ -206,12 +217,23 @@ vec3 mappedDirect(vec3 p, vec3 v, Surf s, vec2 xi) {
             keyI = i;
         }
 #endif
+#ifdef FILM_LOOK
+        if (s.type == 4.) {
+            result += c * skinShadow(vis);
+            continue;
+        }
+#endif
         result += c * mix(s.type == 4. ? .14 : .015, 1., vis);
     }
 #if defined(PASS_DIRECT) && defined(FILM_LOOK)
     if (keyI >= 0) {
         float touch = mix(1., contactShadow(p, s.g, keyW, .35 * keyR + .02, fract(xi.y + .37)), filmLight.y);
         if (touch < 1.) {
+#ifdef FILM_LOOK
+            if (s.type == 4.)
+                result += keyC * (skinShadow(keyV * touch) - skinShadow(keyV));
+            else
+#endif
             result += keyC * ((1. - .015) * keyV * (touch - 1.));
         }
     }

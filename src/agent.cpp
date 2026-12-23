@@ -392,7 +392,7 @@ struct Session {
             if (version != "2025-03-26" && version != "2025-06-18")
                 version = "2025-11-25";
             result["protocolVersion"] = version;
-            result["serverInfo"] = Json::parse(R"({"name":"forge","version":"0.1.0"})");
+            result["serverInfo"] = Json::parse(R"({"name":"forge","version":"0.2.0"})");
             result["capabilities"] = Json::parse(R"({"tools":{}})");
             state = 1;
         } else if (method == "ping") {

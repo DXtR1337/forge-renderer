@@ -26,7 +26,7 @@ namespace fs = std::filesystem;
 using std::runtime_error;
 using std::string;
 namespace {
-const char* usage = R"(Forge 0.1.0   |   C++ / OpenGL cinematic renderer
+const char* usage = R"(Forge 0.2.0   |   C++ / OpenGL cinematic renderer
 
   forge agent|mcp [--root DIR] [--max-samples N]
   forge film --example
@@ -561,7 +561,7 @@ int run(const std::vector<string>& args) {
         return 0;
     }
     if (args[1] == "--version") {
-        std::cout << "Forge 0.1.0\n";
+        std::cout << "Forge 0.2.0\n";
         return 0;
     }
     if (args[1] == "mcp" || args[1] == "agent")

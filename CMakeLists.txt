@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(Forge VERSION 0.1.0 DESCRIPTION "Film rendering with OpenGL compute shaders" LANGUAGES CXX)
+project(Forge VERSION 0.2.0 DESCRIPTION "Film rendering with OpenGL compute shaders" LANGUAGES CXX)
 if(NOT WIN32 AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
   message(FATAL_ERROR "Forge currently supports Windows (WGL) and Linux (EGL)")
 endif()

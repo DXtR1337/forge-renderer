@@ -26,7 +26,7 @@ Send the lines below to `forge agent --root . --max-samples 2000000`. Each gets 
 
 The second preview reuses any matching frames. `save` writes a new JSON file in the project directory. Reopen it with `{"project":"movie.json"}`. `show` returns the project. `undo` restores the previous successful edit once. A session ends at EOF. The JSON file and frame cache outlive the session.
 
-For MCP clients register the executable with arguments `["mcp","--root","/absolute/project","--max-samples","2000000"]`. Replace the root with a real writable folder. Forge speaks [MCP over stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports). A single tool, `forge_film`, accepts the same JSON objects. Preview calls also return an inline PNG up to 2 MiB. Larger sheets return a file path. Only the local process reads and writes project files. A client may send the preview to its model provider.
+For MCP clients register the executable with arguments `["mcp","--root","/absolute/project","--max-samples","2000000"]`. Replace the root with a real writable folder. Forge speaks [MCP over stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports). A single tool, `forge_film`, accepts the same JSON objects. Preview calls also return an inline PNG up to 2 MiB. A larger sheet is sent scaled down, and the file it names keeps the full size. Only the local process reads and writes project files. A client may send the preview to its model provider.
 
 The default session covers 2 million new primary camera samples. Set `--max-samples 0` for planning, scouting and reuse of complete renders. A request over budget fails before opening a GL context. Forge reserves the full cost when rendering starts. A driver or codec failure after that point can consume part or all of the reservation. `remaining` reports the balance. The budget counts primary samples only. It cannot predict GPU seconds or charges, as path lengths, compilations and host work vary.
 
@@ -95,24 +95,27 @@ To make several changes at once, send `{"batch":[{"add":{"id":"echo","from":"dia
 
 ## Shot controls
 
-Project defaults are 1920 × 1080 at 60 fps, 24 samples per pixel and 3 shutter phases. Set `size` to an even width and height in an array. `shutter` accepts odd values from 1 to 9, at most `spp`. `exposure` is a fraction of a frame from 0 to 1, default 0.5. Use multiples of the shutter count for equal weights. A project can contain up to 1024 shots and 216000 frames. A single shot can omit the outer `shots` array when using default project settings.
+Project defaults are 1920 × 1080 at 60 fps, 24 samples per pixel and 3 shutter phases. A shot on the film path takes one sample per phase unless you set `spp`. Set `size` to an even width and height in an array. `shutter` accepts odd values from 1 to 15, at most `spp`. `exposure` is a fraction of a frame from 0 to 1, default 0.5. Use multiples of the shutter count for equal weights. A project can contain up to 1024 shots and 216000 frames. A single shot can omit the outer `shots` array when using default project settings.
 
 | Field | Meaning |
 | --- | --- |
 | `id` | Unique shot name. Defaults to its initial one-based position. Use explicit names when reordering. |
-| `scene` | `meridian`, `eclipse`, a project-relative OBJ, a Stage PNG or a .forge stream. |
+| `scene` | `keeper`, `chronometer`, `meridian`, `eclipse`, a project-relative OBJ, a Stage PNG or a .forge stream. |
+| `path` | `packed` traces every ray and is the default. `film` is made for motion and applies the [film look](film-look.md). `hybrid` keeps traced soft shadows. Set it for the project or for one shot. |
 | `seconds` or `frames` | Length. Defaults to two seconds. Durations round to the nearest frame. |
 | `start`, `speed` | Source time in seconds and playback multiplier. Zero speed freezes source motion. Camera tracks still run. |
 | `orbit`, `roll` | Degrees around the focus point or around the viewing direction. |
 | `zoom`, `focus` | Positive factors. Zoom moves the camera closer. Focus scales the focus distance. |
-| `track` | `"core"` on either demo, `"beacon"` in Eclipse a zero-based lamp index or a fixed world point `[X,Y,Z]`. |
+| `track` | `"core"` in Meridian, Chronometer and Eclipse, `"beacon"` in Eclipse, a zero-based lamp index or a fixed world point `[X,Y,Z]`. |
 | `at` | Place the tracked point at normalized `[x,y]` from the top left. Use two pairs or `{"to":[0.67,0.33],"last":12}` for animated placement. `scout` reports `aim_px` on the pinhole projection. Check occlusion separately. |
 | `trim`, `reverse` | Select a half-open local frame interval `[start,end]` from the original shot or play it backward. Both preserve the original frame clock and cache. |
 | `light`, `lamp` | Power multiplier and optional zero-based lamp selection. Defaults to all analytic lights. Emitting materials keep their radiance. |
 | `ev` | Exposure compensation in stops. |
+| `fstop` | f-number of the lens, .25 to 128. Leave it out to keep the aperture of the scene. |
+| `macro` | `[x,y,scale,frame]` picks the surface under a point of the original frame and follows it. Scale defaults to 3, frame to 0. Use it instead of `track`. `scout` reports when something hides the point. |
 | `ease` | `smooth` by default. Also `linear`, `in` and `out`. |
 
-Animate `orbit`, `roll`, `zoom`, `focus`, `light` or `ev` with a constant, `[from,to]` or `{"from":1,"to":2,"last":12,"ease":"in"}`. The last form can omit `from`, `last` or `ease`. Tail edits begin halfway between the preceding frame and the first edited frame. The camera, focus and lamps are evaluated at every shutter tap.
+Animate `orbit`, `roll`, `zoom`, `focus`, `fstop`, `light` or `ev` with a constant, `[from,to]` or `{"from":1,"to":2,"last":12,"ease":"in"}`. The last form can omit `from`, `last` or `ease`. Tail edits begin halfway between the preceding frame and the first edited frame. The camera, focus and lamps are evaluated at every shutter tap.
 
 An OBJ uses the built-in turntable. A Stage PNG uses its central pose frozen in 3D. A .forge stream supplies one pose per frame at the project rate. A single pose is held. When retiming a clip Forge selects the nearest source pose and animates the camera continuously across the shutter. Export a full multi-phase stream to the lower-level `render` command when actor motion needs distinct source poses inside each exposure.
 
@@ -120,8 +123,8 @@ An OBJ uses the built-in turntable. A Stage PNG uses its central pose frozen in 
 
 - `scout` uses the CPU and samples up to 33 views per shot. It tests a central grid of 45 rays against the fixed set out to 55% of focus distance. A warning means at least one third of those rays met foreground geometry. Animated objects, cutouts and glass are excluded. This heuristic can flag intentional framing or miss brief obstructions. If a dolly can clear the sampled views, the report may suggest a zoom multiplier. Review the result.
 - `preview` samples up to five frames per shot at up to 320 pixels on the long side. A tail edit puts two samples near the end. Use `--only ID` or `--range A:B` on long timelines. A single sheet supports twelve shots.
-- `film --draft` keeps animation timing at up to 512 pixels, 6 spp and three phases. Omit `--draft` for the project quality. Set `--cuda ABSOLUTE_OIDN_LIBRARY` for a separately installed OIDN 2 CUDA backend. The default filter is built into Forge.
-- The executable contains its shaders. MP4 encoding needs FFmpeg with libx264 on PATH. `--audio FILE` adds local music on the final mux. A selected excerpt starts at its timeline offset. Use trusted audio files. `--out NAME.mp4` chooses an unused path. `--cache-only` permits split work without writing a movie. Run `film` on the same project to finish.
-- `.forge-cache` holds one record per independent frame. Film records contain intra-only H.264 with a fixed quantizer. That makes joining and splicing cheap and increases file sizes compared with inter-frame delivery codecs. Each bounded encoder batch commits up to 24 frames at a time. Interrupted batches can be rendered again. The preview cache is separate.
+- `film --draft` keeps animation timing at up to 512 pixels, 6 spp and three phases. Omit `--draft` for the project quality. Set `--cuda ABSOLUTE_OIDN_LIBRARY` for a separately installed OIDN 2 CUDA backend, or `--shared` with the same file to keep the frame on the card. The default filter is built into Forge.
+- The executable contains its shaders. MP4 encoding needs FFmpeg with libx264 on PATH. `--nvenc` encodes on an NVIDIA card instead. `--watermark FILE.png --corner tl|tr|bl|br` puts your own mark on the encoded frames and leaves previews clean. `--audio FILE` adds local music on the final mux. A selected excerpt starts at its timeline offset. Use trusted audio files. `--out NAME.mp4` chooses an unused path. `--cache-only` permits split work without writing a movie. Run `film` on the same project to finish.
+- `.forge-cache` holds one record per independent frame. Film records contain intra-only H.264 with a fixed quantizer. That makes joining and splicing cheap and increases file sizes compared with inter-frame delivery codecs. Each bounded encoder batch commits up to 24 frames at a time, or 96 with `--nvenc`. Interrupted batches can be rendered again. The preview cache is separate.
 - A key includes the renderer build fingerprint, render profile, source identity, local frame clock and evaluated controls for all phases. Reordering or renaming a shot preserves its frames. Camera or light changes invalidate affected frames. The cache is for a trusted project and runtime. It does not isolate different drivers or devices using the same build. Start a fresh cache when changing device, driver, OIDN plugins or FFmpeg build. Keep the same runtime for strict reproducibility.
 - Use only trusted asset directories. The stdio tool restricts model-selected assets to project files and does not expose shells, shader overrides, output path overrides or library loading. It does not isolate the process from other system users. It runs one request at a time.

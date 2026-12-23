@@ -1,6 +1,6 @@
 # One camera, six rendering paths
 
-[Interactive comparison for download](https://github.com/DXtR1337/forge-renderer/releases/latest/download/Forge-Meridian.html) · [Raw data](../benchmarks/results/meridian.json) · [Reproduction steps](../benchmarks/README.md)
+[Interactive comparison for download](https://github.com/DXtR1337/forge-renderer/releases/download/v0.1.0/Forge-Meridian.html) · [Raw data](../benchmarks/results/meridian.json) · [Reproduction steps](../benchmarks/README.md)
 
 How long does a moving shot take to **save to disk**? Here is frame 95 from a six-frame export. Each renderer receives the same 109,240 triangles, pinhole camera, material parameters and four point lights. Compare the reflections on the inner rings and the shadow under the stand. All views use the same exposure and display transform.
 

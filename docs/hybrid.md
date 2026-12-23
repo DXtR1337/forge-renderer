@@ -1,6 +1,6 @@
 # Meridian · interactive light and offline export
 
-[Download the standalone viewer](https://github.com/DXtR1337/forge-renderer/releases/latest/download/Forge-Studio.html) · [Build it yourself](../examples/hybrid/README.md) · [Frame records](../benchmarks/results/t4/timing.json)
+[Download the standalone viewer](https://github.com/DXtR1337/forge-renderer/releases/download/v0.1.0/Forge-Studio.html) · [Build it yourself](../examples/hybrid/README.md) · [Frame records](../benchmarks/results/t4/timing.json)
 
 The fixed workshop can be lit once. The browser then draws the moving mechanism with Fourier motion, four live point-light shadows, directional diffuse probes and a planar floor reflection. Drag the dial to orbit, play the clock or use **G** and **R** to isolate the lighting and reflection. **↓ .forge** exports the current mesh and lens for a full path-traced render.
 

@@ -18,7 +18,7 @@ jobs:
           - os: windows-2022
             gpu_tests: "OFF"
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 18
+    timeout-minutes: 60
     env:
       LIBGL_ALWAYS_SOFTWARE: "1"
       LP_NUM_THREADS: "2"
@@ -53,6 +53,8 @@ jobs:
           python -B benchmarks/startup.py --verify benchmarks/results/agent/startup.json
           python -B benchmarks/lighting.py --verify benchmarks/results/agent/lighting.json
           python -B benchmarks/compact.py --verify benchmarks/results/agent/compact.json
+      - name: Compare the film path tables with their report
+        run: python -B benchmarks/film_look.py check
       - name: Exercise the camera bridge
         run: node --test examples/hybrid/test-camera.mjs
       - name: Configure

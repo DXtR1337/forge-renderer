@@ -2,13 +2,31 @@
 
 **Silnik do renderowania krótkich filmów i ujęć produktowych.** W Forge każda faza ruchu ma własne światła, geometrię i kamerę. Obraz liczą shadery OpenGL 4.5 na GPU. Kod pochodzi z narzędzi, które powstały przy filmie *Borrowed Time*.
 
+![Stary latarnik w żółtym sztormiaku, oświetlony mosiężną latarnią w deszczu](images/keeper.jpg)
+
+Ten kadr wychodzi prosto z programu. Twarz, broda, płaszcz, latarnia i deszcz to [jeden plik w C++](../src/keeper.cpp).
+
+```powershell
+cmake -S . -B build
+cmake --build build --config Release --parallel 4
+.\build\Release\forge.exe render --scene keeper --path film --shutter 9 --width 1920 --height 1080 --out latarnik.png
+```
+
 [Demo 1080p60 z muzyką](https://github.com/DXtR1337/forge-renderer/releases/download/v0.1.0/Forge-Showreel-Music-1080p60.mp4) · [Wydania](https://github.com/DXtR1337/forge-renderer/releases/latest) · [Blender i Three.js](comparison.md) · [Pomiary](performance.md) · [Format sceny](scene-stream.md) · [English](../README.md)
+
+## Co nowego w 0.2.0
+
+Ścieżka `--path film` rysuje widoczność rasteryzacją, zapamiętuje wolne światło, a na końcu traktuje klatkę jak kamera i kopia filmowa. Szybkie jasne rzeczy zostawiają ciągłą smugę zamiast osobnych kopii. Lampy poza ostrością są krążkami. Skóra przepuszcza światło. Powietrze świeci wokół lampy. Każdą z tych rzeczy zmienisz albo wyłączysz jedną liczbą, na przykład `--film grain=.5,smear=0`. Opcja `--look classic` wyłącza cały zestaw.
+
+![Ten sam kadr bez wykończenia i z wykończeniem](images/keeper-look.jpg)
+
+[Wszystkie 18 ustawień](film-look.md) · [Opis wydania](release-0.2.0.md)
 
 ![Meridian, mosiężny instrument z ruchomymi pierścieniami](images/meridian.jpg)
 
 ## Film z agentem
 
-Pobierz [wersję na Windows](https://github.com/DXtR1337/forge-renderer/releases/download/v0.1.0/forge-0.1.0-windows-x64.zip) lub [na Linuksa](https://github.com/DXtR1337/forge-renderer/releases/download/v0.1.0/forge-0.1.0-linux-x86_64.tar.gz). Wypakuj archiwum do katalogu, w którym możesz zapisywać pliki. Poniższe polecenia dla PowerShell sprawdzają koszt na CPU, pokazują wybrane klatki i składają próbną wersję [filmu](https://github.com/DXtR1337/forge-renderer/releases/download/v0.1.0/Forge-Cut-1080p60.mp4). Do ostatniego kroku potrzebujesz FFmpeg z libx264 w PATH.
+Pobierz [wersję na Windows](https://github.com/DXtR1337/forge-renderer/releases/download/v0.1.0/forge-0.1.0-windows-x64.zip) lub [na Linuksa](https://github.com/DXtR1337/forge-renderer/releases/download/v0.1.0/forge-0.1.0-linux-x86_64.tar.gz). Te paczki to wersja 0.1.0, bez latarnika, `--path film` i `--pipe-p010`; do nich zbuduj program poleceniami z początku strony. Wypakuj archiwum do katalogu, w którym możesz zapisywać pliki. Poniższe polecenia dla PowerShell sprawdzają koszt na CPU, pokazują wybrane klatki i składają próbną wersję [filmu](https://github.com/DXtR1337/forge-renderer/releases/download/v0.1.0/Forge-Cut-1080p60.mp4). Do ostatniego kroku potrzebujesz FFmpeg z libx264 w PATH.
 
 ```powershell
 .\forge.exe plan examples/film.json
@@ -30,7 +48,7 @@ Drugi wiersz pokazuje trzy kadry z tej samej chwili. Trzeci wybiera środkowy i 
 
 ## Pierwszy kadr na Windowsie
 
-Pobierz archiwum Windows x64, wypakuj je i otwórz PowerShell w katalogu z `forge.exe`. Shadery i obie sceny demonstracyjne są wbudowane w program.
+Pobierz archiwum Windows x64, wypakuj je i otwórz PowerShell w katalogu z `forge.exe`. Shadery i sceny demonstracyjne są wbudowane w program.
 
 ```powershell
 .\forge.exe info
@@ -44,7 +62,7 @@ Na Linuksie użyj `./forge` zamiast `.\forge.exe`. Backend EGL działa też bez 
 
 ## Obróć scenę w przeglądarce
 
-[Pobierz Forge Studio](https://github.com/DXtR1337/forge-renderer/releases/latest/download/Forge-Studio.html). Otwórz zapisany plik w przeglądarce z WebGL 2. Scena startuje w pauzie. Przeciągnij kadr, ustaw chwilę na suwaku i wybierz **↓ .forge**. Położenie kamery i mechanizmu zapisze się w jednym pliku. Klawisz **G** przełącza pośrednie oświetlenie, a **R** odbicie w podłodze.
+[Pobierz Forge Studio](https://github.com/DXtR1337/forge-renderer/releases/download/v0.1.0/Forge-Studio.html). Otwórz zapisany plik w przeglądarce z WebGL 2. Scena startuje w pauzie. Przeciągnij kadr, ustaw chwilę na suwaku i wybierz **↓ .forge**. Położenie kamery i mechanizmu zapisze się w jednym pliku. Klawisz **G** przełącza pośrednie oświetlenie, a **R** odbicie w podłodze.
 
 Na Tesli T4 przygotowanie światła zajęło 14,83 s. [Zobacz porównanie czterech wariantów](hybrid.md) oraz osobne czasy zapisu plików i pracy przeglądarki.
 
@@ -57,14 +75,15 @@ python tools\film.py .\forge.exe obrot.mp4 --obj examples\beacon.obj --frames 19
 
 Podmień plik OBJ na własny model. Forge ustawi go w studiu i wykona ośmiosekundowy oblot. Domyślna oś pionowa to Y. Dla modelu z pionową osią Z dodaj `--up z` w poleceniu `render` lub w skrypcie `film.py`. Nazwy obsługiwanych materiałów znajdziesz w [opisie importu OBJ](../README.md#render-a-model).
 
-Narzędzie do zapisu MP4 wymaga Pythona 3.9 lub nowszego i programu FFmpeg dostępnego w PATH. Klatki trafiają bezpośrednio do kodera. Opcja `--nvenc` korzysta ze sprzętowego kodowania H.264 na zgodnej karcie NVIDIA.
+Narzędzie do zapisu MP4 wymaga Pythona 3.9 lub nowszego i programu FFmpeg dostępnego w PATH. Klatki trafiają bezpośrednio do kodera. Opcja `--nvenc` korzysta ze sprzętowego kodowania na zgodnej karcie NVIDIA. Z `--path film --pipe-p010` powstanie plik HEVC w 10 bitach.
 
 ## Ruch i jakość
 
 | Parametr | Wpływ na obraz |
 | --- | --- |
 | `--spp 24` | 24 ścieżki światła na piksel. Wyższa wartość ogranicza szum. |
-| `--shutter 3` | Trzy chwile w czasie ekspozycji. Dla równych wag wybierz wielokrotność tej liczby w `--spp`. |
+| `--shutter 3` | Trzy chwile w czasie ekspozycji, nieparzysta liczba do 15. Dla równych wag wybierz wielokrotność tej liczby w `--spp`. |
+| `--path film` | Szybka ścieżka do ruchu, z wyglądem filmowym. Zacznij od `--shutter 9`. |
 | `--exposure 0.5` | Migawka jest otwarta przez połowę czasu klatki. Przy 24 kl./s odpowiada to 1/48 s. |
 | `--start 95` | Początek od klatki 95, z zachowaniem czasu animacji i ziarna. Numeracja zaczyna się od zera. |
 | `--pfm swiatlo.pfm` | Dodatkowy zapis liniowego RGB przed odszumianiem i krzywą tonalną. |
@@ -88,8 +107,8 @@ Na GTX 1080 przy 512 × 288 i 12 próbkach mediana czasu pomiędzy zapisami klat
 
 [Notatnik dla Colaba](https://colab.research.google.com/github/DXtR1337/forge-renderer/blob/v0.1.0/benchmarks/Forge.ipynb) sprawdza urządzenie, kompiluje silnik i porównuje gotowe klatki oraz surowe sumy HDR. Zapisuje wyniki w pliku ZIP. Uruchomienie drugiej komórki z kodem zużywa czas GPU. [Opis testów i trybów](../benchmarks/tuning.md).
 
-[Pobierz porównanie](https://github.com/DXtR1337/forge-renderer/releases/latest/download/Forge-Meridian.html) i otwórz plik w przeglądarce. Przesuń suwak na tarczy, zmień liczbę próbek i sprawdź czas startu oraz zapis sześciu klatek. Przy 256 próbkach domyślnie liczymy dwie pełne serie. W trzeciej zabrakło wyniku Cycles. Możesz włączyć również tę serię.
+[Pobierz porównanie](https://github.com/DXtR1337/forge-renderer/releases/download/v0.1.0/Forge-Meridian.html) i otwórz plik w przeglądarce. Przesuń suwak na tarczy, zmień liczbę próbek i sprawdź czas startu oraz zapis sześciu klatek. Przy 256 próbkach domyślnie liczymy dwie pełne serie. W trzeciej zabrakło wyniku Cycles. Możesz włączyć również tę serię.
 
 ## Licencja
 
-[MIT](../LICENSE) pozwala również na użycie komercyjne z zachowaniem informacji o prawach autorskich i treści licencji w kopiach lub istotnych częściach oprogramowania. Obie sceny demonstracyjne powstały specjalnie do tego wydania.
+[MIT](../LICENSE) pozwala również na użycie komercyjne z zachowaniem informacji o prawach autorskich i treści licencji w kopiach lub istotnych częściach oprogramowania. Sceny demonstracyjne powstały specjalnie do tego wydania.

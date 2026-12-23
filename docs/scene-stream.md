@@ -47,9 +47,12 @@ Each map key is an integer-valued float. Use `-1` for absent, otherwise `bank * 
 | Kind | Treatment |
 | --- | --- |
 | 0, 1, 2 | Standard material, unlit emitter, brushed metal |
-| 3, 4, 5 | Smoked glass, warm diffuse wrap, animated glow |
+| 3, 4, 5 | Smoked glass, skin, animated glow |
 | 6, 7, 8 | Wet stone, green transmission, textured emitter |
+| 9 | A glow that adds its emission and hides nothing. No shadow, no light on other things. |
 | 10, 11, 12 | Woven cloth, fine sheen, animated ripples on horizontal water |
+
+Metalness picks the glass of kind 3. Above .61 it is a dark visor, from .36 to .61 a watch glass and below that a plain pane. On the film path, kind 4 scatters light below the surface at true scale, so model faces in metres. With a base map it also gets pores. Kind 11 with a base map becomes hair there: strands run along V, so lay the cards out that way.
 
 ## Camera and lights
 

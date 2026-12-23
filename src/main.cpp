@@ -81,6 +81,7 @@ Rendering
 Film look, for --path film
   --look film|classic      The film chain or the plain one of the path tracer (default film)
   --film KEY=N[,KEY=N]     Set single controls, 0 turns one off. Keys and defaults:
+                           ao 1, contact 1, air .25, haze .36, anisotropy .45, reach 40,
                            print 1, halation 1, flare 1, grain 1, mist .5, vignette 1,
                            aberration 1
   --strict-reuse           Compare lamps exactly inside an exposure, no flicker tolerance

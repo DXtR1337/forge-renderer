@@ -10,7 +10,8 @@ class Hybrid : Unique {
     struct Pass {
         Program program;
         int first = -1, count = -1, live = -1, row = -1, sensor = -1;
-        int low = -1, span = -1, sphere = -1, uniformLighting = -1, freshLobes = -1;
+        int low = -1, span = -1, sphere = -1, uniformLighting = -1, freshLobes = -1, filmLight = -1,
+            filmAir = -1;
         void compile(const std::filesystem::path&, const std::string&, const std::string&);
     };
     GLuint vao = 0, fbo = 0, shadowFbo = 0;
@@ -54,7 +55,10 @@ class Hybrid : Unique {
     bool prepared = false, strict = false;
     Program screen, bake, shadow, lens;
     float pupil = 1.f;
-    Pass surface, direct, diffuse, reflection, resolve, select, smoothX, smoothY;
+    Pass surface, direct, diffuse, reflection, resolve, select, smoothX, smoothY, occlusion, air;
+    FilmLook look{};
+    Texture occlusionMap, airMap;
+    int lastMoving = 0;
     void maps(const Stage&, const Hierarchy&, Result&, bool casters, bool exact);
     void mark(int index) const;
     double duration(int index) const;
@@ -69,6 +73,8 @@ class Hybrid : Unique {
     bool prepare(const Stage&, GLuint stage);
     void draw(const Options&, const Stage&, const Hierarchy&, int sample, int strip, bool nextPose, Result&);
     void develop(Texture& accum);
+    // Light in the air, once per frame after the last phase.
+    void march(const Options&, int frame);
     void collect(Result&) const;
     ~Hybrid();
 };

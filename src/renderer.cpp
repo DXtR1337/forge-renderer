@@ -83,7 +83,7 @@ struct CounterBuffer {
     }
 };
 struct Programs {
-    Program trace, beam, reconstruct, finite, develop;
+    Program trace, beam, reconstruct, finite, develop, air;
     Program video;
     Hybrid hybrid;
     void init(const Options& o, bool masked, bool glass, bool guided) {
@@ -139,6 +139,9 @@ struct Programs {
         develop.compile(o.shaders, {"develop.glsl"},
                         std::string(o.path == Path::Film ? "#define FILM_PRINT 1\n" : "") +
                             (o.p010 ? "#define OUTPUT_FORMAT rgba16f\n" : ""));
+        if (o.path == Path::Film) {
+            air.compile(o.shaders, {"air.glsl"});
+        }
         if (o.nv12 || o.p010)
             video.compile(o.shaders, {o.p010 ? "p010.glsl" : "nv12.glsl"});
     }
@@ -177,6 +180,10 @@ struct LookField {
 };
 // Defaults for --path film, then for every other path and --look classic.
 constexpr LookField lookFields[] = {
+    {"ao", &FilmLook::ao, 1.f, 0.f},
+    {"contact", &FilmLook::contact, 1.f, 0.f},
+    {"air", &FilmLook::air, .25f, 0.f},
+    {"haze", &FilmLook::haze, .36f, 1.f},
     {"flare", &FilmLook::flare, 1.f, 0.f},
     {"halation", &FilmLook::halation, 1.f, 0.f},
     {"grain", &FilmLook::grain, 1.f, 0.f},
@@ -184,6 +191,8 @@ constexpr LookField lookFields[] = {
     {"mist", &FilmLook::mist, .5f, 1.f},
     {"vignette", &FilmLook::vignette, 1.f, 1.f},
     {"aberration", &FilmLook::aberration, 1.f, 1.f},
+    {"anisotropy", &FilmLook::anisotropy, .45f, .45f},
+    {"reach", &FilmLook::reach, 40.f, 40.f},
 };
 } // namespace
 FilmLook filmLook(const Options& o) {
@@ -192,6 +201,9 @@ FilmLook filmLook(const Options& o) {
     for (const auto& f : lookFields)
         if (r.*f.field < 0.f)
             r.*f.field = on ? f.on : f.off;
+    // The film-only stages need the film path's buffers.
+    if (o.path != Path::Film)
+        r.ao = r.contact = r.air = 0.f, r.haze = 1.f;
     return r;
 }
 void parseLook(const std::string& text, FilmLook& look) {
@@ -613,6 +625,8 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
             timer.stamp(38);
             if (center.rows[2].w > 0.f)
                 programs.hybrid.develop(accum);
+            programs.hybrid.march(o, r.index);
+            accum.image(0, GL_READ_WRITE);
             timer.stamp(39);
         }
         if (o.profileSteps)
@@ -633,6 +647,12 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
         }
         if (o.profileSteps)
             timer.stamp(41);
+        if (hybrid && look.air > 0.f && programs.air.id) {
+            programs.air.use();
+            glUniform1f(0, std::max(1.f, look.reach));
+            aa[0].image(0, GL_READ_WRITE);
+            dispatch(w, h);
+        }
         programs.finite.use();
         aa[0].image(0, GL_READ_WRITE);
         dispatch(w, h);

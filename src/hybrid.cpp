@@ -21,6 +21,8 @@ void Hybrid::Pass::compile(const std::filesystem::path& dir, const std::string& 
     sphere = slot("sphere");
     uniformLighting = slot("uniformLighting");
     freshLobes = slot("freshLobes");
+    filmLight = slot("filmLight");
+    filmAir = slot("filmAir");
 }
 void Hybrid::compile(const Options& o, const std::string& definitions) {
     std::string defs = definitions + "#define PROBE_DIRECTIONS " + std::to_string(directions) + "\n";
@@ -34,6 +36,7 @@ void Hybrid::compile(const Options& o, const std::string& definitions) {
     screen.compile(o.shaders, {"raster.glsl"}, "", true);
     lens.compile(o.shaders, {"hybrid_lens.glsl"});
     strict = o.strictReuse;
+    look = filmLook(o);
     // Keep the five physical thin-lens samples in the reference variants.
     // The movie path integrates the residual aperture after reflection reuse.
     pupil = o.path == Path::Film ? std::clamp(.43f + float(o.spp) * .032f, .43f, 1.f) : 1.f;
@@ -46,6 +49,7 @@ void Hybrid::compile(const Options& o, const std::string& definitions) {
             throw std::runtime_error(
                 "Not enough storage bindings for film. Disable counters or use hybrid-b");
         defs += "#define EXPOSURE_CACHE 1\n#define TICKET_SLOT " + std::to_string(ticketBinding) + "\n";
+        defs += "#define FILM_LOOK 1\n";
     }
     // A depth map cannot represent the colour and thickness of several
     // panes. Use Forge's existing tinted shadow traversal for this scene.
@@ -71,6 +75,8 @@ void Hybrid::compile(const Options& o, const std::string& definitions) {
         select.compile(o.shaders, defs, "SELECT");
         smoothX.compile(o.shaders, defs, "BLUR_X");
         smoothY.compile(o.shaders, defs, "BLUR_Y");
+        occlusion.compile(o.shaders, defs, "OCCLUSION");
+        air.compile(o.shaders, defs, "AIR");
     }
 }
 
@@ -122,6 +128,11 @@ void Hybrid::initialize(const Options& o, const Mesh& fixed, const Hierarchy* tr
         primary.make(15, w, h, GL_RGBA32UI);
         // Dispatch header and at most one continuation per visible pixel.
         tickets.put(ticketBinding, nullptr, sizeof(u32) * (4 + size_t(w) * h), true);
+        occlusionMap.make(16, (w + 3) / 4, (h + 3) / 4, GL_RGBA16F);
+        airMap.make(17, (w + 3) / 4, (h + 3) / 4, GL_RGBA16F);
+        const float one[4]{1.f, 0.f, 0.f, 0.f}, none[4]{};
+        glClearTexImage(occlusionMap.id, 0, GL_RGBA, GL_FLOAT, one);
+        glClearTexImage(airMap.id, 0, GL_RGBA, GL_FLOAT, none);
     }
     normals.make(15, w, h, GL_RGBA32UI);
     properties.make(15, w, h, GL_RGBA32UI);
@@ -513,6 +524,29 @@ void Hybrid::develop(Texture& accum) {
     check("hybrid aperture");
 }
 
+void Hybrid::march(const Options& o, int frame) {
+    if (!air.program.id || look.air <= 0.f)
+        return;
+    air.program.use();
+    glUniform1i(air.first, frame);
+    glUniform1i(air.count, o.spp);
+    glUniform1i(air.live, lastMoving);
+    glUniform1i(air.row, 0);
+    glUniform4f(air.sensor, .5f, .5f, 0.f, 0.f);
+    glUniform4f(air.low, low.x, low.y, low.z, 0.f);
+    glUniform4f(air.span, span.x, span.y, span.z, 0.f);
+    glUniform4f(air.sphere, sun.xyz.x, sun.xyz.y, sun.xyz.z, sun.w);
+    if (air.filmLight != -1)
+        glUniform4f(air.filmLight, look.ao, look.contact, 0.f, look.haze);
+    if (air.filmAir != -1)
+        glUniform4f(air.filmAir, look.air, std::clamp(look.anisotropy, 0.f, .9f), std::max(1.f, look.reach),
+                    0.f);
+    airMap.image(7);
+    glDispatchCompute((airMap.w + 7) / 8, (airMap.h + 7) / 8, 1);
+    glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT);
+    check("light in the air");
+}
+
 void Hybrid::collect(Result& r) const {
     r.rasterMs = r.surfaceMs = r.directMs = r.diffuseMs = r.reflectionMs = r.resolveMs = r.mapMs = 0.;
     for (int i = 0; i < r.rasterPasses; ++i) {
@@ -613,6 +647,8 @@ void Hybrid::draw(const Options& o, const Stage& stage, const Hierarchy& live, i
         glUniform4f(pass.low, low.x, low.y, low.z, 0.f);
         glUniform4f(pass.span, span.x, span.y, span.z, 0.f);
         glUniform4f(pass.sphere, sun.xyz.x, sun.xyz.y, sun.xyz.z, sun.w);
+        if (pass.filmLight != -1)
+            glUniform4f(pass.filmLight, look.ao, look.contact, 0.f, look.haze);
         if (indirect) {
             glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_COMMAND_BARRIER_BIT);
             glBindBuffer(GL_DISPATCH_INDIRECT_BUFFER, tickets.id);
@@ -634,6 +670,19 @@ void Hybrid::draw(const Options& o, const Stage& stage, const Hierarchy& live, i
     run(surface);
     if (response.id)
         glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
+    lastMoving = moving;
+    if (occlusion.program.id && look.ao > 0.f) {
+        // Quarter-resolution horizon occlusion from this phase's own depth.
+        occlusion.program.use();
+        glUniform1i(occlusion.first, sample);
+        glUniform1i(occlusion.row, 0);
+        glUniform4f(occlusion.sensor, x, y, ax, ay);
+        occlusionMap.image(7);
+        glDispatchCompute(((o.width + 3) / 4 + 7) / 8, ((o.height + 3) / 4 + 7) / 8, 1);
+        ++r.launches;
+        glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT);
+        primary.image(7, GL_READ_WRITE);
+    }
     mark(k + 3);
     run(direct);
     mark(k + 4);

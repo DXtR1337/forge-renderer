@@ -12,7 +12,8 @@ inline bool shadowMaps(Path p) {
 // The film look. A negative value takes the default of the path: on for
 // --path film, off elsewhere and with --look classic. Zero turns a stage off.
 struct FilmLook {
-    float flare = -1, halation = -1, grain = -1, print = -1, mist = -1, vignette = -1, aberration = -1;
+    float ao = -1, contact = -1, air = -1, haze = -1, flare = -1, halation = -1, grain = -1, print = -1,
+          mist = -1, vignette = -1, aberration = -1, anisotropy = -1, reach = -1;
 };
 struct Options {
     int width = 960, height = 540, spp = 16, shutter = 1, frames = 1, start = 0, fps = 24, rows = 0,

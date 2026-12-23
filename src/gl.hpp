@@ -138,6 +138,7 @@ using GLsync = struct SyncHandle*;
     X(void, DrawArrays, GLenum, GLint, GLsizei)                                                              \
     X(void, MultiDrawArrays, GLenum, const GLint*, const GLsizei*, GLsizei)                                 \
     X(void, Uniform4f, GLint, float, float, float, float)                                                    \
+    X(void, Uniform1f, GLint, float)                                                                         \
     X(void, GetBufferSubData, GLenum, ptrdiff_t, ptrdiff_t, void*)                                           \
     X(void, GetTextureSubImage, GLuint, GLint, GLint, GLint, GLint, GLsizei, GLsizei, GLsizei, GLenum,        \
       GLenum, GLsizei, void*)                                                                                \

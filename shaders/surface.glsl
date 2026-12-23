@@ -1,3 +1,7 @@
+#ifdef FILM_LOOK
+// x: ambient occlusion, y: contact shadows, w: uniform haze kept.
+layout(location = 14) uniform vec4 filmLight;
+#endif
 vec3 atmosphere(vec3 d) {
     vec3 c = mix(lens[5].rgb, lens[4].rgb, pow(sat(d.z * 1.72), .58));
     if (d.z < 0.)

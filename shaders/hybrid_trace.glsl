@@ -42,13 +42,109 @@ vec2 sequence(uint pixel, uint salt, vec2 stepSize) {
     return pair;
 }
 bool bad3(vec3 c) { return any(isnan(c)) || any(isinf(c)); }
+// Ambient occlusion of the fill and probe light at the visible surface.
+// Stays one inside reflections and wherever the film look is off.
+vec3 ambientShade = vec3(1.);
 vec3 fillLight(Surf m) {
-    return (m.albedo * (.99 - .63 * m.metal)) * mix(lens[10].rgb, lens[9].rgb, m.n.z * .45 + .55);
+    return (m.albedo * (.99 - .63 * m.metal)) * mix(lens[10].rgb, lens[9].rgb, m.n.z * .45 + .55) * ambientShade;
 }
 vec3 indirect(vec3 p, vec3 d, Surf m) {
     vec3 f = fresnel(mix(vec3(.04), m.albedo, m.metal), max(.0001, dot(-d, m.n)));
-    return m.albedo * (1. - m.metal) * (1. - f) * bounceLight(p, m.n);
+    return m.albedo * (1. - m.metal) * (1. - f) * bounceLight(p, m.n) * ambientShade;
 }
+#ifdef FILM_LOOK
+float sceneDepth(ivec2 q) { vec4 v = texelFetch(visibility, q, 0); return v.z == 0. ? 1e6 : v.w; }
+vec3 pixelRay(vec2 pix, ivec2 size, vec3 dp) {
+    vec2 uv = (pix + sensor.xy - .5 * vec2(size)) / float(size.x);
+    return lens[3].xyz + (lens[1].xyz * uv.x - lens[2].xyz * uv.y) * (36. / lens[0].w) - dp / max(.01, lens[1].w);
+}
+#endif
+#if defined(PASS_DIRECT) && defined(FILM_LOOK)
+layout(binding = 16) uniform sampler2D occlusionMap;
+// Depth-aware 3x3 gather of the quarter-resolution horizon term, with the
+// multi-bounce colour fit so bright albedo is not greyed.
+vec3 occlusionAt(ivec2 ip, float z, vec3 albedo) {
+    if (filmLight.x <= 0.) return vec3(1.);
+    ivec2 halfIp = ip / 4, lim = textureSize(occlusionMap, 0) - 1;
+    float sum = 0., wsum = 0.;
+    for (int j = -1; j <= 1; ++j)
+        for (int i = -1; i <= 1; ++i) {
+            vec4 s = texelFetch(occlusionMap, clamp(halfIp + ivec2(i, j), ivec2(0), lim), 0);
+            vec2 off = vec2(halfIp * 4 + 2 + ivec2(i, j) * 4 - ip) / 4.;
+            float w = exp(-abs(s.y - z) / (.015 * z + .002) - .5 * dot(off, off));
+            sum += s.x * w;
+            wsum += w;
+        }
+    float ao = wsum > 1e-3 ? sum / wsum : 1.;
+    vec3 a = 2.0404 * albedo - .3324, b = -4.7951 * albedo + .6417, c = 2.7552 * albedo + .6903;
+    vec3 bounce = max(vec3(ao), ((ao * a + b) * ao + c) * ao);
+    return mix(vec3(1.), bounce, filmLight.x);
+}
+#endif
+#ifdef PASS_OCCLUSION
+// Ground-truth-style horizon occlusion (Jimenez 2016, XeGTAO arcs) at quarter
+// resolution from this phase's visibility depth. Two slices per pixel,
+// rotated per pixel and per phase, so the shutter integrates more.
+layout(rgba16f, binding = 7) writeonly uniform image2D occlusionOut;
+void occlusionPass(ivec2 hp, ivec2 size) {
+    ivec2 ip = min(hp * 4 + 1 + 2 * ivec2(firstSample & 1, (firstSample >> 1) & 1), size - 1);
+    float z = sceneDepth(ip);
+    uvec4 data = imageLoad(normals, ip);
+    if (z >= 1e5 || data.z == 0u) { imageStore(occlusionOut, hp, vec4(1., z, 0., 0.)); return; }
+    vec3 X = lens[1].xyz, Yv = lens[2].xyz;
+    vec3 dp = lens[2].w * (X * sensor.z + Yv * sensor.w * .8);
+    vec3 o = lens[0].xyz + dp;
+    vec3 P = o + pixelRay(vec2(ip), size, dp) * z;
+    vec3 V = normalize(o - P);
+    vec3 n = decodeAxis(data.y);
+    if (dot(n, V) < 0.) n = -n;
+    const float R = .42;
+    float pixel = z * 36. / lens[0].w / float(size.x);
+    float rpx = clamp(R / pixel, 4., .07 * float(size.x));
+    float noise = fract(52.9829189 * fract(dot(vec2(hp), vec2(.06711056, .00583715))) + .618034 * float(firstSample));
+    float jitter = fract(noise * 7.13 + .31);
+    const int slices = 2, steps = 6;
+    float visible = 0.;
+    for (int s = 0; s < slices; ++s) {
+        float phi = PI * (float(s) + noise) / float(slices);
+        vec2 omega = vec2(cos(phi), -sin(phi));
+        vec3 dir = X * cos(phi) + Yv * sin(phi);
+        vec3 ortho = dir - dot(dir, V) * V;
+        vec3 axis = normalize(cross(dir, V));
+        vec3 projN = n - axis * dot(n, axis);
+        float projLen = length(projN);
+        if (projLen < 1e-4) { visible += 1.; continue; }
+        float cosN = clamp(dot(projN, V) / projLen, -1., 1.);
+        float nAng = sign(dot(ortho, projN)) * acos(cosN);
+        float low0 = cos(nAng + PI * .5), low1 = cos(nAng - PI * .5);
+        float hc0 = low0, hc1 = low1;
+        for (int k = 0; k < steps; ++k) {
+            float f = (float(k) + jitter) / float(steps);
+            vec2 off = omega * (1.5 + f * f * rpx);
+            for (int side = 0; side < 2; ++side) {
+                ivec2 q = ivec2(floor(vec2(ip) + .5 + (side == 0 ? off : -off)));
+                if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, size))) continue;
+                float zq = sceneDepth(q);
+                if (zq >= 1e5) continue;
+                vec3 v = o + pixelRay(vec2(q), size, dp) * zq - P;
+                float d = length(v);
+                float c = dot(v, V) / max(d, 1e-5);
+                float w = sat(1. - d * d / (R * R));
+                if (side == 0) hc0 = max(hc0, mix(low0, c, w));
+                else hc1 = max(hc1, mix(low1, c, w));
+            }
+        }
+        float h0 = -acos(clamp(hc1, -1., 1.)), h1 = acos(clamp(hc0, -1., 1.));
+        h0 = nAng + clamp(h0 - nAng, -PI * .5, PI * .5);
+        h1 = nAng + clamp(h1 - nAng, -PI * .5, PI * .5);
+        float sinN = sin(nAng);
+        float arc0 = (cosN + 2. * h0 * sinN - cos(2. * h0 - nAng)) * .25;
+        float arc1 = (cosN + 2. * h1 * sinN - cos(2. * h1 - nAng)) * .25;
+        visible += projLen * (arc0 + arc1);
+    }
+    imageStore(occlusionOut, hp, vec4(clamp(visible / float(slices), 0., 1.), z, 0., 0.));
+}
+#endif
 vec3 illuminate(vec3 p, vec3 d, Surf m, vec2 xi) {
 #ifdef HYBRID_MAPS
     vec3 k = mappedDirect(p, -d, m, xi);
@@ -127,11 +223,25 @@ void evaluateSurface(ivec2 ip, vec3 o, vec3 d, float px) {
             vec3 haze = lens[6].rgb * (.78 + .22 * sat(.5 + d.z));
             if (lens[11].w > 0.)
                 haze += lens[11].w * lens[12].rgb * (.24 * pow(phase, 12.) + .79 * pow(phase, 55.));
+#ifdef FILM_LOOK
+            // The lit air comes from the volume pass; keep part of the veil.
+            // It gathers with distance: near blacks stay black, far walls take its colour.
+            // Bright mist is held back up close. Under a daylight sky it returns in
+            // depth, where it is the light itself and thin shapes read against it.
+            const vec3 Y = vec3(.2126, .7152, .0722);
+            float mistY = dot(lens[6].rgb, Y), brake = 1. / (1. + 60. * mistY * mistY);
+            brake = mix(brake, 1., smoothstep(.15, .22, dot(lens[4].rgb, Y)) * smoothstep(.10, .50, 1. - fade));
+            if (filmLight.w < 1.) haze *= filmLight.w * smoothstep(.0, .22, 1. - fade) * brake;
+#endif
             c += haze * (1. - fade);
             weight *= fade;
             float coc = lens[2].w * abs(1. / flight - 1. / lens[1].w) / px;
             nd = vec4(m.n, flight);
-            alb = vec4(clamp(sqrt(m.albedo + .038) * .86 + .11, vec3(.18), vec3(1.)), min(40., coc));
+            float most = 40.;
+#ifdef FILM_LOOK
+            if (filmLight.w < 1.) most = max(most, .045 / px * 36. / lens[0].w);
+#endif
+            alb = vec4(clamp(sqrt(m.albedo + .038) * .86 + .11, vec3(.18), vec3(1.)), min(most, coc));
             if (peak(m.emit) > .08 || m.trans > .01) alb.xyz = vec3(1.);
         }
         c += weight * m.emit;
@@ -289,6 +399,134 @@ vec3 secondary(vec3 p, vec3 d, float dist, float px, Surf m, vec2 xi) {
 }
 #endif
 
+#ifdef PASS_AIR
+// Light in the air: single scattering from every lamp along the central
+// camera ray, shadowed by the same maps as the surfaces (or by one traced
+// shadow ray per step where panes forbid maps). Quarter resolution, once
+// per frame, jittered per pixel; the composite pass removes the jitter.
+layout(rgba16f, binding = 7) writeonly uniform image2D airOut;
+layout(binding = 7) uniform sampler2D centralGeometry;
+// x: density multiplier, y: anisotropy, z: longest march, w: unused.
+layout(location = 15) uniform vec4 filmAir;
+float phaseHG(float c, float g) {
+    float k = 1. + g * g - 2. * g * c;
+    return (1. - g * g) / (12.566371 * k * sqrt(k));
+}
+vec3 lampAt(int i, vec3 x, out vec3 wi, out float dist) {
+    Light l = light[i];
+    if (l.pos.w < 0.) {
+        wi = normalize(l.pos.xyz);
+        dist = 1e4;
+        return l.flux.rgb * max(l.flux.w, 0.);
+    }
+    vec3 a = l.pos.xyz - x;
+    dist = length(a);
+    wi = a / max(dist, 1e-6);
+    return l.flux.rgb * max(l.flux.w, 0.) / (dist * dist + l.pos.w * l.pos.w + .0001);
+}
+void airPass(ivec2 lp, ivec2 size) {
+    ivec2 ip = min(lp * 4 + 2, size - 1);
+    float far = texelFetch(centralGeometry, ip, 0).w;
+    vec2 uv = (vec2(ip) + .5 - .5 * vec2(size)) / float(size.x);
+    vec3 o = lens[0].xyz;
+    vec3 d = normalize(lens[3].xyz + (lens[1].xyz * uv.x - lens[2].xyz * uv.y) * (36. / lens[0].w));
+    float sigma = max(lens[4].w, 0.) * filmAir.x;
+    float tEnd = min(far >= 511. ? filmAir.z : far, filmAir.z);
+    if (sigma <= 0. || tEnd <= .01) { imageStore(airOut, lp, vec4(0., 0., 0., tEnd)); return; }
+    int nl = int(lens[8].z);
+    uint mask = 0u;
+    float lampWeight[32];
+    for (int i = 0; i < nl; ++i) {
+        lampWeight[i] = 0.;
+        Light l = light[i];
+        if (l.flux.w <= 0.) continue;
+        if (l.pos.w < 0.) { mask |= 1u << uint(i); lampWeight[i] = sigma * peak(l.flux.rgb) * max(l.flux.w, 0.) * tEnd * .2; continue; }
+        vec3 a = l.pos.xyz - o;
+        float tc = clamp(dot(a, d), 0., tEnd);
+        vec3 m = a - d * tc;
+        float reach = sqrt(dot(m, m) + l.pos.w * l.pos.w + .0001);
+        // Line integral of 1/r^2 past the lamp is at most pi/reach.
+        float estimate = l.flux.w * peak(l.flux.rgb) * 3.14159 / reach * sigma * .2;
+        if (estimate > 1.5e-4) mask |= 1u << uint(i);
+        lampWeight[i] = estimate;
+    }
+    vec3 sum = vec3(0.);
+    // Equi-angular sampling per lamp (Kulla and Fajardo 2012): stratified
+    // samples crowd where the ray passes the lamp, so the line integral of
+    // 1/r^2 has little variance. The stratum offset is fixed per pixel and
+    // does not change between frames, so residual noise cannot crawl.
+    // A 4x4 ordered set: any 4x4 window of the composite holds every offset
+    // once, so the pattern cancels instead of sitting on the picture like dirt.
+    const int order[16] = int[16](0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
+    float jitter = (float(order[(lp.y & 3) * 4 + (lp.x & 3)]) + .5) / 16.;
+    float ext = max(lens[4].w, 0.);
+#ifdef HYBRID_MAPS
+    const int samples = 12;
+#else
+    const int samples = 1;
+#endif
+#ifdef HYBRID_MAPS
+    for (int i = 0; i < nl && mask != 0u; ++i) {
+        if ((mask & (1u << uint(i))) == 0u) continue;
+        float weight = 1.;
+        int pick0 = 0;
+#else
+    // Traced shadows: one lamp per sample, chosen by its estimate, so the
+    // cost is a fixed number of shadow rays whatever the lamp count.
+    float lampSum = 0.;
+    for (int i = 0; i < nl; ++i) if ((mask & (1u << uint(i))) != 0u) lampSum += lampWeight[i];
+    for (int k0 = 0; k0 < 20 && lampSum > 0.; ++k0) {
+        float pick = (float(k0) + fract(jitter * 3.7 + .31)) / 20. * lampSum;
+        int i = 0;
+        float run = 0.;
+        for (int m = 0; m < nl; ++m) {
+            if ((mask & (1u << uint(m))) == 0u) continue;
+            i = m;
+            run += lampWeight[m];
+            if (run >= pick) break;
+        }
+        float weight = lampSum / max(lampWeight[i], 1e-12) / 20.;
+        int pick0 = k0;
+#endif
+        Light l = light[i];
+        bool sun = l.pos.w < 0.;
+        float delta = sun ? 0. : dot(l.pos.xyz - o, d);
+        float D = sun ? 1. : max(length(l.pos.xyz - o - d * delta), max(l.pos.w, .01));
+        float a0 = atan(-delta / D), a1 = atan((tEnd - delta) / D);
+        for (int k = 0; k < samples; ++k) {
+            float u = (float(k) + fract(jitter + .618034 * float(i) + .7548777 * float(pick0))) / float(samples);
+            float t, pdf;
+            if (sun) {
+                t = u * tEnd;
+                pdf = 1. / tEnd;
+            } else {
+                float y = D * tan(mix(a0, a1, u));
+                t = clamp(delta + y, 0., tEnd);
+                pdf = D / ((a1 - a0) * (D * D + y * y) + 1e-9);
+            }
+            vec3 x = o + d * t;
+            vec3 wi;
+            float dist;
+            vec3 li = lampAt(i, x, wi, dist) * phaseHG(dot(wi, d), filmAir.y);
+            if (peak(li) < 1e-7) continue;
+#ifdef HYBRID_MAPS
+            float vis = mapVisibility(i, x, wi, 0., vec2(.5));
+#else
+#ifdef TINTED_SHADOW
+            filterLight = vec3(1.);
+#endif
+            float vis = blocked(x, wi, max(.0002, min(dist, 200.) - .01)) ? 0. : 1.;
+#ifdef TINTED_SHADOW
+            li *= filterLight;
+#endif
+#endif
+            sum += weight * exp(-ext * t) * sigma * li * vis / (pdf * float(samples));
+        }
+    }
+    if (bad3(sum)) sum = vec3(0.);
+    imageStore(airOut, lp, vec4(min(sum, vec3(60000.)), tEnd));
+}
+#endif
 #ifdef EXPOSURE_CACHE
 layout(std430,binding=TICKET_SLOT) buffer ReflectionDispatch {
     uint groupsX, groupsY, groupsZ, totalTickets;
@@ -466,6 +704,20 @@ void main() {
     blurLobe(ip,size);
     return;
 #endif
+#ifdef PASS_OCCLUSION
+    {
+        ivec2 hp = ivec2(gl_GlobalInvocationID.xy);
+        if (all(lessThan(hp, (size + 3) / 4))) occlusionPass(hp, size);
+        return;
+    }
+#endif
+#ifdef PASS_AIR
+    {
+        ivec2 lp = ivec2(gl_GlobalInvocationID.xy);
+        if (all(lessThan(lp, imageSize(airOut)))) airPass(lp, size);
+        return;
+    }
+#endif
 #if defined(PASS_SURFACE) && defined(EXPOSURE_CACHE)
     if (id == 0u) {
         groupsX=128u;
@@ -524,6 +776,9 @@ void main() {
     bool reuse = firstSample != 0 && uniformLighting != 0 && m.trans == 0.;
     if (reuse) reuse = matchGloss(imageLoad(response, ip), m, t, value);
     if (!reuse) {
+#ifdef FILM_LOOK
+        ambientShade = occlusionAt(ip, dot(t * d, lens[3].xyz), m.albedo);
+#endif
         vec2 xi = sequence(id, 2467u, vec2(.38839, .659389));
         value = illuminate(p,d,m,xi);
         if (m.trans == 0.) value += indirect(p,d,m);

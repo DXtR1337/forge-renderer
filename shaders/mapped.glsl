@@ -93,6 +93,41 @@ float mapVisibility(int index, vec3 point, vec3 normal, float radius, vec2 rando
 #endif
 }
 
+#if defined(PASS_DIRECT) && defined(FILM_LOOK)
+// Screen-space contact shadow: a short march towards the lamp through this
+// phase's own depth buffer, where the map's bias loses the touch.
+float contactShadow(vec3 p, vec3 g, vec3 wi, float reach, float jitter) {
+    ivec2 size = textureSize(visibility, 0);
+    vec3 X = lens[1].xyz, Yv = lens[2].xyz, Z = lens[3].xyz;
+    vec3 dp = lens[2].w * (X * sensor.z + Yv * sensor.w * .8);
+    vec3 o = lens[0].xyz + dp;
+    float F = max(.01, lens[1].w), k = lens[0].w / 36.;
+    float z0 = dot(p - o, Z);
+    float pixel = z0 / (k * float(size.x));
+    float len = clamp(reach, 6. * pixel, min(.09, 48. * pixel));
+    vec3 start = p + g * (1.5 * pixel);
+    const int steps = 7;
+    for (int i = 0; i < steps; ++i) {
+        float f = (float(i) + jitter) / float(steps);
+        vec3 q = start + wi * (len * f * f + 1.2 * pixel);
+        vec3 v = q - o;
+        float zq = dot(v, Z);
+        if (zq <= .01) return 1.;
+        vec3 rd = v / zq;
+        vec2 uv = vec2(dot(rd, X) + dot(dp, X) / F, -(dot(rd, Yv) + dot(dp, Yv) / F)) * k;
+        vec2 pix = uv * float(size.x) + .5 * vec2(size) - sensor.xy;
+        ivec2 at = ivec2(floor(pix));
+        if (any(lessThan(at, ivec2(0))) || any(greaterThanEqual(at, size))) return 1.;
+        vec4 hit = texelFetch(visibility, at, 0);
+        if (hit.z == 0.) continue;
+        float zs = hit.w;
+        float gap = zq - zs;
+        // In front of the ray by more than a pixel, but not a distant wall.
+        if (gap > 1.5 * pixel + .002 * zq && gap < .035 + 4. * pixel) return 0.;
+    }
+    return 1.;
+}
+#endif
 // Match Forge's area-light lobe. Here all lights are integrated explicitly
 // rather than randomly picking a light to be tested by one BVH shadow ray.
 vec3 mappedDirect(vec3 p, vec3 v, Surf s, vec2 xi) {
@@ -103,6 +138,12 @@ vec3 mappedDirect(vec3 p, vec3 v, Surf s, vec2 xi) {
     int nl = int(lens[8].z);
 #ifdef FORGE_COUNT_RAYS
     lamps += uint(nl);
+#endif
+#if defined(PASS_DIRECT) && defined(FILM_LOOK)
+    // One contact march per pixel, towards the lamp that matters most here.
+    vec3 keyC = vec3(0.), keyW = vec3(0.);
+    float keyV = 0., keyR = 0., keyWeight = 0.;
+    int keyI = -1;
 #endif
     for (int i = 0; i < nl; i++) {
         Light l = light[i];
@@ -155,8 +196,26 @@ vec3 mappedDirect(vec3 p, vec3 v, Surf s, vec2 xi) {
         ++weighted;
 #endif
         float vis = mapVisibility(i, p, s.g, radius, fract(xi + vec2(.618, .415) * float(i)));
+#if defined(PASS_DIRECT) && defined(FILM_LOOK)
+        if (filmLight.y > 0. && vis > .02 && nlm > -.05 && !isSun && wt * vis > keyWeight) {
+            keyWeight = wt * vis;
+            keyC = c;
+            keyV = vis;
+            keyW = wi;
+            keyR = radius;
+            keyI = i;
+        }
+#endif
         result += c * mix(s.type == 4. ? .14 : .015, 1., vis);
     }
+#if defined(PASS_DIRECT) && defined(FILM_LOOK)
+    if (keyI >= 0) {
+        float touch = mix(1., contactShadow(p, s.g, keyW, .35 * keyR + .02, fract(xi.y + .37)), filmLight.y);
+        if (touch < 1.) {
+            result += keyC * ((1. - .015) * keyV * (touch - 1.));
+        }
+    }
+#endif
     return result;
 }
 #endif

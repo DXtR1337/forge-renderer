@@ -12,8 +12,10 @@ layout(rgba32f, binding = 0) uniform image2D accum;
 #else
 #define GUIDE_FORMAT rgba16f
 #endif
+#if !defined(DEPTH_LAYERS) || !defined(PASS_RESOLVE)
 layout(GUIDE_FORMAT, binding = 1) uniform image2D ndBuffer;
 layout(GUIDE_FORMAT, binding = 2) uniform image2D albedoBuffer;
+#endif
 layout(binding = 0) uniform sampler2DArray bank0;
 layout(binding = 1) uniform sampler2DArray bank1;
 layout(binding = 2) uniform sampler2DArray bank2;

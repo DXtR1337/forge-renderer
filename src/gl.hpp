@@ -77,6 +77,9 @@ using GLsync = struct SyncHandle*;
 #define GL_STATIC_DRAW 0x88E4
 #define GL_RGBA8 0x8058
 #define GL_RGBA16F 0x881A
+#ifndef GL_R8
+#define GL_R8 0x8229
+#endif
 #define GL_RGBA32F 0x8814
 #define GL_RGB10_A2 0x8059
 #define GL_TEXTURE_2D_ARRAY 0x8C1A

@@ -1,6 +1,8 @@
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(location = 0) uniform int pass;
 layout(location = 1) uniform int samples;
+// 1: out of focus the sharp albedo guide lets go. 0: the guide always holds.
+layout(location = 2) uniform float loose;
 layout(rgba16f, binding = 0) writeonly uniform image2D dest;
 layout(binding = 6) uniform sampler2D total;
 layout(binding = 7) uniform sampler2D geometry;
@@ -18,6 +20,9 @@ void main() {
         return;
     vec4 normal = texelFetch(geometry, ij, 0);
     vec4 guide = texelFetch(albedo, ij, 0);
+    // The guide comes from the central, sharp camera sample. Out of focus
+    // it must not put sharp texture back onto the blurred image.
+    guide.rgb = mix(guide.rgb, vec3(1.), loose * smoothstep(1.5, 5., abs(guide.w)));
     if (pass == 0) {
         vec4 x = texelFetch(total, ij, 0) / float(samples);
 #ifdef RAW_ONLY
@@ -35,6 +40,7 @@ void main() {
     int stepSize = 1 << (pass - 1);
     vec4 s = c * 1.25;
     float w = 1.25;
+    // Under a blurred picture the sharp depth map would only cut seams into it.
     float defocus = smoothstep(.75, 4., abs(guide.w));
     for (int j = -1; j <= 1; j++)
         for (int i = -1; i <= 1; i++) {
@@ -46,7 +52,7 @@ void main() {
             float dist = abs(b.w - normal.w) / (.0005 + .006 * float(stepSize) * normal.w);
             float ang = normal.w >= 511. || b.w >= 511. ? 0. : 1. - clamp(dot(normal.xyz, b.xyz), 0., 1.);
             float value = abs(Y(a.rgb) - l) / max(.0002, amp + 1.24 * a.w);
-            float wt = exp2(-(min(24., dist) + ang * 24.) * (1. - defocus * .92) -
+            float wt = exp2(-(min(24., dist) + ang * 24.) * (1. - defocus * mix(.92, 1., loose)) -
                             value * (.83 + .24 * float(pass))) *
                        ((i * j == 0) ? .78 : .49);
             s += wt * a;

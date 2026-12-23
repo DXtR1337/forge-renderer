@@ -186,6 +186,9 @@ constexpr LookField lookFields[] = {
     {"air", &FilmLook::air, .25f, 0.f},
     {"haze", &FilmLook::haze, .36f, 1.f},
     {"skin", &FilmLook::skin, 1.f, 0.f},
+    {"cream", &FilmLook::cream, 1.f, 0.f},
+    {"cat", &FilmLook::cat, 1.f, 0.f},
+    {"core", &FilmLook::core, 1.f, 0.f},
     {"flare", &FilmLook::flare, 1.f, 0.f},
     {"halation", &FilmLook::halation, 1.f, 0.f},
     {"grain", &FilmLook::grain, 1.f, 0.f},
@@ -377,7 +380,7 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
     info.make(7, w, h, external ? GL_RGBA32F : GL_RGBA16F);
     guide.make(8, w, h, external ? GL_RGBA32F : GL_RGBA16F);
     aa[0].make(9, w, h, GL_RGBA16F, 0, true);
-    if (!external && o.denoise != Denoise::Off)
+    if (!external && (o.denoise != Denoise::Off || look.cream > 0.f))
         aa[1].make(10, w, h, GL_RGBA16F);
     // Stills and NV12 share one 8-bit image. Only P010 needs the extra depth.
     result.make(11, w, h, o.p010 ? GL_RGBA16F : GL_RGBA8);
@@ -486,8 +489,8 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
             counters.reset();
         glClearTexImage(faults.id, 0, GL_RED_INTEGER, GL_UNSIGNED_INT, nullptr);
         accum.image(0, GL_READ_WRITE);
-        info.image(1, external ? GL_READ_WRITE : GL_WRITE_ONLY);
-        guide.image(2, external ? GL_READ_WRITE : GL_WRITE_ONLY);
+        info.image(1, GL_READ_WRITE);
+        guide.image(2, GL_READ_WRITE);
         int nextSample = 0;
         for (int sub = 0; sub < o.shutter; ++sub) {
             // Generate the next pose before touching the prior dispatch's buffers.
@@ -574,7 +577,7 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
             };
             for (int j = begin; j < end; j += batch) {
                 if (hybrid) {
-                    programs.hybrid.draw(o, pose.stage, live, j, sub, rows, j == begin, r);
+                    programs.hybrid.draw(o, pose.stage, live, j, sub, rows, j == begin, info, r);
                     throttle(std::uint64_t(w) * h);
                     continue;
                 }
@@ -632,8 +635,7 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
         if (hybrid) {
             timer.stamp(Timestamps::post + 2);
             programs.hybrid.join(accum, guide);
-            if (center.rows[2].w > 0.f)
-                programs.hybrid.develop(accum);
+            programs.hybrid.develop(accum, guide, info, aa[1], center.rows[2].w <= 0.f);
             timer.stamp(Timestamps::post + 3);
             timer.stamp(Timestamps::post + 8);
             programs.hybrid.march(o, r.index);
@@ -647,6 +649,7 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
         else {
             programs.reconstruct.use();
             uniform(programs.reconstruct.id, "samples", o.spp);
+            glUniform1f(2, look.cream > 0.f ? 1.f : 0.f);
             const int passes = o.denoise == Denoise::Off ? 1 : 5;
             for (int j = 0; j < passes; j++) {
                 if (j == 4 && look.skin > 0.f && programs.skin.id) {
@@ -661,6 +664,7 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
                     }
                     programs.reconstruct.use();
                     uniform(programs.reconstruct.id, "samples", o.spp);
+                    glUniform1f(2, look.cream > 0.f ? 1.f : 0.f);
                 }
                 glUniform1i(0, j);
                 aa[j % 2].image(0);
@@ -674,6 +678,7 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
         if (hybrid && look.air > 0.f && programs.air.id) {
             programs.air.use();
             glUniform1f(0, std::max(1.f, look.reach));
+            glUniform1f(1, programs.hybrid.layered() ? 1.f : 0.f);
             aa[0].image(0, GL_READ_WRITE);
             dispatch(w, h);
         }
@@ -691,7 +696,7 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
         glUniform1i(0, r.index);
         if (o.path == Path::Film) {
             glUniform4f(1, look.print, look.halation, look.flare, look.grain);
-            glUniform4f(2, look.mist, look.vignette, look.aberration, 0.f);
+            glUniform4f(2, look.mist, look.vignette, look.aberration, programs.hybrid.layered() ? 1.f : 0.f);
         }
         dispatch(w, h);
         if (o.profileSteps)

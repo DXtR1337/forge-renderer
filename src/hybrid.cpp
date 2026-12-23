@@ -39,15 +39,29 @@ void Hybrid::compile(const Options& o, const std::string& definitions) {
         const std::string format =
             std::string("#define GUIDE_FORMAT ") +
             (definitions.find("GUIDE_FILTER") != std::string::npos ? "rgba32f" : "rgba16f") + "\n";
-        velocity.compile(o.shaders, {"velocity.glsl"});
-        tiler.compile(o.shaders, {"smear.glsl"}, "#define TILES 1\n");
-        smear.compile(o.shaders, {"smear.glsl"}, format);
+        const bool filed = filmLook(o).cream > 0.f && definitions.find("GUIDE_FILTER") == std::string::npos;
+        const std::string split = filed ? "#define DEPTH_LAYERS 1\n" : "";
+        velocity.compile(o.shaders, {"velocity.glsl"}, split);
+        tiler.compile(o.shaders, {"smear.glsl"}, "#define TILES 1\n" + split);
+        smear.compile(o.shaders, {"smear.glsl"}, format + split);
+        if (filed) {
+            unpark.compile(o.shaders, {"smear.glsl"}, "#define UNPARK 1\n");
+            reach.compile(o.shaders, {"reach.glsl"});
+            dilate.compile(o.shaders, {"reach.glsl"}, "#define DILATE 1\n");
+            sorter.compile(o.shaders, {"reach.glsl"}, "#define SORT 1\n");
+            shrink.compile(o.shaders, {"reach.glsl"}, "#define SHRINK 1\n");
+            stack.compile(o.shaders, {"layers.glsl"});
+        }
     }
+    samples = o.spp;
     strict = o.strictReuse;
     look = filmLook(o);
     // Keep the five physical thin-lens samples in the reference variants.
     // The movie path integrates the residual aperture after reflection reuse.
-    pupil = o.path == Path::Film ? std::clamp(.43f + float(o.spp) * .032f, .43f, 1.f) : 1.f;
+    // That part has to bridge the gap between two samples, which closes with the root
+    // of their number. Any narrower and a disc shows the pattern of its samples.
+    const float n = float(o.spp);
+    pupil = o.path != Path::Film ? 1.f : o.spp <= 9 ? .43f + .032f * n : std::sqrt(1.f - 4.36f / n);
     if (o.path == Path::Film) {
         GLint perStage = 0, slots = 0;
         glGetIntegerv(GL_MAX_COMPUTE_SHADER_STORAGE_BLOCKS, &perStage);
@@ -59,6 +73,8 @@ void Hybrid::compile(const Options& o, const std::string& definitions) {
                 "Not enough storage bindings for film. Disable counters or use hybrid-b");
         defs += "#define EXPOSURE_CACHE 1\n#define TICKET_SLOT " + std::to_string(ticketBinding) + "\n";
         defs += "#define FILM_LOOK 1\n";
+        if (layered())
+            defs += "#define DEPTH_LAYERS 1\n";
     }
     // A depth map cannot represent the colour and thickness of several
     // panes. Use Forge's existing tinted shadow traversal for this scene.
@@ -86,6 +102,7 @@ void Hybrid::compile(const Options& o, const std::string& definitions) {
         smoothY.compile(o.shaders, defs, "BLUR_Y");
         occlusion.compile(o.shaders, defs, "OCCLUSION");
         air.compile(o.shaders, defs, "AIR");
+        airLens.compile(o.shaders, {"air.glsl"}, "#define AIR_LENS 1\n");
     }
 }
 
@@ -139,9 +156,22 @@ void Hybrid::initialize(const Options& o, const Mesh& fixed, const Hierarchy* tr
         tickets.put(ticketBinding, nullptr, sizeof(u32) * (4 + size_t(w) * h), true);
         occlusionMap.make(16, (w + 3) / 4, (h + 3) / 4, GL_RGBA16F);
         airMap.make(17, (w + 3) / 4, (h + 3) / 4, GL_RGBA16F);
+        airRaw.make(17, airMap.w, airMap.h, GL_RGBA16F);
         motionMap.make(15, w, h, GL_RGBA16F);
         const int edge = tile = std::max(8, w / 120);
         motionTiles.make(15, (w + edge - 1) / edge, (h + edge - 1) / edge, GL_RGBA16F);
+        if (layered()) {
+            motionNear.make(23, w, h, GL_RGBA16F);
+            nearSum.make(18, w, h, GL_RGBA16F, 0, true);
+            farSum.make(19, w, h, GL_RGBA16F, 0, true);
+            spread.make(20, w, h, GL_RGBA16F, 0, true);
+            topSum.make(24, w, h, GL_RGBA16F, 0, true);
+            for (auto& t : reachTiles)
+                t.make(21, motionTiles.w, motionTiles.h, GL_RGBA16F);
+            cover.make(22, w, h, GL_R8);
+            const float clear[4]{};
+            glClearTexImage(cover.id, 0, GL_RGBA, GL_FLOAT, clear);
+        }
         const float one[4]{1.f, 0.f, 0.f, 0.f}, none[4]{};
         glClearTexImage(occlusionMap.id, 0, GL_RGBA, GL_FLOAT, one);
         glClearTexImage(airMap.id, 0, GL_RGBA, GL_FLOAT, none);
@@ -522,12 +552,72 @@ double Hybrid::duration(int index) const {
     glGetQueryObjectui64v(timestamps[index + 1], GL_QUERY_RESULT, &b);
     return b >= a ? double(b - a) * 1.e-6 : 0.;
 }
-void Hybrid::develop(Texture& accum) {
+void Hybrid::develop(Texture& accum, Texture& guide, Texture& info, Texture& spare, bool pinhole) {
+    if (pinhole) {
+        // Nothing covers the set. The next open aperture writes a new map.
+        const float none[4]{};
+        if (cover.id)
+            glClearTexImage(cover.id, 0, GL_RGBA, GL_FLOAT, none);
+        return;
+    }
     // Reuse the last exposure plane, which has the same size and format.
+    const float rest = std::sqrt(std::max(0.f, 1.f - pupil * pupil));
+    if (layered()) {
+        glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT);
+        sorter.use();
+        cover.image(3, GL_READ_WRITE);
+        topSum.image(5, GL_READ_WRITE);
+        nearSum.image(6, GL_READ_WRITE);
+        spread.image(7, GL_READ_WRITE);
+        for (int moving = 0; moving < 2; ++moving) {
+            glUniform1i(0, moving);
+            dispatch(accum.w, accum.h);
+        }
+        farSum.unit(19);
+        spread.unit(20);
+        nearSum.unit(18);
+        topSum.unit(24);
+        shrink.use();
+        for (int level = 1; std::max(accum.w, accum.h) >> level; ++level) {
+            glUniform1i(0, level);
+            glBindImageTexture(3, nearSum.id, level, 0, 0, GL_WRITE_ONLY, GL_RGBA16F);
+            glBindImageTexture(5, topSum.id, level, 0, 0, GL_WRITE_ONLY, GL_RGBA16F);
+            glBindImageTexture(6, farSum.id, level, 0, 0, GL_WRITE_ONLY, GL_RGBA16F);
+            glBindImageTexture(7, spread.id, level, 0, 0, GL_WRITE_ONLY, GL_RGBA16F);
+            dispatch(std::max(1, accum.w >> level), std::max(1, accum.h >> level));
+        }
+        const float scale = std::max(.05f, rest);
+        reach.use();
+        glUniform4f(0, scale, float(tile), 0.f, 0.f);
+        reachTiles[0].image(7);
+        dispatch(reachTiles[0].w, reachTiles[0].h);
+        dilate.use();
+        glUniform4f(0, scale, float(tile), 0.f, 0.f);
+        reachTiles[0].unit(21);
+        reachTiles[1].image(7);
+        dispatch(reachTiles[1].w, reachTiles[1].h);
+        reachTiles[1].unit(21);
+        stack.use();
+        glUniform4f(0, scale, look.cream, look.cat, look.core);
+        glUniform1f(1, float(samples));
+        info.image(1, GL_READ_WRITE);
+        spare.image(2);
+        cover.image(3);
+        filmSample.image(6);
+        dispatch(accum.w, accum.h);
+        cover.unit(22);
+        std::swap(guide.id, spare.id);
+        guide.unit(8);
+        std::swap(accum.id, filmSample.id);
+        accum.unit(6);
+        accum.image(0, GL_READ_WRITE);
+        check("depth layers");
+        return;
+    }
     if (pupil >= 1.f)
         return;
     lens.use();
-    glUniform4f(0, std::sqrt(1.f - pupil * pupil), 0.f, 0.f, 0.f);
+    glUniform4f(0, rest, 0.f, 0.f, 0.f);
     filmSample.image(6);
     dispatch(accum.w, accum.h);
     std::swap(accum.id, filmSample.id);
@@ -542,13 +632,33 @@ void Hybrid::join(Texture& accum, Texture& guide) {
     glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT);
     tiler.use();
     motionMap.unit(13);
+    if (layered())
+        motionNear.unit(23);
     motionTiles.image(7);
     dispatch(motionTiles.w, motionTiles.h);
     smear.use();
     motionTiles.unit(14);
     guide.image(2, GL_READ_WRITE);
     filmSample.image(6);
+    if (layered()) {
+        nearSum.unit(18);
+        farSum.unit(19);
+        spread.unit(20);
+        topSum.unit(24);
+        normals.image(3);
+        properties.image(5);
+    }
     dispatch(accum.w, accum.h);
+    if (layered()) {
+        unpark.use();
+        normals.image(3, GL_READ_ONLY);
+        properties.image(5, GL_READ_ONLY);
+        nearSum.image(7);
+        farSum.image(6);
+        spread.image(0);
+        topSum.image(1);
+        dispatch(accum.w, accum.h);
+    }
     std::swap(accum.id, filmSample.id);
     accum.unit(6);
     accum.image(0, GL_READ_WRITE);
@@ -576,9 +686,15 @@ void Hybrid::march(const Options& o, int frame) {
     if (air.filmAir != -1)
         glUniform4f(air.filmAir, look.air, std::clamp(look.anisotropy, 0.f, .9f), std::max(1.f, look.reach),
                     0.f);
+    airRaw.image(7);
+    glDispatchCompute((airMap.w + 7) / 8, (airMap.h + 7) / 8, 1);
+    glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT);
+    airLens.use();
+    airRaw.unit(17);
     airMap.image(7);
     glDispatchCompute((airMap.w + 7) / 8, (airMap.h + 7) / 8, 1);
     glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT);
+    airMap.unit(17);
     check("light in the air");
 }
 
@@ -600,7 +716,7 @@ void Hybrid::collect(Result& r) const {
 }
 
 void Hybrid::draw(const Options& o, const Stage& stage, const Hierarchy& live, int sample, int phase,
-                  int strip, bool opens, Result& r) {
+                  int strip, bool opens, const Texture& info, Result& r) {
     // Held geometry still needs its camera streaks, but no new maps or poses.
     const bool nextPose = opens && !o.restage;
     const int count = o.spp, moving = int(live.triangles.size());
@@ -659,6 +775,8 @@ void Hybrid::draw(const Options& o, const Stage& stage, const Hierarchy& live, i
         glUniform1i(6, central);
         glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 9, earlierMesh);
         motionMap.image(7, GL_READ_WRITE);
+        if (layered())
+            motionNear.image(6, GL_READ_WRITE);
         dispatch(motionMap.w, motionMap.h);
     };
     if (!sample)
@@ -765,7 +883,15 @@ void Hybrid::draw(const Options& o, const Stage& stage, const Hierarchy& live, i
     } else if (reflection.program.id)
         run(reflection);
     mark(k + 6);
+    if (layered()) {
+        nearSum.image(3, GL_READ_WRITE);
+        farSum.image(5, GL_READ_WRITE);
+        spread.image(7, GL_READ_WRITE);
+        topSum.image(1, GL_READ_WRITE);
+    }
     run(resolve);
+    if (layered())
+        info.image(1, GL_READ_WRITE);
     mark(k + 7);
 }
 } // namespace forge::gl

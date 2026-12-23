@@ -7,6 +7,7 @@ layout(binding=6) uniform sampler2D total;
 layout(binding=7) uniform sampler2D geometry;
 layout(binding=8) uniform sampler2D material;
 layout(rgba32f, binding=6) writeonly uniform image2D result;
+// x: residual aperture scale. Used when the depth layers are off.
 layout(location=0) uniform vec4 aperture;
 #define scale aperture.x
 void main() {

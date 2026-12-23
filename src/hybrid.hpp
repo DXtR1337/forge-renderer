@@ -53,12 +53,16 @@ class Hybrid : Unique {
     bool movingShadow(const Hierarchy&) const;
     Patch coverage(const Hierarchy&, Row, int) const;
     bool prepared = false, strict = false;
-    Program screen, bake, shadow, lens, velocity, tiler, smear;
+    Program screen, bake, shadow, lens, velocity, tiler, smear, unpark, reach, dilate, sorter, shrink, stack,
+        airLens;
     float pupil = 1.f;
     Pass surface, direct, diffuse, reflection, resolve, select, smoothX, smoothY, occlusion, air;
     FilmLook look{};
-    Texture occlusionMap, airMap, motionMap, motionTiles;
-    int tile = 8;
+    Texture occlusionMap, airMap, airRaw, motionMap, motionNear, motionTiles;
+    // Depth of field layers: premultiplied colour and phase count, near and far,
+    // their circles, the reach of the near one, and its final coverage.
+    Texture nearSum, farSum, topSum, spread, reachTiles[2], cover;
+    int tile = 8, samples = 1;
     Stage earlier{};
     GLuint earlierMesh = 0;
     bool sameOrder = false, moved = false;
@@ -76,8 +80,9 @@ class Hybrid : Unique {
     // Returns true if the lighting changed. Called after publishing the pose.
     bool prepare(const Stage&, GLuint stage);
     void draw(const Options&, const Stage&, const Hierarchy&, int sample, int phase, int strip, bool opens,
-              Result&);
-    void develop(Texture& accum);
+              const Texture& info, Result&);
+    void develop(Texture& accum, Texture& guide, Texture& info, Texture& spare, bool pinhole);
+    bool layered() const { return stack.id != 0; }
     // The mesh of the phase before this one, still resident in the upload ring.
     void follow(GLuint mesh, bool order) {
         earlierMesh = mesh;

@@ -1,9 +1,17 @@
 // SPDX-License-Identifier: MIT
 // One projection per shutter sample. Keep the primary surface across
 // lighting stages, without storing one layer per lamp or sample.
+#if defined(DEPTH_LAYERS) && defined(PASS_RESOLVE)
+// These units belong to the depth layers here; eight images is the limit.
+layout(rgba16f, binding = 3) uniform image2D nearSum;
+layout(rgba16f, binding = 5) uniform image2D farSum;
+layout(rgba16f, binding = 7) uniform image2D spread;
+layout(rgba16f, binding = 1) uniform image2D topSum;
+#else
 layout(rgba32ui, binding = 3) uniform uimage2D normals;
-layout(r32ui, binding = 4) uniform uimage2D faults;
 layout(rgba32ui, binding = 5) uniform uimage2D properties;
+#endif
+layout(r32ui, binding = 4) uniform uimage2D faults;
 layout(rgba32f, binding = 6) uniform image2D filmSample;
 
 vec2 signs(vec2 v) { return mix(vec2(-1.), vec2(1.), greaterThanEqual(v, vec2(0.))); }
@@ -19,6 +27,7 @@ vec3 decodeAxis(uint word) {
     return normalize(n);
 }
 
+#if !defined(DEPTH_LAYERS) || !defined(PASS_RESOLVE)
 void saveSurface(ivec2 ip, Surf m, float t, float fade) {
     imageStore(normals, ip, uvec4(encodeAxis(m.n), encodeAxis(m.g), floatBitsToUint(t),
                                     packHalf2x16(vec2(m.type, m.trans))));
@@ -32,6 +41,7 @@ Surf readSurface(ivec2 ip, uvec4 data, out float fade) {
     return Surf(vec3(unpackHalf2x16(props.x), bm.x), decodeAxis(data.x), decodeAxis(data.y),
                 vec3(0), uintBitsToFloat(props.z), bm.y, tt.x, tt.y);
 }
+#endif
 
 // Keep a separate random stream for each estimator. A different shadow
 // algorithm must not rotate all the glossy lobes in the A/B comparison.
@@ -185,10 +195,18 @@ void guide(ivec2 ip, vec4 nd, vec4 alb) {
     imageStore(ndBuffer, ip, gn);
     imageStore(albedoBuffer, ip, ga);
 #else
-    if (firstSample == 0) {
-        imageStore(ndBuffer, ip, nd);
-        imageStore(albedoBuffer, ip, alb);
-    }
+#ifdef DEPTH_LAYERS
+    // A phase that sees past a defocused foreground describes the pixel better.
+    // Only past three pixels, where the near layer holds the whole surface: a mark
+    // set earlier would draw a contour across a face that leaves the focus.
+    bool nearer = nd.w < lens[1].w && abs(alb.w) > 3.;
+    if (firstSample > 0 && (nearer || abs(imageLoad(albedoBuffer, ip).w) < 2047.)) return;
+    if (nearer) alb.w = alb.w < 0. ? -2048. : 2048.;
+#else
+    if (firstSample > 0) return;
+#endif
+    imageStore(ndBuffer, ip, nd);
+    imageStore(albedoBuffer, ip, alb);
 #endif
 }
 
@@ -333,10 +351,15 @@ bool glossy(Surf s, vec3 d, vec3 weight, int stepId) {
 
 #endif
 #ifdef PASS_GLOSS
+// Distance of the first solid thing behind clear panes, for its own focus,
+// and the light that belongs to the panes themselves.
+float through = -1.;
+vec3 onPane = vec3(0.);
 vec3 secondary(vec3 p, vec3 d, float dist, float px, Surf m, vec2 xi) {
     vec3 result = vec3(0.), weight = vec3(1.);
     bool underVisor = false;
     int shinyHits = 0;
+    bool clear = m.trans > 0. && (m.type != 3. || m.metal <= .61);
     for (int stepId = 0; stepId < 4; ++stepId) {
         if (!glossy(m, d, weight, stepId)) break;
         vec3 o;
@@ -345,17 +368,29 @@ vec3 secondary(vec3 p, vec3 d, float dist, float px, Surf m, vec2 xi) {
             if (m.type == 3.) {
                 bool visor = m.metal > .61;
                 float f = (visor ? .105 : .072) + .837 * pow5(1. - nv);
-                float choice = clamp(.53 * f + .102, .105, .758);
-                if (rn() < choice) {
-                    vec3 r = reflect(d, m.n);
-                    d = normalize(r + basis(r) * vec3(concentric(xi) * .009, 0.));
-                    weight *= vec3(.731,.833,.967) * (f / choice);
-                } else {
-                    if (underVisor && visor) break;
-                    underVisor = underVisor || visor;
-                    weight *= (visor ? vec3(.578,.587,.675) : vec3(.871,.857,.937)) * ((1. - f)/(1. - choice));
-                    d = normalize(mix(d, -m.n, .012));
+                // Every phase carries the view behind the pane. The first two layers
+                // add one deterministic reflection each instead of choosing at random.
+                bool watchGlass=m.metal>.36 && m.metal<.61;
+                f *= watchGlass ? .83 : .66;
+                if (stepId<2 && peak(weight)*f>.009) {
+                    vec3 r=reflect(d,m.n);
+                    vec3 a=p+r*.00048;
+                    Hit rh=hitScene(a,r);
+                    vec3 glint=atmosphere(r);
+                    if (rh.i>=0) {
+                        vec3 b=a+r*rh.t;
+                        Surf coat=surface(b,r,rh,max(.00001,(dist+rh.t)*px),false);
+                        glint=coat.emit+.088*glint;
+                        if(coat.trans<.01 && coat.type!=1. && coat.type!=8.)
+                            glint+=illuminate(b,r,coat,vec2(.5))+.81*indirect(b,r,coat);
+                    }
+                    result+=weight*vec3(.78,.89,1.)*f*min(vec3(5.1),glint);
                 }
+                if (underVisor && visor) break;
+                underVisor = underVisor || visor;
+                vec3 throughGlass=watchGlass ? vec3(.96,.961,.996) : vec3(.964,.98,.997);
+                weight *= (visor ? vec3(.578,.587,.675) : throughGlass)*(1. - f);
+                d=normalize(mix(d,-m.n,watchGlass ? .013 : .00098));
             } else {
                 vec3 r = refract(d, m.n, dot(d, m.n) < 0. ? .81 : 1.23);
                 d = dot(r,r) > .1 ? r : reflect(d, m.n);
@@ -376,12 +411,14 @@ vec3 secondary(vec3 p, vec3 d, float dist, float px, Surf m, vec2 xi) {
             px += .001 * a;
             ++shinyHits;
         }
+        clear = clear && m.trans > 0.;
+        if (clear) onPane = result;
         if (peak(weight) < .016) break;
         for (int k = 0; k < 5; ++k) {
             Hit h = hitScene(o,d);
             if (underVisor && h.t > .42)
                 return result + weight * vec3(.009, .014, .028);
-            if (h.i < 0) return result + weight * atmosphere(d);
+            if (h.i < 0) { if (clear) through = 512.; return result + weight * atmosphere(d); }
             dist += h.t;
             p = o + h.t * d;
 #ifdef FORGE_COUNT_RAYS
@@ -392,6 +429,7 @@ vec3 secondary(vec3 p, vec3 d, float dist, float px, Surf m, vec2 xi) {
             if (m.type == 9.) result += weight * min(m.emit, vec3(6.));
             o = p + d * .00029;
         }
+        if (clear) through = dist;
         if (m.trans >= .999) break;
         result += weight * min(m.emit, vec3(6.));
         if (m.type == 1. || m.type == 8.) break;
@@ -689,6 +727,50 @@ bool needsRay(ivec2 ip, ivec2 size) {
     return false;
 }
 #endif
+#ifdef DEPTH_LAYERS
+// Signed radius on the sensor in pixels, positive in front of the focus.
+float circle(float dist, float px) {
+    return lens[2].w * (1. / max(dist, .0001) - 1. / max(lens[1].w, .0001)) / px;
+}
+float widest(ivec2 size) { return .045 * float(size.x); }
+// A layer keeps one thing per pixel: the one with the widest circle. Averaging
+// two would spread a sharp edge as far as the blurred set behind it. What has
+// a much smaller circle drops one layer down: top, near, far, sharp. The sharp
+// layer needs no filing: it is whatever the total holds beyond the others.
+// Top holds what passes in front of a near thing.
+void fileFar(inout vec4 f, inout float s, vec4 light, float radius) {
+    float known = f.a > 0. ? s / f.a : radius;
+    if (radius < .5 * known) return;
+    if (.5 * radius > known) f = vec4(0.), s = 0.;
+    f += light;
+    s += radius * light.a;
+}
+void fileLight(inout vec4 w, inout vec4 n, inout vec4 f, inout vec4 s, vec4 light, float coc) {
+    float radius = abs(coc), away = smoothstep(1., 3., radius), known = n.a > 0. ? s.x / n.a : radius;
+    if (away <= 0.) return;
+    light *= away;
+    if (coc <= 0.) {
+        fileFar(f, s.y, light, radius);
+        return;
+    }
+    if (.45 * radius > known) {
+        w += light;
+        s.z += radius * light.a;
+        return;
+    }
+    if (radius < .45 * known) {
+        if (w.a > 0. && known < .45 * s.z / w.a) {
+            fileFar(f, s.y, light, radius);
+            return;
+        }
+        w += n;
+        s.z += s.x;
+        n = vec4(0.), s.x = 0.;
+    }
+    n += light;
+    s.x += radius * light.a;
+}
+#endif
 void main() {
     ivec2 ip = ivec2(gl_GlobalInvocationID.xy) + ivec2(0,originRow);
     ivec2 size = imageSize(filmSample);
@@ -748,18 +830,43 @@ void main() {
 #elif defined(PASS_RESOLVE)
     vec4 loaded = imageLoad(filmSample, ip);
     vec3 c = max(loaded.xyz, vec3(0.));
+#if defined(EMBERS) || defined(MUZZLE_VOLUME)
+    // Sparks and smoke end at the first surface. A pane has packed its two circles
+    // into the distance: take it from the visibility pass instead.
+    float reach = loaded.w < 0. ? texelFetch(visibility, ip, 0).w * length(rd) : loaded.w;
+#endif
 #ifdef EMBERS
     seed = hash(id * 25567u + 123u + uint(firstSample));
-    c = embers(o,d,loaded.w,c);
+    c = embers(o,d,reach,c);
 #endif
 #ifdef MUZZLE_VOLUME
-    c = jet(o,d,loaded.w,c);
+    c = jet(o,d,reach,c);
 #endif
     if (bad3(loaded.xyz) || bad3(c)) {
         imageAtomicAdd(faults, ivec2(0), 1u);
         c = vec3(0.);
     }
     c *= min(1.,27. / max(.0001,peak(c)));
+#ifdef DEPTH_LAYERS
+    vec4 w = vec4(0.), n = vec4(0.), f = vec4(0.), s = vec4(0.);
+    float coc = clamp(circle(loaded.w, px), -widest(size), widest(size)), pane = coc, share = 0.;
+    if (loaded.w < 0.) {
+        uint k = floatBitsToUint(loaded.w);
+        share = float(k >> 22 & 127u) / 127.;
+        pane = (float(k >> 11 & 2047u) - 1024.) / 1023. * widest(size);
+        coc = (float(k & 2047u) - 1024.) / 1023. * widest(size);
+    }
+    if (firstSample == 0 || max(abs(coc), abs(pane)) > 1.) {
+        if (firstSample > 0) n = imageLoad(nearSum, ip), f = imageLoad(farSum, ip), w = imageLoad(topSum, ip), s = imageLoad(spread, ip);
+        fileLight(w, n, f, s, vec4(c * (1. - share), 1.), coc);
+        // Light on the glass adds up and hides nearly nothing.
+        if (share > 0.) fileLight(w, n, f, s, vec4(c * share, .03), pane);
+        imageStore(topSum, ip, w);
+        imageStore(nearSum, ip, n);
+        imageStore(farSum, ip, f);
+        imageStore(spread, ip, s);
+    }
+#endif
     float lum = lumin(c);
     vec4 prev = firstSample == 0 ? vec4(0.) : imageLoad(accum,ip);
     imageStore(accum, ip, prev + vec4(c, lum * lum));
@@ -834,6 +941,15 @@ void main() {
 #endif
 #endif
     vec4 prev = imageLoad(filmSample,ip);
+#if defined(PASS_GLOSS) && defined(DEPTH_LAYERS)
+    // A pane has two depths: its own light and the view behind it. Pack the
+    // pane's share and both circles; the sign tells it from a plain distance.
+    if (through > 0.) {
+        float own = lumin(prev.xyz + fade * onPane) / max(1e-6, lumin(prev.xyz + fade * value));
+        vec2 c = clamp(vec2(circle(t, px), circle(through, px)) / widest(size), -1., 1.) * 1023. + 1024.;
+        prev.w = uintBitsToFloat(0xA0000000u | uint(clamp(own, 0., 1.) * 127. + .5) << 22 | uint(c.x) << 11 | uint(c.y));
+    }
+#endif
     imageStore(filmSample,ip,vec4(prev.xyz + fade * value, prev.w));
 #endif
 #ifdef FORGE_COUNT_RAYS

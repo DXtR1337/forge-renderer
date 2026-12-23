@@ -13,6 +13,11 @@ layout(std430, binding = 9) readonly buffer EarlierMesh { Tri earlierTri[]; };
 layout(std140, binding = 0) uniform Camera { vec4 lens[16]; };
 layout(binding = 13) uniform sampler2D visibility;
 layout(rgba16f, binding = 7) uniform image2D motion;
+#ifdef DEPTH_LAYERS
+// A defocused thing in front moves on its own: it must not drag along what
+// stands behind it. The set keeps its own drift, w: 1 where none is known yet.
+layout(rgba16f, binding = 6) uniform image2D motionNear;
+#endif
 layout(location = 0) uniform int phase;
 layout(location = 1) uniform int moving; // 0: the earlier mesh has another order
 layout(location = 2) uniform vec4 earlier[4];
@@ -57,7 +62,19 @@ void main() {
     float l = length(v), cap = width * .0125;
     if (isnan(l) || isinf(l)) v = vec2(0.);
     else if (l > cap) v *= cap / l;
+#ifdef DEPTH_LAYERS
+    float circle = seen[2].w * (1. / max(z, .0001) - 1. / max(seen[1].w, .0001)) * seen[0].w * width / 36.;
+    if (circle > 2.) {
+        vec4 p = central == 0 ? imageLoad(motionNear, ip) : vec4(0.);
+        if (central != 0) imageStore(motion, ip, vec4(0., 0., 60000., 1.));
+        if (central != 0 || dot(p.xy, p.xy) < dot(v, v)) imageStore(motionNear, ip, vec4(v, z, 0.));
+        return;
+    }
+    if (central != 0) imageStore(motionNear, ip, vec4(0., 0., 60000., 0.));
+    if (central == 0 && imageLoad(motion, ip).w < .5) {
+#else
     if (central == 0) {
+#endif
         vec4 p = imageLoad(motion, ip);
         if (dot(p.xy, p.xy) >= dot(v, v)) return;
     }

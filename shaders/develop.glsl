@@ -36,8 +36,9 @@ vec3 spread(vec2 uv, float lod, vec2 scale) {
 // The film path grades like a print. x: curve (0 uses the plain one below),
 // y: halation, z: anamorphic flare, w: grain.
 layout(location = 1) uniform vec4 print;
-// x: glow of the lamps in mist, y: vignette, z: aberration.
+// x: glow of the lamps in mist, y: vignette, z: aberration, w: 1 with depth layers.
 layout(location = 2) uniform vec4 optics;
+layout(binding = 22) uniform sampler2D cover;
 float hash12(vec2 p) {
     vec3 a = fract(vec3(p.xyx) * .1031);
     a += dot(a, a.yzx + 33.33);
@@ -129,6 +130,7 @@ vec3 filmPrint(ivec2 ij, ivec2 sz, vec2 uv, vec2 texel, vec2 q, float l) {
             float value = 1. / (1. + dot(off, off) / ((r + .11) * (r + .11)));
             mist += p.flux.rgb * value * smoothstep(-1.5, .4, sa) * min(3., sqrt(p.flux.w) / 1.57);
         }
+        if (optics.w > 0.) mist *= 1. - texelFetch(cover, ij, 0).x;
         film += (1. - film) * sqrt(clamp(mist, vec3(0.), vec3(7.31))) * min(.087, lens[4].w * 3.) * optics.x;
     }
     // Print density. Cool shadows and warm highlights are

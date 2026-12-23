@@ -82,8 +82,8 @@ Film look, for --path film
   --look film|classic      The film chain or the plain one of the path tracer (default film)
   --film KEY=N[,KEY=N]     Set single controls, 0 turns one off. Keys and defaults:
                            ao 1, contact 1, air .25, haze .36, anisotropy .45, reach 40,
-                           skin 1, smear 1, print 1, halation 1, flare 1, grain 1,
-                           mist .5, vignette 1, aberration 1
+                           skin 1, cream 1, cat 1, core 1, smear 1, print 1, halation 1,
+                           flare 1, grain 1, mist .5, vignette 1, aberration 1
   --strict-reuse           Compare lamps exactly inside an exposure, no flicker tolerance
 
 Output
@@ -688,6 +688,9 @@ int run(const std::vector<string>& args) {
     if (o.spp % o.shutter != 0)
         std::cerr << "Note: shutter phases get unequal sample counts. For equal weights, use a multiple of "
                   << o.shutter << " spp.\n";
+    if (o.path == Path::Film && c.filter != "guided" && !o.classic)
+        std::cerr << "Note: with --filter " << c.filter << " the film path leaves out light below the skin"
+                  << (c.filter == "off" ? ".\n" : " and blurs with the plain lens.\n");
     std::unique_ptr<VideoPipe> pipe;
     if (o.nv12 || o.p010) {
 #ifdef SIGPIPE

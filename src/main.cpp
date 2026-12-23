@@ -78,7 +78,7 @@ Rendering
   --shaders DIR            Override the built-in shader set
   --audit                  Also read back and validate HDR signal on CPU
 
-Film look, for --path film
+Film look, for --path film (docs/film-look.md describes each one)
   --look film|classic      The film chain or the plain one of the path tracer (default film)
   --film KEY=N[,KEY=N]     Set single controls, 0 turns one off. Keys and defaults:
                            ao 1, contact 1, air .25, haze .36, anisotropy .45, reach 40,

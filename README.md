@@ -143,7 +143,7 @@ cmake --install build --config Release --prefix package
 
 Run `./package/forge check` to compile the shader variants on the current driver. To include GPU and end-to-end tests in CTest, add `-DFORGE_GPU_TESTS=ON` at configure time. For a small Linux CI test, use `LIBGL_ALWAYS_SOFTWARE=1` with Mesa.
 
-Ready builds of v0.1.0, without the film path: [Windows x64](https://github.com/DXtR1337/forge-renderer/releases/download/v0.1.0/forge-0.1.0-windows-x64.zip) or [Linux x86-64](https://github.com/DXtR1337/forge-renderer/releases/download/v0.1.0/forge-0.1.0-linux-x86_64.tar.gz).
+Ready builds: [Windows x64](https://github.com/DXtR1337/forge-renderer/releases/download/v0.2.0/forge-0.2.0-windows-x64.zip) or [Linux x86-64](https://github.com/DXtR1337/forge-renderer/releases/download/v0.2.0/forge-0.2.0-linux-x86_64.tar.gz). They are unsigned. Check them against [SHA-256](https://github.com/DXtR1337/forge-renderer/releases/download/v0.2.0/SHA256SUMS.txt).
 
 ## Performance
 

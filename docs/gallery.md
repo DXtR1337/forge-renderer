@@ -2,7 +2,7 @@
 
 All images are outputs of the command-line renderer. The geometry, animation, lighting, procedural textures, depth of field, glare, tone curve and grain come from Forge. Meridian and Eclipse below use the optional CPU backend of Open Image Denoise 2.5.0. The Keeper uses the built-in filter. The archive contains no denoiser binaries.
 
-The commands assume an extracted Linux release. The packages of v0.1.0 do not have The Keeper: [build the program](../README.md#build-from-source) for that one. Set `OIDN_LIB` to the absolute path of a trusted OIDN 2 library. For PowerShell, use `.\forge.exe` and `"$env:OIDN_LIB"`. To use the built-in GPU filter instead, omit `--filter oidn --oidn-lib "$OIDN_LIB"`. Expect a different noise pattern and fine detail.
+The commands assume an extracted Linux release. The Keeper needs v0.2.0 or newer. Set `OIDN_LIB` to the absolute path of a trusted OIDN 2 library. For PowerShell, use `.\forge.exe` and `"$env:OIDN_LIB"`. To use the built-in GPU filter instead, omit `--filter oidn --oidn-lib "$OIDN_LIB"`. Expect a different noise pattern and fine detail.
 
 ## The Keeper
 

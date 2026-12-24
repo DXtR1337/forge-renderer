@@ -49,7 +49,7 @@ The default path is still `packed`. On the machine used for development, `packed
 - Contact shadows need shadow maps, so scenes with glass go without.
 - Skin blur is a screen effect. Light does not come through an ear.
 - With an external denoiser (`--filter oidn`, `cuda` or `shared`) the film path has no skin blur and uses the plain lens.
-- A small fast thing just behind the focus can still break into copies when the set behind it is far away.
+- A small fast thing just behind the focus can still break into copies when the set behind it is far away. So can anything fast behind glass.
 - Above nine samples the discs of the lens can show slight corners. Nine phases with one sample each give the roundest ones.
 - The film path needs eight compute image units. `forge info` prints the number. Try `--path hybrid-b` on a driver with fewer.
 - Tested by hand on Windows with one NVIDIA card. Linux has only the CI, which builds it and runs the tests on Mesa.

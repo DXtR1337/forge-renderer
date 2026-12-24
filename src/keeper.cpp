@@ -933,7 +933,10 @@ World keeper() {
         float half = .30f + .33f * (y + 1.9f), x = rnd.range(-half, half);
         if (y < .1f && std::abs(x + .020f) < .055f * (y + 1.9f))
             continue; // none across the face
-        rain.push_back({{x, y, rnd.range(0, 4.f)}, rnd.range(3.3f, 4.7f), rnd.range(.0007f, .0012f) * far});
+        const Drop drop{{x, y, rnd.range(0, 4.f)}, rnd.range(3.3f, 4.7f), rnd.range(.0007f, .0012f) * far};
+        if (y > -.5f && y < .1f && std::abs(x - lanternAt.x) < .095f)
+            continue; // the lantern has a roof
+        rain.push_back(drop);
     }
     w.animate = [=](Pose& pose, double sec) {
         const float t = float(sec);

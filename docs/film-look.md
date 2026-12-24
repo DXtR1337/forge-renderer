@@ -66,6 +66,7 @@ At 3840 × 2160 with nine phases. `python benchmarks/film_look.py measure ./buil
 - A near blur is capped at 4.5% of the frame width.
 - Skin blur works on what the camera sees. It does not carry light through an ear.
 - A small fast thing between the plane of focus and twice its distance can break into separate copies when the set behind it is much further away. The Keeper keeps its rain out of that range.
+- What moves behind a pane keeps its separate copies. The motion comes from the first surface, and that is the glass.
 - A drop just outside the plane of focus shows one lens position per phase, so its streak can wobble by a pixel. Raise `--shutter`.
 - Light below the skin and the four layers belong to the built-in filter. `--filter oidn`, `cuda` and `shared` get the plain lens and hard skin, `--filter off` loses the skin. The program says so.
 - The film path is not a reference. It caches diffuse light in a coarse field. Use `packed` when the light itself has to be right.

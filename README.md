@@ -7,7 +7,7 @@
 
 ![An old lighthouse keeper in a yellow oilskin, lit by a brass lantern in the rain](docs/images/keeper.jpg)
 
-*The Keeper* &nbsp; / &nbsp; one frame, straight from the program, on a GeForce GTX 1080. The face, the beard, the coat, the lantern and the rain are [one C++ file](src/keeper.cpp). There are no models or textures to download.
+*The Keeper* &nbsp; / &nbsp; one frame, straight from the program, on a GeForce GTX 1080. **[Watch it in motion, in 4K](https://github.com/DXtR1337/forge-renderer/releases/download/v0.2.0/Forge-Keeper-2160p24.mp4)** The face, the beard, the coat, the lantern and the rain are [one C++ file](src/keeper.cpp). There are no models or textures to download.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release

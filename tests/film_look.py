@@ -66,15 +66,15 @@ class FilmLook(unittest.TestCase):
         self.assertEqual(len(rows), size[0] * size[1])
         return rows
 
-    def streak(self, shutter, spp, *look):
+    def streak(self, shutter, spp, *look, centre=0., aperture=0., focus=4.):
         # A lamp the width of two pixels crosses seven pixels per phase.
         w, h = 640, 40
         step = 7. * 4. / w
         poses = []
         for j in range(shutter):
             offset = ((j + 1) // 2) * (-1 if j % 2 else 1)
-            x = offset * step + .003
-            poses.append(stage() + scene.mesh([card(4., x - .00625, x + .00625, 1, -.4, .4)]))
+            x = centre + offset * step + .003
+            poses.append(stage(aperture, focus) + scene.mesh([card(4., x - .00625, x + .00625, 1, -.4, .4)]))
         head = assets([scene.material((0, 0, 0)), scene.material((0, 0, 0), kind=1, emission=(4, 2, 1))],
                       [card(9., -9, 9, 0, -9, 9)])
         pixels = self.sums("--input", "-", "--shutter", shutter, "--spp", spp, *look, size=(w, h),
@@ -91,6 +91,22 @@ class FilmLook(unittest.TestCase):
                 self.assertLess(sum(v > 0 for v in gaps), .6 * (reach[-1] - reach[0]), "expected separate copies")
                 inner = joined[reach[0] + 4:reach[-1] - 3]
                 self.assertGreater(min(inner), .25 * max(inner), "the streak still has gaps")
+                self.assertAlmostEqual(sum(joined) / sum(gaps), 1., delta=.04)
+
+    def test_streak_before_the_focus(self):
+        # The motion has to follow the light into the same depth layer. First a circle of two pixels,
+        # shared by the sharp and the near layer. Then a lamp near the edge of the frame, in front of
+        # the plane of focus by depth but behind it by distance along the ray.
+        for name, lens in (("shared", dict(aperture=.1125, focus=4.5)),
+                           ("off the axis", dict(aperture=.525, focus=4.2, centre=1.5))):
+            with self.subTest(name):
+                gaps = self.streak(9, 9, "--film", "smear=0", **lens)
+                joined = self.streak(9, 9, **lens)
+                reach = [x for x, v in enumerate(gaps) if v > .02 * max(gaps)]
+                inner = joined[reach[0] + 6:reach[-1] - 5]
+                mean = sum(inner) / len(inner)
+                ripple = (sum((v - mean)**2 for v in inner) / len(inner))**.5 / mean
+                self.assertLess(ripple, .5, "the phases stay separate copies")
                 self.assertAlmostEqual(sum(joined) / sum(gaps), 1., delta=.04)
 
     def test_glow_stops_nothing(self):

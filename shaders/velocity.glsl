@@ -64,13 +64,16 @@ void main() {
     else if (l > cap) v *= cap / l;
 #ifdef DEPTH_LAYERS
     float circle = seen[2].w * (1. / max(z, .0001) - 1. / max(seen[1].w, .0001)) * seen[0].w * width / 36.;
-    if (circle > 2.) {
+    // Between one and three pixels fileLight() shares the light between the
+    // sharp and the near layer. Then both of them need the drift.
+    if (circle > 1.) {
         vec4 p = central == 0 ? imageLoad(motionNear, ip) : vec4(0.);
-        if (central != 0) imageStore(motion, ip, vec4(0., 0., 60000., 1.));
         if (central != 0 || dot(p.xy, p.xy) < dot(v, v)) imageStore(motionNear, ip, vec4(v, z, 0.));
-        return;
-    }
-    if (central != 0) imageStore(motionNear, ip, vec4(0., 0., 60000., 0.));
+        if (circle >= 3.) {
+            if (central != 0) imageStore(motion, ip, vec4(0., 0., 60000., 1.));
+            return;
+        }
+    } else if (central != 0) imageStore(motionNear, ip, vec4(0., 0., 60000., 0.));
     if (central == 0 && imageLoad(motion, ip).w < .5) {
 #else
     if (central == 0) {

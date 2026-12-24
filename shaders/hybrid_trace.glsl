@@ -728,9 +728,10 @@ bool needsRay(ivec2 ip, ivec2 size) {
 }
 #endif
 #ifdef DEPTH_LAYERS
-// Signed radius on the sensor in pixels, positive in front of the focus.
-float circle(float dist, float px) {
-    return lens[2].w * (1. / max(dist, .0001) - 1. / max(lens[1].w, .0001)) / px;
+// Signed radius on the sensor in pixels, positive in front of the focus. The
+// focus is a plane: measure depth along the axis, not distance along the ray.
+float circle(float depth, float px) {
+    return lens[2].w * (1. / max(depth, .0001) - 1. / max(lens[1].w, .0001)) / px;
 }
 float widest(ivec2 size) { return .045 * float(size.x); }
 // A layer keeps one thing per pixel: the one with the widest circle. Averaging
@@ -849,7 +850,7 @@ void main() {
     c *= min(1.,27. / max(.0001,peak(c)));
 #ifdef DEPTH_LAYERS
     vec4 w = vec4(0.), n = vec4(0.), f = vec4(0.), s = vec4(0.);
-    float coc = clamp(circle(loaded.w, px), -widest(size), widest(size)), pane = coc, share = 0.;
+    float coc = clamp(circle(loaded.w * dot(d, lens[3].xyz), px), -widest(size), widest(size)), pane = coc, share = 0.;
     if (loaded.w < 0.) {
         uint k = floatBitsToUint(loaded.w);
         share = float(k >> 22 & 127u) / 127.;
@@ -946,7 +947,8 @@ void main() {
     // pane's share and both circles; the sign tells it from a plain distance.
     if (through > 0.) {
         float own = lumin(prev.xyz + fade * onPane) / max(1e-6, lumin(prev.xyz + fade * value));
-        vec2 c = clamp(vec2(circle(t, px), circle(through, px)) / widest(size), -1., 1.) * 1023. + 1024.;
+        float axial = dot(d, lens[3].xyz);
+        vec2 c = clamp(vec2(circle(t * axial, px), circle(through * axial, px)) / widest(size), -1., 1.) * 1023. + 1024.;
         prev.w = uintBitsToFloat(0xA0000000u | uint(clamp(own, 0., 1.) * 127. + .5) << 22 | uint(c.x) << 11 | uint(c.y));
     }
 #endif

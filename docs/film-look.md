@@ -40,13 +40,13 @@ Values go from 0 to 100. Above 1 most effects get stronger than a real lens woul
 <!-- control-table -->
 | Without | GPU time saved, Keeper | GPU time saved, Chronometer |
 |---|---:|---:|
-| `ao` | +30.4 ms | +46.0 ms |
-| `contact` | not used | +17.0 ms |
-| `air` | +72.9 ms | +5.6 ms |
-| `skin` | +1.1 ms | not used |
-| `cream` | +38.7 ms | +31.8 ms |
-| `smear` | +22.9 ms | +18.4 ms |
-| `lamp tolerance` | -387.5 ms | +1.6 ms |
+| `ao` | +38.0 ms | +45.6 ms |
+| `contact` | not used | +17.8 ms |
+| `air` | +71.7 ms | +2.4 ms |
+| `skin` | +0.8 ms | not used |
+| `cream` | +35.2 ms | +30.0 ms |
+| `smear` | +21.0 ms | +15.3 ms |
+| `lamp tolerance` | -389.5 ms | -2.9 ms |
 <!-- /control-table -->
 
 At 3840 × 2160 with nine phases. `python benchmarks/film_look.py measure ./build/forge` fills it in. `lamp tolerance` compares the default with `--strict-reuse`, so its number is negative when the tolerance saves time.

@@ -40,7 +40,7 @@ The [table in the README](../README.md#how-long-a-frame-takes) and the [cost of 
 | `--refit` | always on for the film path | off unless asked for |
 | `--filter` | also `shared` | `guided`, `off`, `oidn`, `cuda` |
 
-The default path is still `packed`. On the machine used for development, `packed`, `tiles` and `reference` gave the same bytes as v0.1.0 for Meridian, Eclipse and the sample OBJ. `--negative` still takes at most nine phases and needs one of these three paths.
+The default path is still `packed`. On the machine used for development, `packed`, `tiles` and `reference` gave the same bytes as v0.1.0 for Eclipse, and `packed` did for the sample OBJ. In Meridian the filter rounds one pixel of 518,400 differently, by one step. With `--filter off` it is the same there too. `--negative` still takes at most nine phases and needs one of these three paths.
 
 ## Not there yet
 

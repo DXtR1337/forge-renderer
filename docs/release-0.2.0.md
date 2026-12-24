@@ -28,7 +28,7 @@ The film path. v0.1.0 traced every ray and stopped there. This version adds a se
 - A lamp that flickers by less than 2% inside one exposure keeps its shadow maps and its reflections. `--strict-reuse` turns this tolerance off.
 - The moving tree can be updated across frames with `--motion-window`, and `--pose-ahead` prepares the next pose while the GPU finishes the last one.
 
-The [table in the README](../README.md#how-long-a-frame-takes) and the [cost of each control](film-look.md#what-each-one-costs) come from `benchmarks/film_look.py`. Rows that say "to be measured" have not been timed yet.
+The [table in the README](../README.md#how-long-a-frame-takes) and the [cost of each control](film-look.md#what-each-one-costs) come from `benchmarks/film_look.py`.
 
 ## Changed arguments
 
@@ -49,6 +49,7 @@ The default path is still `packed`. On the machine used for development, `packed
 - Contact shadows need shadow maps, so scenes with glass go without.
 - Skin blur is a screen effect. Light does not come through an ear.
 - With an external denoiser (`--filter oidn`, `cuda` or `shared`) the film path has no skin blur and uses the plain lens.
+- A small fast thing just behind the focus can still break into copies when the set behind it is far away.
 - Above nine samples the discs of the lens can show slight corners. Nine phases with one sample each give the roundest ones.
 - The film path needs eight compute image units. `forge info` prints the number. Try `--path hybrid-b` on a driver with fewer.
 - Tested by hand on Windows with one NVIDIA card. Linux has only the CI, which builds it and runs the tests on Mesa.

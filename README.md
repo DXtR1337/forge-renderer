@@ -46,14 +46,14 @@ Every one of these is a number on the command line. [All 18 controls, their defa
 <!-- film-table -->
 | Scene | How | 1080p | 2160p |
 |---|---|---:|---:|
-| Keeper | Path tracer, `packed` | to be measured | to be measured |
-| Keeper | Film path, `--look classic` | to be measured | to be measured |
-| Keeper | Film path | to be measured | to be measured |
-| Chronometer | Path tracer, `packed` | to be measured | to be measured |
-| Chronometer | Film path, `--look classic` | to be measured | to be measured |
-| Chronometer | Film path | to be measured | to be measured |
+| Keeper | Path tracer, `packed` | 782 ms | 2770 ms |
+| Keeper | Film path, `--look classic` | 330 ms | 1041 ms |
+| Keeper | Film path | 373 ms | 1202 ms |
+| Chronometer | Path tracer, `packed` | 1092 ms | 4013 ms |
+| Chronometer | Film path, `--look classic` | 117 ms | 326 ms |
+| Chronometer | Film path | 142 ms | 442 ms |
 
-Card and driver: to be measured. 9 shutter phases, one sample each, median of 12 consecutive frames from the first command to the pixels in memory.
+Card and driver: NVIDIA GeForce GTX 1080, driver 582.66. 9 shutter phases, one sample each, median of 12 consecutive frames from the first command to the pixels in memory.
 <!-- /film-table -->
 
 `python benchmarks/film_look.py measure ./build/forge` fills this table and the one with the cost of each control. The raw times go to `benchmarks/results/film-look.json`. [Older measurements against Cycles, EEVEE and Three.js](#performance)

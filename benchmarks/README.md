@@ -2,7 +2,7 @@
 
 One moving mechanism, six frames, one graphics card. [Forge](../README.md), Blender Cycles, EEVEE and three WebGL render paths receive the **same binary scene**. The cameras, triangle coordinates, vertex normals, base colors, roughness, metallic parameters, emitters and four point sources travel together. The lighting equations, sampling, visibility and file paths differ.
 
-[Results and images](../docs/comparison.md) · [Raw observations](results/meridian.json) · [Download the interactive comparison](https://github.com/DXtR1337/forge-renderer/releases/latest/download/Forge-Meridian.html)
+[Results and images](../docs/comparison.md) · [Raw observations](results/meridian.json) · [Download the interactive comparison](https://github.com/DXtR1337/forge-renderer/releases/download/v0.1.0/Forge-Meridian.html)
 
 To verify the published files or generate a new offline comparison, use only Python 3.9 or newer.
 

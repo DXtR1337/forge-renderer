@@ -1,5 +1,6 @@
 #include "denoise.hpp"
 #include "gl.hpp"
+#include "interop.hpp"
 #include <cstring>
 #ifndef _WIN32
 #include <dlfcn.h>
@@ -15,6 +16,7 @@ struct Denoiser::Impl {
 #endif
     std::array<void*, 4> buffers{};
     bool cuda = false;
+    std::unique_ptr<FilterPlanes> shared;
     int w, h, spp;
     std::size_t bytes = 0;
     std::array<std::vector<float>, 4> images;
@@ -28,6 +30,7 @@ struct Denoiser::Impl {
     API(void, oidnReleaseBuffer, void*);
     API(void, oidnSetFilterImage, void*, const char*, void*, int, size_t, size_t, size_t, size_t, size_t);
     API(void*, oidnNewDevice, int);
+    API(void*, oidnNewCUDADevice, const int*, void* const*, int);
     API(void, oidnCommitDevice, void*);
     API(int, oidnGetDeviceError, void*, const char**);
     API(void*, oidnNewFilter, void*, const char*);
@@ -87,7 +90,7 @@ struct Denoiser::Impl {
         w = o.width;
         h = o.height;
         spp = o.spp;
-        cuda = o.denoise == Denoise::OidnCuda;
+        cuda = o.denoise == Denoise::OidnCuda || o.denoise == Denoise::OidnShared;
 #ifdef _WIN32
         // OIDN opens the backend lazily. Resolve its sibling dependencies without
         // changing the process-wide DLL search order or requiring a global PATH edit.
@@ -99,7 +102,14 @@ struct Denoiser::Impl {
                 throw runtime_error("Cannot load OIDN device plugin or its dependencies");
         }
 #endif
-        device = oidnNewDevice(cuda ? 3 : 1);
+        if (o.denoise == Denoise::OidnShared) {
+            shared = std::make_unique<FilterPlanes>(w, h, o.shaders);
+            symbol(oidnNewCUDADevice, "oidnNewCUDADevice");
+            const int ordinal = shared->device();
+            void* stream = nullptr;
+            device = oidnNewCUDADevice(&ordinal, &stream, 1);
+        } else
+            device = oidnNewDevice(cuda ? 3 : 1);
         check();
         if (!device)
             throw runtime_error("Requested OIDN device unavailable");
@@ -111,7 +121,7 @@ struct Denoiser::Impl {
             throw runtime_error("Could not create OIDN RT filter");
         const char* names[] = {"color", "normal", "albedo", "output"};
         bytes = size_t(w) * h * 16;
-        for (size_t j = 0; j < 4; j++) {
+        for (size_t j = 0; !shared && j < 4; j++) {
             images[j].resize(bytes / sizeof(float));
             if (cuda) {
                 buffers[j] = oidnNewBuffer(device, bytes);
@@ -124,7 +134,8 @@ struct Denoiser::Impl {
         }
         oidnSetFilterBool(filter, "hdr", true);
         oidnSetFilterBool(filter, "cleanAux", true);
-        oidnCommitFilter(filter);
+        if (!shared)
+            oidnCommitFilter(filter);
         check();
     }
     ~Impl() {
@@ -153,6 +164,22 @@ Denoiser::~Denoiser() = default;
 void Denoiser::apply(const gl::Texture& accum, const gl::Texture& albedo, const gl::Texture& normal,
                      const gl::Texture& out) {
     auto& d = *state;
+    if (d.shared) {
+        const auto address =
+            reinterpret_cast<std::uintptr_t>(d.shared->map(accum, normal, albedo, out, d.spp));
+        // CUDA may return a different address at each map. Rebind every plane
+        // before executing and wait for completion before handing it back to GL.
+        const char* names[] = {"color", "normal", "albedo", "output"};
+        for (size_t j = 0; j < 4; ++j)
+            d.oidnSetSharedFilterImage(d.filter, names[j], reinterpret_cast<void*>(address + j * d.bytes), 3,
+                                       d.w, d.h, 0, 16, d.w * 16);
+        d.oidnCommitFilter(d.filter);
+        d.check();
+        d.oidnExecuteFilter(d.filter);
+        d.check();
+        d.shared->finish(d.w, d.h);
+        return;
+    }
     auto& c = d.images[0];
     auto& al = d.images[2];
     auto& result = d.images[3];

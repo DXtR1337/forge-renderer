@@ -56,6 +56,9 @@ struct Hierarchy {
     void build(const Mesh&, const std::vector<Material>&, bool packed = true, Builder builder = Builder::Auto);
     // A changed face count, incompatible encoding or missing correspondence requires a full build.
     bool refit(const Mesh&, const std::vector<Material>&, bool packed = true);
+    // Opaque map-only rasterisation has no moving-tree traversal. One bounds record
+    // still drives the shadow atlas. This layout must not reach a ray shader.
+    void rasterOnly(const Mesh&, const std::vector<Material>&);
     void releaseScratch();
 
   private:

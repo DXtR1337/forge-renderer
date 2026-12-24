@@ -2,13 +2,40 @@
 """Pipe a Forge animation to FFmpeg without writing an intermediate frame sequence."""
 
 import argparse
+import json
 import os
 import shutil
 import subprocess
 from pathlib import Path
 
 
-def encoder_command(ffmpeg, partial, width, height, fps, nvenc):
+def encoder_command(ffmpeg, partial, width, height, fps, nvenc, pipe_nv12=False, pipe_p010=False):
+    if pipe_p010:
+        # Ten bits from the print to the file. Players on Apple devices want the hvc1 tag.
+        # No B-frames: NVIDIA cards before Turing refuse them in HEVC.
+        video = (["-c:v", "hevc_nvenc", "-preset", "p5", "-profile:v", "main10", "-rc", "constqp", "-qp", "18",
+                  "-g", str(fps), "-bf", "0", "-pix_fmt", "p010le"] if nvenc else
+                 ["-c:v", "libx265", "-crf", "16", "-preset", "medium", "-pix_fmt", "yuv420p10le",
+                  "-x265-params", "pools=4:log-level=error"])
+        tags = ["-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709",
+                "-color_trc", "bt709", "-chroma_sample_location", "center"]
+        vui = ("hevc_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1"
+               ":video_full_range_flag=0:chroma_sample_loc_type=1")
+        return [ffmpeg, "-nostdin", "-v", "error", "-xerror", "-n", "-f", "rawvideo", "-pixel_format", "p010le",
+                "-video_size", f"{width}x{height}", "-framerate", str(fps), *tags, "-i", "pipe:0",
+                "-an", *video, *tags, "-tag:v", "hvc1", "-bsf:v", vui, "-movflags", "+faststart", str(partial)]
+    if pipe_nv12:
+        # Already limited-range, centred 4:2:0 BT.709. No second RGB conversion.
+        video = (["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "constqp", "-qp", "16",
+                  "-g", str(fps), "-bf", "2", "-pix_fmt", "nv12"] if nvenc else
+                 ["-c:v", "libx264", "-threads", "4", "-crf", "16", "-preset", "medium", "-pix_fmt", "yuv420p"])
+        tags = ["-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709",
+                "-color_trc", "bt709", "-chroma_sample_location", "center"]
+        vui = ("h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1"
+               ":video_full_range_flag=0:chroma_sample_loc_type=1")
+        return [ffmpeg, "-nostdin", "-v", "error", "-xerror", "-n", "-f", "rawvideo", "-pixel_format", "nv12",
+                "-video_size", f"{width}x{height}", "-framerate", str(fps), *tags, "-i", "pipe:0",
+                "-an", *video, *tags, "-bsf:v", vui, "-movflags", "+faststart", str(partial)]
     encoder = (["-c:v", "h264_nvenc", "-preset", "p6", "-rc", "vbr", "-cq", "15", "-b:v", "0"]
                if nvenc else ["-c:v", "libx264", "-threads", "4", "-crf", "16", "-preset", "medium"])
     return [ffmpeg, "-nostdin", "-v", "error", "-n", "-f", "rawvideo", "-pixel_format", "rgba",
@@ -23,27 +50,42 @@ def main():
     parser.add_argument("executable", type=Path)
     parser.add_argument("output", type=Path, help="new .mp4 file")
     source = parser.add_mutually_exclusive_group()
-    source.add_argument("--scene", choices=["meridian", "eclipse"])
+    source.add_argument("--scene", choices=["keeper", "chronometer", "meridian", "eclipse"])
     source.add_argument("--obj", type=Path)
-    source.add_argument("--input", type=Path, help="Forge file or - for stdin, starting at its first pose")
+    source.add_argument("--input", type=Path, help="Forge file or - for stdin, one pose per shutter phase from the first pose. --start does not seek.")
     parser.add_argument("--up", choices=("y", "z"), help="vertical axis for an OBJ")
     parser.add_argument("--effect", choices=("none", "horizon", "embers", "jet"), help="stream effect")
     parser.add_argument("--exposure", type=float, default=.5, help="fraction of frame for procedural motion")
     parser.add_argument("--tile", type=int, choices=(2, 4, 8))
     parser.add_argument("--stats", type=Path, help="new .csv file with per-frame timings")
+    parser.add_argument("--stats-json", type=Path, help="new .json file with renderer timings and delivery counters")
+    parser.add_argument("--plan", action="store_true", help="print exact argv and source requirements as JSON without rendering")
     parser.add_argument("--fps", type=int, default=24)
     parser.add_argument("--frames", type=int, default=192)
     parser.add_argument("--start", type=int, default=0)
     parser.add_argument("--width", type=int, default=1280)
     parser.add_argument("--height", type=int, default=720)
-    parser.add_argument("--spp", type=int, default=24)
-    parser.add_argument("--shutter", type=int, choices=(1, 3, 5, 7, 9), default=3)
-    parser.add_argument("--path", choices=["reference", "packed", "tiles"], default="packed")
+    parser.add_argument("--spp", type=int, help="default 24, or max(5, shutter) on the film path")
+    parser.add_argument("--shutter", type=int, choices=range(1, 16, 2), help="odd, default 3, or 5 on the film path")
+    parser.add_argument("--path", choices=["reference", "packed", "tiles", "film"], default="packed")
+    video = parser.add_mutually_exclusive_group()
+    video.add_argument("--pipe-nv12", action="store_true", help="GPU conversion to BT.709 NV12, width divisible by four")
+    video.add_argument("--pipe-p010", action="store_true", help="the same in ten bits, encoded as HEVC Main 10")
+    parser.add_argument("--look", choices=("film", "classic"), help="film path only, see docs/film-look.md")
+    parser.add_argument("--film", metavar="KEY=N[,KEY=N]", help="film path only, single controls of the look")
     parser.add_argument("--batch", type=int, default=1)
-    parser.add_argument("--nvenc", action="store_true", help="use h264_nvenc instead of libx264")
-    parser.add_argument("--filter", choices=["guided", "off", "oidn", "cuda"], default="guided")
+    parser.add_argument("--nvenc", action="store_true", help="encode on an NVIDIA GPU instead of the CPU")
+    parser.add_argument("--filter", choices=["guided", "off", "oidn", "cuda", "shared"], default="guided")
     parser.add_argument("--oidn-lib", type=Path)
     args = parser.parse_args()
+    if args.shutter is None:
+        args.shutter = 5 if args.path == "film" else 3
+    if args.spp is None:
+        args.spp = max(5, args.shutter) if args.path == "film" else 24
+    if (args.pipe_nv12 or args.pipe_p010) and args.width % 4:
+        parser.error("Piped video requires a width divisible by four")
+    if (args.look or args.film) and args.path != "film":
+        parser.error("--look and --film require --path film")
     if args.width % 2 or args.height % 2 or min(args.width, args.height, args.fps, args.frames) <= 0:
         parser.error("Use positive fps and frame count, plus even positive dimensions")
     if not args.shutter <= args.spp <= 4096 or not 1 <= args.batch <= 16:
@@ -60,10 +102,12 @@ def main():
         parser.error("--effect requires --input")
     if args.tile and args.path != "tiles":
         parser.error("--tile requires --path tiles")
-    if (args.filter in ("cuda", "oidn")) != bool(args.oidn_lib):
-        parser.error("Supply --oidn-lib exactly when using --filter oidn or cuda")
+    if (args.filter in ("cuda", "oidn", "shared")) != bool(args.oidn_lib):
+        parser.error("Supply --oidn-lib exactly when using --filter oidn, cuda or shared")
     if args.stats and (args.stats.exists() or args.stats.suffix != ".csv"):
         parser.error("--stats requires a new .csv file")
+    if args.stats_json and (args.stats_json.exists() or args.stats_json.is_symlink() or args.stats_json.suffix != ".json"):
+        parser.error("--stats-json requires a new .json file")
     if args.output.exists() or args.output.suffix.lower() != ".mp4":
         parser.error("Choose a new .mp4 file")
     ffmpeg = shutil.which("ffmpeg")
@@ -80,16 +124,35 @@ def main():
                 "--spp", args.spp, "--shutter", args.shutter, "--width", args.width,
                 "--height", args.height, "--path", args.path, "--batch", args.batch,
                 "--filter", args.filter, "--exposure", args.exposure]
-    for key in ("tile", "up", "effect", "stats"):
+    for key in ("tile", "up", "effect", "stats", "look", "film"):
         value = getattr(args, key)
         if value is not None:
             renderer.extend(["--" + key, value])
     if args.oidn_lib:
         renderer.extend(["--oidn-lib", args.oidn_lib.resolve(strict=True)])
+    if args.stats_json:
+        renderer.extend(["--stats-json", args.stats_json])
+    if args.path == "film":
+        renderer.extend(["--refit", "--flush", "phase", "--upload", "ring", "--sequence", "--rows", "176",
+                         "--motion-window", "8"])
+        if args.input != Path("-") and args.frames > 1:
+            renderer.append("--pose-ahead")
+    if args.pipe_nv12:
+        renderer.append("--pipe-nv12")
+    if args.pipe_p010:
+        renderer.append("--pipe-p010")
     partial = args.output.absolute().with_name(args.output.stem + ".partial.mp4")
     if partial.exists():
         parser.error(f"An earlier partial export exists at {partial}")
-    command = encoder_command(ffmpeg, partial, args.width, args.height, args.fps, args.nvenc)
+    command = encoder_command(ffmpeg, partial, args.width, args.height, args.fps, args.nvenc, args.pipe_nv12,
+                              args.pipe_p010)
+    if args.plan:
+        print(json.dumps(dict(schema="forge-film-pipe/1", renderer=list(map(str, renderer)), encoder=command,
+                              pixel_format="p010le" if args.pipe_p010 else "nv12" if args.pipe_nv12 else "rgba",
+                              bytes_per_frame=args.width * args.height * (3 if args.pipe_nv12 else 6 if args.pipe_p010 else 8) // 2,
+                              source_poses=args.frames * args.shutter if args.input else None,
+                              output=str(args.output.absolute()))))
+        return
     with subprocess.Popen(list(map(str, renderer)), stdout=subprocess.PIPE) as render:
         try:
             proc = subprocess.Popen(command, stdin=render.stdout)

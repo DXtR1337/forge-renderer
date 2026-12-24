@@ -1,13 +1,13 @@
 # Profiling a moving shot
 
-Use an isolated output directory. The ordinary driver-managed path and one-sample dispatches remain the defaults. The opt-in paths below are experiments.
+Use an isolated output directory. The ordinary driver-managed path and one-sample dispatches remain the defaults. The opt-in paths below are experiments. The film path is the exception: it turns on `ring` and `refit` by itself.
 
 ```sh
 ./forge render --scene meridian --width 512 --height 288 --spp 25 --shutter 5 --start 95 --frames 6 --discard --stats-json driver.json
 ./forge render --scene meridian --width 512 --height 288 --spp 25 --shutter 5 --start 95 --frames 6 --discard --upload ring --stats-json ring.json
 ```
 
-- `--upload ring` keeps three sets of coherent, persistently mapped storage for the moving BVH, triangles, material attributes and camera block. Before reusing a slot, the CPU polls its OpenGL fence and waits only if needed. Growing a buffer retires the old allocation after its fence. A single-phase shot already has a blocking readback per frame, so it has little opportunity to overlap transfers. Three slots can use more memory.
+- `--upload ring` keeps four sets of coherent, persistently mapped storage for the moving BVH, triangles, material attributes and camera block. Before reusing a slot, the CPU polls its OpenGL fence and waits only if needed. Growing a buffer retires the old allocation after its fence. A single-phase shot already has a blocking readback per frame, so it has little opportunity to overlap transfers. Four slots can use more memory.
 - `--builder auto` checks CPU and operating system support before using the AVX2 split search on x86-64. `--builder scalar` forces the portable path and `--builder avx2` requires support. The JSON report records the selected path. With CMake, `-DFORGE_AVX2=OFF` excludes the SIMD file. Both builders use the same twelve bins, descending tie order and face partition. The SIMD path merges all six bounds together and uses bit masks to skip repeated scores at empty bins.
 - `--refit` builds the moving tree from the central pose of every frame. Later phases reuse its face order and update all triangles, attributes and bounds bottom-up. A face count change triggers a rebuild. The method is most useful when consecutive faces still refer to the same part of an object. Rearrangement can enlarge boxes and slow traversal. One-phase renders do no refits.
 - `--static-hub` moves eight stationary parts of the built-in Meridian mechanism into the fixed tree. Both partitioning and refitting can affect the winner of a coplanar hit. The ordinary scene export retains the old face order.
@@ -40,6 +40,12 @@ The top-level fields cover dimensions, samples, shutter, first frame, requested 
 | `write_ms` | Image encoding and file output in the submission callback. |
 | `pose_triangles`, `pose_nodes`, `pose_bytes` | Moving records summed across shutter phases. The byte count includes one stage block per phase. |
 | `buffer_bytes` | Requested buffer capacities for the moving geometry and stage at the end of the frame. Excludes fixed assets, driver-internal allocations, textures and any separate central-stage restore in ring mode. |
+| `raster_passes`, `map_faces` | Film and hybrid paths. Visibility passes and shadow map faces drawn for this frame. Zero faces means traced shadows. |
+| `field_bakes`, `field_paths`, `gpu_field_ms` | Updates of the diffuse light field, their paths and GPU time. |
+| `gpu_visibility_ms`, `gpu_material_ms`, `gpu_maps_ms`, `gpu_direct_ms` | Rasterized visibility with screen motion, surface records with occlusion, shadow maps, lamps with contact shadows. |
+| `gpu_diffuse_ms`, `gpu_reflection_ms`, `gpu_resolve_ms` | Cached diffuse light, reflections and glass, and adding the phase to the exposure. |
+| `gpu_aperture_ms`, `gpu_air_ms`, `gpu_filter_ms`, `gpu_grade_ms`, `gpu_conversion_ms` | Once per frame: streaks and lens, light in the air, denoising with skin, print, video conversion. |
+| `center_refit`, `cost_rebuild`, `cost_ratio` | Whether `--motion-window` kept the tree of the last frame, rejected it, and its cost against a fresh one. |
 | `rows`, `batch` | Effective strip height and largest sample group for this frame. |
 | `dispatches`, `flushes` | Trace kernel launches and explicit `glFlush` calls during tracing. These exclude post-processing and driver-internal work. |
 

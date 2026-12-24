@@ -44,6 +44,22 @@ using GLsync = struct SyncHandle*;
 #define GL_TIMESTAMP 0x8E28
 #define GL_QUERY_RESULT 0x8866
 #define GL_COMPUTE_SHADER 0x91B9
+#define GL_VERTEX_SHADER 0x8B31
+#define GL_FRAGMENT_SHADER 0x8B30
+#define GL_FRAMEBUFFER 0x8D40
+#define GL_COLOR_ATTACHMENT0 0x8CE0
+#define GL_DEPTH_ATTACHMENT 0x8D00
+#define GL_FRAMEBUFFER_COMPLETE 0x8CD5
+#define GL_DEPTH_COMPONENT32F 0x8CAC
+#define GL_DEPTH_TEST 0x0B71
+#define GL_GREATER 0x0204
+#define GL_LOWER_LEFT 0x8CA1
+#define GL_ZERO_TO_ONE 0x935F
+#define GL_TRIANGLES 0x0004
+#define GL_COLOR 0x1800
+#define GL_DEPTH 0x1801
+#define GL_FRAMEBUFFER_BARRIER_BIT 0x0400
+#define GL_MAX_VERTEX_SHADER_STORAGE_BLOCKS 0x90D6
 #define GL_LINK_STATUS 0x8B82
 #define GL_COMPILE_STATUS 0x8B81
 #define GL_READ_ONLY 0x88B8
@@ -61,6 +77,9 @@ using GLsync = struct SyncHandle*;
 #define GL_STATIC_DRAW 0x88E4
 #define GL_RGBA8 0x8058
 #define GL_RGBA16F 0x881A
+#ifndef GL_R8
+#define GL_R8 0x8229
+#endif
 #define GL_RGBA32F 0x8814
 #define GL_RGB10_A2 0x8059
 #define GL_TEXTURE_2D_ARRAY 0x8C1A
@@ -71,6 +90,9 @@ using GLsync = struct SyncHandle*;
 #define GL_TEXTURE_FETCH_BARRIER_BIT 0x8
 #define GL_TEXTURE_UPDATE_BARRIER_BIT 0x100
 #define GL_BUFFER_UPDATE_BARRIER_BIT 0x0200
+#define GL_SHADER_STORAGE_BARRIER_BIT 0x2000
+#define GL_COMMAND_BARRIER_BIT 0x0040
+#define GL_DISPATCH_INDIRECT_BUFFER 0x90EE
 
 #define GL_MAX_TEXTURE_SIZE 0x0D33
 #define GL_MAX_ARRAY_TEXTURE_LAYERS 0x88FF
@@ -83,9 +105,13 @@ using GLsync = struct SyncHandle*;
 #define GL_NEAREST 0x2600
 #define GL_R32I 0x8235
 #define GL_R32UI 0x8236
+#define GL_RGBA32UI 0x8D70
+#define GL_MAX_FRAGMENT_SHADER_STORAGE_BLOCKS 0x90DA
 #define GL_RED_INTEGER 0x8D94
 #define GL_UNSIGNED_INT 0x1405
 #define LEGACY(X)                                                                                            \
+    X(void, DrawBuffer, GLenum)                                                                              \
+    X(void, ReadBuffer, GLenum)                                                                              \
     X(GLenum, GetError, void)                                                                                \
     X(const unsigned char*, GetString, GLenum)                                                               \
     X(void, PixelStorei, GLenum, GLint) X(void, GenTextures, GLsizei, GLuint*)                               \
@@ -94,6 +120,28 @@ using GLsync = struct SyncHandle*;
                 X(void, TexSubImage2D, GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLenum,        \
                   const void*) X(void, Flush, void) X(void, Finish, void)
 #define FN_LIST(X)                                                                                           \
+    X(void, DispatchComputeIndirect, ptrdiff_t)                                                              \
+    X(void, GenVertexArrays, GLsizei, GLuint*)                                                               \
+    X(void, BindVertexArray, GLuint)                                                                         \
+    X(void, DeleteVertexArrays, GLsizei, const GLuint*)                                                      \
+    X(void, CopyImageSubData, GLuint, GLenum, GLint, GLint, GLint, GLint, GLuint, GLenum, GLint, GLint,        \
+      GLint, GLint, GLsizei, GLsizei, GLsizei)                                                              \
+    X(void, GenFramebuffers, GLsizei, GLuint*)                                                               \
+    X(void, BindFramebuffer, GLenum, GLuint)                                                                 \
+    X(void, FramebufferTexture2D, GLenum, GLenum, GLenum, GLuint, GLint)                                     \
+    X(void, FramebufferTextureLayer, GLenum, GLenum, GLuint, GLint, GLint)                                    \
+    X(GLenum, CheckFramebufferStatus, GLenum)                                                                \
+    X(void, DeleteFramebuffers, GLsizei, const GLuint*)                                                      \
+    X(void, Viewport, GLint, GLint, GLsizei, GLsizei)                                                        \
+    X(void, ClearBufferfv, GLenum, GLint, const float*)                                                      \
+    X(void, ClipControl, GLenum, GLenum)                                                                     \
+    X(void, Enable, GLenum)                                                                                  \
+    X(void, Disable, GLenum)                                                                                 \
+    X(void, DepthFunc, GLenum)                                                                               \
+    X(void, DrawArrays, GLenum, GLint, GLsizei)                                                              \
+    X(void, MultiDrawArrays, GLenum, const GLint*, const GLsizei*, GLsizei)                                 \
+    X(void, Uniform4f, GLint, float, float, float, float)                                                    \
+    X(void, Uniform1f, GLint, float)                                                                         \
     X(void, GetBufferSubData, GLenum, ptrdiff_t, ptrdiff_t, void*)                                           \
     X(void, GetTextureSubImage, GLuint, GLint, GLint, GLint, GLint, GLsizei, GLsizei, GLsizei, GLenum,        \
       GLenum, GLsizei, void*)                                                                                \
@@ -169,7 +217,7 @@ void check(const std::string& stage);
 struct Program : Unique {
     GLuint id = 0;
     void compile(const std::filesystem::path& dir, std::initializer_list<const char*> names,
-                 const std::string& defines = "");
+                 const std::string& defines = "", bool graphics = false);
     void use() const { glUseProgram(id); }
     ~Program() {
         if (id)

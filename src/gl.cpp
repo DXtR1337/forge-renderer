@@ -180,8 +180,9 @@ void check(const string& stage) {
         throw runtime_error(s.str());
     }
 }
-void Program::compile(const fs::path& dir, std::initializer_list<const char*> names, const string& defines) {
-    string source = "#version 450 core\n" + defines + "\n";
+void Program::compile(const fs::path& dir, std::initializer_list<const char*> names, const string& defines,
+                      bool graphics) {
+    string source;
     std::ostringstream listing;
     int ix = 0;
     for (auto name : names) {
@@ -200,24 +201,35 @@ void Program::compile(const fs::path& dir, std::initializer_list<const char*> na
         listing << ++ix << " = " << path.string() << "\n";
         source += "#line 1 " + std::to_string(ix) + "\n" + text + "\n";
     }
-    const char* data = source.c_str();
-    GLuint shader = glCreateShader(GL_COMPUTE_SHADER);
-    glShaderSource(shader, 1, &data, nullptr);
-    glCompileShader(shader);
-    int ok = 0;
-    char log[16384]{};
-    glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
-    glGetShaderInfoLog(shader, sizeof(log), nullptr, log);
-    if (!ok) {
-        glDeleteShader(shader);
-        throw runtime_error("Shader compilation failed\n" + listing.str() + defines + log);
-    }
-    if (log[0])
-        std::cerr << listing.str() << log << "\n";
     id = glCreateProgram();
-    glAttachShader(id, shader);
+    char log[16384]{};
+    int ok = 0;
+    auto attach = [&](GLenum type) {
+        string header = "#version 450 core\n" + defines + "\n";
+        if (type == GL_VERTEX_SHADER)
+            header += "#define VERTEX_PASS 1\n";
+        const char* data[] = {header.c_str(),source.c_str()};
+        GLuint shader = glCreateShader(type);
+        glShaderSource(shader, 2, data, nullptr);
+        glCompileShader(shader);
+        glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
+        log[0] = 0;
+        glGetShaderInfoLog(shader, sizeof(log), nullptr, log);
+        if (!ok) {
+            glDeleteShader(shader);
+            throw runtime_error("Shader compilation failed\n" + listing.str() + header + log);
+        }
+        if (log[0])
+            std::cerr << listing.str() << log << "\n";
+        glAttachShader(id, shader);
+        glDeleteShader(shader);
+    };
+    if (graphics) {
+        attach(GL_VERTEX_SHADER);
+        attach(GL_FRAGMENT_SHADER);
+    } else
+        attach(GL_COMPUTE_SHADER);
     glLinkProgram(id);
-    glDeleteShader(shader);
     glGetProgramiv(id, GL_LINK_STATUS, &ok);
     if (!ok) {
         glGetProgramInfoLog(id, sizeof(log), nullptr, log);
@@ -290,7 +302,7 @@ void Texture::make(int i, int width, int height, GLenum fmt, int layers, bool mi
     target = layers ? GL_TEXTURE_2D_ARRAY : GL_TEXTURE_2D;
     glGenTextures(1, &id);
     unit(i);
-    bool integer = fmt == GL_R32I || fmt == GL_R32UI;
+    bool integer = fmt == GL_R32I || fmt == GL_R32UI || fmt == GL_RGBA32UI;
     glTexParameteri(target, GL_TEXTURE_MAG_FILTER, integer ? GL_NEAREST : GL_LINEAR);
     glTexParameteri(target, GL_TEXTURE_MIN_FILTER,
                     integer       ? GL_NEAREST

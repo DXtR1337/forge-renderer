@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: MIT
 #include "film.hpp"
 #include "image.hpp"
+#include "video_pipe.hpp"
+#include "watermark.hpp"
 #include <chrono>
 #include <cstring>
 #include <fstream>
 #include <iostream>
 #include <random>
 #include <set>
+#include <sstream>
 #include <unordered_set>
 
 namespace forge::film {
@@ -30,7 +33,7 @@ struct Staging {
     }
     ~Staging() {
         std::error_code e;
-        for (auto item : {"frames.h264", "frame.part", "strip.png", "film.mp4"})
+        for (auto item : {"frames.h264", "frame.part", "strip.png", "film.mp4", "mark.rgba"})
             fs::remove(dir / item, e);
         fs::remove(dir, e);
     }
@@ -132,7 +135,8 @@ std::vector<int> choose(const Shot& shot, const Job& job) {
         for (int j = 0; j < 5; ++j)
             picks.insert(first + int(std::round((end - first - 1) * (j / 4.))));
         int tail = 0;
-        for (auto& c : {shot.zoom, shot.light, shot.orbit, shot.roll, shot.ev, shot.focus, shot.u, shot.v})
+        for (auto& c :
+             {shot.zoom, shot.light, shot.orbit, shot.roll, shot.ev, shot.focus, shot.fstop, shot.u, shot.v})
             if (c.from != c.to && c.first - shot.in > first && c.first - shot.in < end)
                 tail = std::max(tail, c.first - shot.in);
         if (!shot.reverse && tail && end - first >= 5) {
@@ -170,19 +174,38 @@ struct Draw {
     const Frame* frame;
 };
 
-// One context, static tree and material upload per source. A synchronous
-// submit advances the shot only after the last shutter sample of a frame.
-void renderSource(const Timeline& movie, const std::vector<Draw>& draws, const Job& job,
-                  const Staging& files, double& trace, double& post) {
+// One context, static tree and material upload per source. The pose producer
+// has its own cursor. It may be one frame ahead of the synchronous submit.
+void renderSource(const Timeline& movie, const std::vector<Draw>& draws, const Job& job, const Staging& files,
+                  const Watermark& mark, double& trace, double& post) {
     std::shared_ptr<std::istream> keep;
     size_t at = 0, first = 0;
     auto current = [&]() -> const Shot& { return *draws.at(at).shot; };
-    World world = movie.open(current(), keep, current);
+    size_t tap = 0;
+    auto sourceShot = [&]() -> const Shot& { return *draws.at(tap++ / movie.shutter).shot; };
+    const auto& kind = current().src->kind;
+    const bool hold = current().hybrid && movie.shutter > 1 && (kind == ".forge" || kind == ".png");
+    Stage original;
+    World world = movie.open(current(), keep, sourceShot, hold ? &original : nullptr);
     Options o;
     o.width = movie.width;
     o.height = movie.height;
     o.fps = movie.fps;
-    o.spp = movie.spp;
+    o.spp = movie.samples(current());
+    if (current().hybrid) {
+        o.path = current().fastFilm ? Path::Film : Path::Hybrid;
+        o.refit = true;
+        o.sequence = true;
+        o.ring = current().fastFilm;
+        o.poseAhead = job.mode != "preview" && draws.size() > 1;
+        if (hold) {
+            o.restage = [&](Pose& pose, double tick) {
+                pose.stage = original;
+                const auto& shot = sourceShot();
+                shot.aim(shot.sample(tick, movie.fps), pose, float(movie.height) / float(movie.width));
+            };
+        }
+    }
     o.shutter = movie.shutter;
     o.exposureTime = movie.exposure;
     o.autoBatch = true;
@@ -192,7 +215,7 @@ void renderSource(const Timeline& movie, const std::vector<Draw>& draws, const J
     if (current().src->kind == "eclipse")
         o.effect = Effect::Horizon;
     if (!job.oidn.empty()) {
-        o.denoise = Denoise::OidnCuda;
+        o.denoise = job.shared ? Denoise::OidnShared : Denoise::OidnCuda;
         o.oidn = job.oidn;
     }
     for (const auto& draw : draws)
@@ -201,8 +224,25 @@ void renderSource(const Timeline& movie, const std::vector<Draw>& draws, const J
     const bool preview = job.mode == "preview";
     const auto block = files.dir / "frames.h264";
     // Commit at least once per second at 24 fps. Limit temporary video data at 4K.
-    const size_t limit = std::clamp<size_t>((64ull << 20) / (movie.width * movie.height), 1, 24);
+    const bool hardware = job.nvenc && !preview;
+    if (mark.enabled())
+        o.finishPixels = [&mark, hardware](Bytes& bytes) { mark.apply(bytes, hardware); };
+    const size_t limit = hardware ? std::clamp<size_t>((384ull << 20) / (movie.width * movie.height), 1, 96)
+                                  : std::clamp<size_t>((64ull << 20) / (movie.width * movie.height), 1, 24);
     std::unique_ptr<Encoder> pipe;
+    std::unique_ptr<VideoPipe> writer;
+    if (hardware) {
+        o.nv12 = true;
+        o.videoSink = [&](Bytes& bytes) {
+            if (!pipe) {
+                pipe = std::make_unique<Encoder>(block, movie.width, movie.height, movie.fps, fs::path{}, 0,
+                                                 0, true);
+                writer =
+                    std::make_unique<VideoPipe>(bytes.size(), [&](const Bytes& data) { pipe->push(data); });
+            }
+            writer->put(bytes);
+        };
+    }
     render(world, o, false, [&](const Result& r) {
         trace += r.rayMs;
         post += r.postMs;
@@ -214,10 +254,17 @@ void renderSource(const Timeline& movie, const std::vector<Draw>& draws, const J
             storeFrame(f, r.rgba, files);
             return;
         }
-        if (!pipe)
-            pipe = std::make_unique<Encoder>(block, movie.width, movie.height, movie.fps);
-        pipe->push(r.rgba);
+        if (!hardware) {
+            if (!pipe)
+                pipe = std::make_unique<Encoder>(block, movie.width, movie.height, movie.fps);
+            pipe->push(r.rgba);
+        }
         if (at - first >= limit || at == draws.size()) {
+            if (writer) {
+                if (size_t(writer->finish().frames) != at - first)
+                    throw runtime_error("Hardware encoder did not receive the complete block");
+                writer.reset();
+            }
             pipe->close();
             pipe.reset();
             auto slices = packets(block, at - first);
@@ -227,7 +274,7 @@ void renderSource(const Timeline& movie, const std::vector<Draw>& draws, const J
             first = at;
         }
     });
-    if (at != draws.size())
+    if (at != draws.size() || tap != draws.size() * size_t(movie.shutter))
         throw runtime_error("Renderer did not finish its frame list");
 }
 
@@ -248,16 +295,31 @@ void number(Bytes& dest, int stride, int x, int y, int value) {
         x += 8;
     }
 }
-void sheet(const std::vector<Work>& all, const Timeline& t, const fs::path& out, bool alternatives) {
+void sheet(const std::vector<Work>& all, const Timeline& t, const fs::path& out, bool alternatives,
+           string* thumbnail) {
     int w = std::max(t.width, 64), h = t.height, row = h + 18;
     int width = 0, height = row * int(all.size());
     for (auto& work : all)
         width = std::max(width, w * int(work.frames.size()));
-    const int columns = all.size() == 4 ? 2 : std::min(int(all.size()),3);
+    const int columns = all.size() == 4 ? 2 : std::min(int(all.size()), 3);
     if (alternatives) {
         width = columns * w;
-        height = row * ((int(all.size()) + columns - 1)/columns);
+        height = row * ((int(all.size()) + columns - 1) / columns);
     }
+    // The full-resolution sheet stays on disk. A small copy for MCP keeps
+    // all shots and original-size numbers, bounded even after base64 encoding.
+    const int cols = width / w, rows = height / row;
+    const auto pngBound = [](int x, int y) { return 100ull + (3ull * x + 18) * y; };
+    int div = 1, tw = w, th = h;
+    while (thumbnail && pngBound(tw * cols, (th + 18) * rows) > (1400u << 10)) {
+        ++div;
+        tw = std::max(64, (w + div - 1) / div);
+        th = (h + div - 1) / div;
+        if (div > std::max(w, h))
+            throw runtime_error("Preview grid is too large");
+    }
+    const int stride = tw * cols, lines = (th + 18) * rows;
+    Bytes small(div == 1 ? 0 : size_t(stride) * lines * 4, 18);
     Bytes dest(size_t(width) * height * 4, 18), data;
     int numberOfRow = 0;
     for (auto& work : all) {
@@ -269,12 +331,38 @@ void sheet(const std::vector<Work>& all, const Timeline& t, const fs::path& out,
             for (int k = 0; k < h; ++k)
                 std::memcpy(dest.data() + ((k + y) * width + x) * 4, data.data() + k * t.width * 4,
                             t.width * 4);
-            number(dest, width, x + 5, y + h + 4, alternatives ? numberOfRow + 1 : f.index);
+            const int label = alternatives ? numberOfRow + 1 : f.index;
+            number(dest, width, x + 5, y + h + 4, label);
+            if (div != 1) {
+                const int left = (x / w) * tw, top = (y / row) * (th + 18);
+                for (int j = 0; j < h; j += div) {
+                    for (int i = 0; i < t.width; i += div) {
+                        unsigned sum[3]{}, n = 0;
+                        for (int b = j; b < std::min(h, j + div); ++b) {
+                            for (int a = i; a < std::min(t.width, i + div); ++a) {
+                                auto q = data.data() + (size_t(b) * t.width + a) * 4;
+                                for (int k = 0; k < 3; ++k)
+                                    sum[k] += q[k];
+                                ++n;
+                            }
+                        }
+                        auto p = small.data() + ((size_t(top + j / div) * stride) + left + i / div) * 4;
+                        for (int k = 0; k < 3; ++k)
+                            p[k] = u8((sum[k] + n / 2) / n);
+                    }
+                }
+                number(small, stride, left + 5, top + th + 4, label);
+            }
             x += w;
         }
         ++numberOfRow;
     }
     save(out, [&](std::ostream& o) { writePng(o, width, height, dest); });
+    if (div != 1) {
+        std::ostringstream stream(std::ios::binary);
+        writePng(stream, stride, lines, small);
+        *thumbnail = stream.str();
+    }
 }
 } // namespace
 
@@ -323,11 +411,11 @@ Json execute(const Json& request, Job job) {
             result["new"] = result["samples"] = result["frames"] = result["reuse"] = 0;
             return result;
         }
-        pairs = {delta.front(), delta[(delta.size()-1)/2], delta.back()};
+        pairs = {delta.front(), delta[(delta.size() - 1) / 2], delta.back()};
         pairs.erase(std::unique(pairs.begin(), pairs.end()), pairs.end());
         a.name = "before";
         b.name = "after";
-        t.shots = {a,b};
+        t.shots = {a, b};
         t.shrink(true);
         job.mode = "preview";
     }
@@ -339,7 +427,7 @@ Json execute(const Json& request, Job job) {
         if (job.at > last)
             throw runtime_error("Frame outside one or more alternatives");
         if (job.at < 0)
-            job.at = last/2;
+            job.at = last / 2;
         result["frame"] = job.at;
         result["choices"] = int(t.shots.size());
     }
@@ -365,6 +453,12 @@ Json execute(const Json& request, Job job) {
                 maxError = std::max(maxError, q.at("error").real("error", 0, 1.e12));
                 q.fields.erase("error");
             }
+            if (q.has("macro")) {
+                if (!report.has("macro"))
+                    report["macro"] = Json::object();
+                report["macro"][shot.name] = q.at("macro");
+                q.fields.erase("macro");
+            }
             if (q.has("frame"))
                 hints.list.push_back(std::move(q));
         }
@@ -373,10 +467,12 @@ Json execute(const Json& request, Job job) {
         report["ok"] = true;
         report["views"] = inspected;
         if (maxError >= 0)
-            report["aim_px"] = std::ceil(maxError*10000.)/10000.;
+            report["aim_px"] = std::ceil(maxError * 10000.) / 10000.;
         report["foreground"] = std::move(hints);
         return report;
     }
+    if (!preview && job.nvenc && t.width % 4)
+        throw runtime_error("NVENC delivery needs a width divisible by four");
     if (job.cache.empty())
         job.cache = job.root / ".forge-cache";
     const bool haveCache = fs::exists(job.cache);
@@ -387,14 +483,24 @@ Json execute(const Json& request, Job job) {
     if (preview && (job.chunks || job.draft || !job.audio.empty()))
         throw runtime_error("Preview produces a contact sheet. Use film for draft, cache-only or audio");
     if (!job.oidn.empty() && (!job.oidn.is_absolute() || !fs::is_regular_file(job.oidn)))
-        throw runtime_error("--cuda requires the full path of the OIDN 2 library");
+        throw runtime_error("CUDA filtering requires the full path of the OIDN 2 library");
     if (!job.audio.empty() && !fs::is_regular_file(job.audio))
         throw runtime_error("Missing soundtrack");
+    // Contact sheets share the same previews even if the delivery mark changes.
+    Watermark mark(preview ? Job{} : job, t.width, t.height);
+    if (mark.enabled())
+        result["watermark"] = mark.info();
     const string profile =
-        string(FORGE_REVISION) + (preview ? "|rgba|" : "|avc16|") + std::to_string(t.width) + "x" +
-        std::to_string(t.height) + "-" + std::to_string(t.fps) + "-" + std::to_string(t.spp) + "-" +
-        std::to_string(t.shutter) + (job.oidn.empty() ? "-guided" : "-cuda-" + hex(fileId(job.oidn)));
-    int pending = 0, selected = 0;
+        string(FORGE_REVISION) +
+        (preview     ? "|rgba|"
+         : job.nvenc ? "|nv12-h264-qp16|"
+                     : "|avc16|") +
+        std::to_string(t.width) + "x" + std::to_string(t.height) + "-" + std::to_string(t.fps) + "-" +
+        std::to_string(t.spp) + "-" + std::to_string(t.shutter) +
+        (job.oidn.empty() ? "-guided" : (job.shared ? "-shared-" : "-cuda-") + hex(fileId(job.oidn))) +
+        mark.key();
+    int pending = 0, selected = 0, hybridFrames = 0;
+    U64 sampleSteps = 0;
     std::vector<Work> work;
     std::unordered_set<string> seen;
     Bytes tmp;
@@ -407,6 +513,8 @@ Json execute(const Json& request, Job job) {
         Work row{&shot, {}, {}};
         Json picks = Json::array();
         for (int j : indices) {
+            if (shot.hybrid)
+                ++hybridFrames;
             string key = t.key(shot, j, profile);
             auto stem = hex(fingerprint(key.data(), key.size())) + "-" +
                         hex(~pngCrc(reinterpret_cast<const u8*>(key.data()), key.size(), ~0u));
@@ -416,6 +524,7 @@ Json execute(const Json& request, Job job) {
             if (seen.insert(stem).second && (!haveCache || !read(f, plan ? nullptr : &tmp))) {
                 row.pending.push_back(row.frames.size());
                 ++pending;
+                sampleSteps += t.samples(shot);
             }
             row.frames.push_back(std::move(f));
             ++selected;
@@ -430,7 +539,11 @@ Json execute(const Json& request, Job job) {
     }
     if (work.empty())
         throw runtime_error("No matching shots in range");
-    U64 samples = U64(pending) * t.width * t.height * t.spp;
+    U64 samples = sampleSteps * t.width * t.height;
+    if (hybridFrames)
+        result["hybrid_frames"] = hybridFrames;
+    if (!preview && job.nvenc)
+        result["encoder"] = "h264_nvenc";
     result["ok"] = true;
     result["frames"] = selected;
     result["new"] = pending;
@@ -463,18 +576,23 @@ Json execute(const Json& request, Job job) {
         Encoder::preflight();
     fs::create_directory(job.cache);
     Staging files(job.cache);
+    if (pending && mark.enabled())
+        mark.prepare(files.dir / "mark.rgba");
     if (job.charge)
         job.charge(samples);
     double trace = 0, post = 0;
     // Two .forge streams may share the same static mesh while supplying
     // different camera and actor poses. Keep the canonical asset path too.
-    std::map<std::pair<string,fs::path>,size_t> index;
+    std::map<std::pair<string, fs::path>, size_t> index;
     std::vector<std::vector<Draw>> batches;
     for (const auto& row : work) {
         if (row.pending.empty())
             continue;
         const auto& src = *row.shot->src;
-        auto found = index.emplace(std::make_pair(src.id, src.file), batches.size());
+        // Each batch owns one renderer. Keep cached diffuse transport local
+        // to hybrid shots, even when both modes share the very same asset.
+        auto route = src.id + (row.shot->fastFilm ? "|film" : row.shot->hybrid ? "|hybrid" : "|packed");
+        auto found = index.emplace(std::make_pair(route, src.file), batches.size());
         if (found.second)
             batches.emplace_back();
         auto& pendingFrames = batches[found.first->second];
@@ -482,11 +600,11 @@ Json execute(const Json& request, Job job) {
             pendingFrames.push_back({row.shot, &row.frames[i]});
     }
     for (const auto& batch : batches)
-        renderSource(t, batch, job, files, trace, post);
+        renderSource(t, batch, job, files, mark, trace, post);
     if (!job.chunks) {
         fs::path file = files.dir / (preview ? "strip.png" : "film.mp4");
         if (preview)
-            sheet(work, t, file, job.alternatives);
+            sheet(work, t, file, job.alternatives, job.inlineSheet);
         else {
             int start = work.front().shot->first + work.front().frames.front().index;
             Encoder mux(file, 0, 0, t.fps, job.audio, start, selected);
@@ -531,14 +649,17 @@ constexpr char help[] =
   plan      Estimate new work, no GL. Ranges count from zero, end excluded.
   scout     CPU check for near foreground geometry. No rendering.
   preview   Inspect up to five frames per shot in one numbered PNG.
-  film      Render missing frames and join the MP4. FFmpeg with libx264 required.
+  film      Render missing frames and join the MP4. FFmpeg with libx264 or --nvenc.
   Use - for stdin. Example of a two-second shot
   {"scene":"meridian","orbit":[0,80],"zoom":[1,1.3],"light":{"to":0.2,"last":12}}
   Or {"fps":60,"size":[1920,1080],"shots":[{"id":"dial","seconds":2},{"scene":"eclipse"}]}
-  Shot fields: id scene seconds|frames start speed ease orbit zoom roll focus lamp light ev track at trim reverse
+  Shot fields: id scene path seconds|frames start speed ease orbit zoom roll focus lamp light ev fstop track macro at trim reverse
+  macro     [x,y,scale,frame] picks a surface in the original frame and follows it. Defaults to 3x, frame 0.
   Tracks: number, [from,to] or {"from":1,"to":2,"last":12,"ease":"in"}
-  Quality: --draft, --cuda ABSOLUTE_OIDN_LIBRARY. Film: --cache-only, --audio FILE.
+  Quality: --draft, --cuda or --shared ABSOLUTE_OIDN_LIBRARY. Film: --nvenc, --cache-only, --audio FILE.
+  Film or plan: --watermark PNG [--corner tl|tr|bl|br]. Affects encoded film frames only.
   Optional controls: fps size spp shutter exposure. Use plan with identical render settings.
+  Set path:"film" for fast motion or "hybrid" for traced soft shadows. Default path:"packed".
 )";
 U64 natural(const string& s, U64 maximum) {
     U64 n = 0;
@@ -566,8 +687,9 @@ int command(const std::vector<string>& args) {
             for (size_t j = 2; j < args.size(); ++j) {
                 if (args[j] == "--help") {
                     std::cout
-                        << "forge agent|mcp [--root PROJECT] [--max-samples N] [--audio FILE] [--cuda "
-                           "ABSOLUTE_OIDN_LIBRARY]\n"
+                        << "forge agent|mcp [--root PROJECT] [--nvenc] [--max-samples N] [--audio FILE] "
+                           "[--cuda|--shared "
+                           "ABSOLUTE_OIDN_LIBRARY] [--watermark PNG] [--corner tl|tr|bl|br]\n"
                            "Use --schema for the JSON contract. Default budget 2000000 primary samples.\n"
                            "agent reads JSON lines, mcp serves one tool forge_film over stdio.\n"
                            R"({"project":{"scene":"meridian","seconds":2}})"
@@ -576,6 +698,10 @@ int command(const std::vector<string>& args) {
                     return 0;
                 }
                 auto opt = args[j];
+                if (opt == "--nvenc") {
+                    config.nvenc = true;
+                    continue;
+                }
                 if (++j >= args.size())
                     throw runtime_error("Missing value for " + opt);
                 if (opt == "--root")
@@ -584,13 +710,22 @@ int command(const std::vector<string>& args) {
                     config.budget = natural(args[j], UINT64_MAX);
                 else if (opt == "--audio")
                     config.audio = fs::u8path(args[j]);
-                else if (opt == "--cuda")
+                else if (opt == "--watermark" && config.watermark.empty() && !args[j].empty())
+                    config.watermark = fs::absolute(fs::u8path(args[j]));
+                else if (opt == "--corner" && config.corner.empty() && !args[j].empty())
+                    config.corner = args[j];
+                else if (opt == "--cuda" || opt == "--shared") {
+                    if (!config.oidn.empty())
+                        throw runtime_error("Choose one CUDA filter");
+                    config.shared = opt == "--shared";
                     config.oidn = fs::u8path(args[j]);
-                else
+                } else
                     throw runtime_error("Unknown server option " + opt);
             }
             if (!fs::is_directory(config.root))
                 throw runtime_error("Choose a project directory");
+            if (!config.corner.empty() && config.watermark.empty())
+                throw runtime_error("--corner requires --watermark");
             return stdioServer(config);
         }
         if (args.size() == 2 || args[2] == "--help") {
@@ -631,15 +766,24 @@ int command(const std::vector<string>& args) {
                 throw runtime_error("Duplicate option " + flag);
             if (flag == "--draft")
                 job.draft = true;
+            else if (flag == "--nvenc")
+                job.nvenc = true;
             else if (flag == "--out")
                 job.output = fs::absolute(fs::u8path(next()));
             else if (flag == "--only")
                 job.only = next();
             else if (flag == "--audio")
                 job.audio = fs::u8path(next());
-            else if (flag == "--cuda")
+            else if (flag == "--watermark" && (job.mode == "film" || job.mode == "plan"))
+                job.watermark = fs::absolute(fs::u8path(next()));
+            else if (flag == "--corner" && (job.mode == "film" || job.mode == "plan"))
+                job.corner = next();
+            else if (flag == "--cuda" || flag == "--shared") {
+                if (!job.oidn.empty())
+                    throw runtime_error("Choose one CUDA filter");
+                job.shared = flag == "--shared";
                 job.oidn = fs::u8path(next());
-            else if (flag == "--cache-only")
+            } else if (flag == "--cache-only")
                 job.chunks = true;
             else if (flag == "--max-samples") {
                 job.bounded = true;

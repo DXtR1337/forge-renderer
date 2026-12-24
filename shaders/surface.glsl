@@ -1,3 +1,19 @@
+#ifdef FILM_LOOK
+// x: ambient occlusion, y: contact shadows, z: skin, w: uniform haze kept.
+layout(location = 14) uniform vec4 filmLight;
+// Skin (type 4) under one lamp: a red-weighted wrap gives the warm band at
+// the terminator, and light that crosses thin tissue (ear, nose, the lit
+// side of a shadow) comes back red instead of grey.
+vec3 skinWrap(float nlm) {
+    vec3 w = mix(vec3(.32), vec3(.37, .31, .28), filmLight.z);
+    return .83 * max(vec3(nlm) + w, vec3(0.)) * (1.32 / (1. + w));
+}
+vec3 skinShadow(float visible) {
+    vec3 floor3 = mix(vec3(.14), vec3(.165, .125, .112), filmLight.z);
+    vec3 v = pow(vec3(clamp(visible, 0., 1.)), mix(vec3(1.), vec3(.84, 1., 1.07), filmLight.z));
+    return mix(floor3, vec3(1.), v);
+}
+#endif
 vec3 atmosphere(vec3 d) {
     vec3 c = mix(lens[5].rgb, lens[4].rgb, pow(sat(d.z * 1.72), .58));
     if (d.z < 0.)
@@ -68,16 +84,29 @@ Surf surface(vec3 p, vec3 d, Hit h, float cone, bool detail) {
     }
     if (m.maps.w >= 0.)
         emit += pow(texmap(m.maps.w, uv, lod).rgb, vec3(2.2)) * max(.001, m.surf.w);
+    if (m.surf.x == 9.) // a glow: only its emission counts
+        trans = 1.;
     if (trans >= .999)
         return Surf(albedo, n, g, emit, rough, metal, m.surf.x, trans);
     float type = m.surf.x;
     if (type == 2.) { // etched and brushed metal
+#ifdef EXPOSURE_CACHE
+        // Projected tool marks follow the mesh rather than the world.
+        float pitch = cone / max(.12, abs(dot(g,d)));
+        float wear = h.dyn ? 0. : (noise(p*7.8)-.5)*.18 + (noise(p*23.)-.5)*.11 + (noise(p*68.)-.5)*.033;
+        float mark = (noise(vec3(uv.y*52., 3.*cos(6.2831853*uv.x),3.*sin(6.2831853*uv.x))) - .5)
+                    * (1.-smoothstep(.15,.80,pitch * f.ratio * 52.));
+        albedo *= .976 + wear + .04 * mark;
+        rough = clamp(rough*(1.015 -.45*wear) + .036*mark,.09,.75);
+        n = normalize(n + basis(n)[0] * (.006 * mark));
+#else
         vec3 loc = p * vec3(142, 68, 124);
         float patina = noise(p * 7.8) * .58 + noise(p * 23.) * .31 + noise(loc) * .11;
         float brush = noise(p * vec3(11, 17, 574));
         albedo *= .71 + .51 * patina;
         rough = clamp(rough * (1.34 - .72 * patina) + .109 * (brush - .5), .09, .75);
         n = normalize(n + vec3(.018 * (noise(loc) - .5), 0, .028 * (brush - .5)));
+#endif
     } else if (type == 3.) { // dark glass
         trans = .82;
     } else if (type == 4.) { // warm skin
@@ -133,6 +162,37 @@ Surf surface(vec3 p, vec3 d, Hit h, float cone, bool detail) {
     }
     if (type == 11.)
         rough = mix(rough, .317, .72);
+#endif
+#if defined(MATERIAL_DETAIL) && defined(FILM_LOOK)
+    if (type == 11.) {
+        // Strands along the UV chart of a textured hair card or cap. The finest
+        // filaments fade before they can ring or shimmer at a distance.
+        if (detail && m.maps.x>=0.) {
+            vec2 e0=f.b-f.a,e1=f.c-f.a;
+            vec3 da=(t.b-t.p)*e1.y-(t.c-t.p)*e0.y;
+            float span=cone*f.ratio;
+            float broad=1.-smoothstep(.00088,.0046,span);
+            float fine=1.-smoothstep(.00022,.00097,span);
+            da-=n*dot(da,n);
+            if(dot(da,da)>1.e-14){
+                vec3 tangent=normalize(da)*sign(e0.x*e1.y-e0.y*e1.x);
+                float fil=uv.x+.0035*sin(26.0*uv.y+uv.x*10.)+.0006*cos(uv.y*82.+uv.x*47.);
+                float ramp=sin(784.*fil+.51*sin(19.*uv.y))*.62+.48*sin(1549.*fil);
+                float wool=sin(fil*3229.4+sin(fil*1789.4+3.1*uv.y))+.66*sin(fil*4914.7);
+                n=normalize(n+tangent*(.048*ramp*broad+.036*wool*fine));
+                float ash=.062*ramp*broad+.068*wool*fine;
+                albedo*=clamp(vec3(1.+ash)+vec3(.025,.01,-.014)*ramp*broad,.761,1.22);
+                rough=clamp(rough+.186*ash,.22,.52);
+            }
+        }
+    }
+    if(type==4. && detail && m.maps.x>=0.){
+        float fine=1.-smoothstep(.00027,.00126,cone*f.ratio);
+        float pore=noise(vec3(uv*658.,13.4))-.5;
+        float warmth=noise(vec3(uv*54.,35.2))-.5;
+        albedo*=vec3(1.)+warmth*vec3(.10,.024,.021)+fine*pore*.087;
+        rough=clamp(.507+.069*warmth+.13*fine*pore,.31,.627);
+    }
 #endif
     if (dot(n, d) > -.02)
         n = normalize(n + g * (.024 + dot(n, d)));
@@ -226,6 +286,17 @@ vec3 direct(vec3 p, vec3 v, Surf s, vec2 xi) {
         if (s.type == 4.)
             nlD = .83 * max(nlm + .32, 0.);
         vec3 df = (1. - s.metal) * s.albedo * (nlD / PI);
+#ifdef FILM_LOOK
+        if (s.type == 4.)
+            df = (1. - s.metal) * s.albedo * (skinWrap(nlm) / PI);
+        if (s.type == 4. && filmLight.z > 0.) {
+            float t = .30 * .30, t1 = clamp(t + .54 * radius / r, .02, 1.);
+            float dt = sq(1. + nh * nh * (t * t - 1.));
+            vec3 oil = fresnel(vec3(.028), lh) * ((t * t) / (PI * dt + .0000001) * sq(t / t1)) * snl /
+                       (4. * mix(nv, 1., t * .5) * mix(snl, 1., t * .5) + .00001);
+            sp = mix(sp, .72 * sp + .30 * oil, filmLight.z);
+        }
+#endif
 #ifdef MATERIAL_DETAIL
         // Charlie fabric sheen with Neubelt visibility for grazing light.
         if ((s.type == 10. || s.type == 11.) && nlD > .0) {
@@ -279,6 +350,10 @@ vec3 direct(vec3 p, vec3 v, Surf s, vec2 xi) {
 #ifdef TINTED_SHADOW
     if (!shade)
         chosen *= filterLight;
+#endif
+#ifdef FILM_LOOK
+    if (s.type == 4.)
+        return chosen * (total / max(ww, 1e-7)) * skinShadow(shade ? 0. : 1.);
 #endif
     return chosen * (total / max(ww, 1e-7)) * (shade ? (s.type == 4. ? .14 : .015) : 1.);
 }

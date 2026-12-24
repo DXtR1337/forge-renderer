@@ -11,6 +11,20 @@ Forge was developed for short camera moves, often with a large set and a smaller
 5. The GPU filter estimates variance from the second luminance moment. It filters demodulated color over increasing pixel distances with depth and normal rejection. Optional [Open Image Denoise](https://www.openimagedenoise.org/documentation.html) receives shutter-integrated guides. The central depth and circle of confusion are retained.
 6. A [finite check](../shaders/finite.glsl) runs before the glare mip chain. An invalid developed pixel fails the frame. Every render checks for invalid path samples. Use `--audit` to read back and validate the raw accumulation on the CPU as well. The display pass restores the central exposure, camera and lights, computes glare and applies a film curve.
 
+## The film path
+
+`--path film` replaces steps 3 to 6 above with a different trade.
+
+1. The [rasterizer](../shaders/raster.glsl) writes triangle, barycentrics and depth for each phase through its own point of the lens. No primary rays.
+2. [Diffuse light](../shaders/field.glsl) bounces once into a field of 12 × 12 × 8 cells with 128 paths each. It is baked again when lamps or the fixed set change. Horizon occlusion from the depth of the phase darkens it locally.
+3. [Lamps](../shaders/mapped.glsl) read depth cubes. Each face draws only the clusters of the tree that can touch it. A scene with glass traces shadow rays instead, because a depth map cannot hold the colour of a pane.
+4. [Reflections](../shaders/hybrid_trace.glsl) are traced for the central phase. Later phases take that answer if surface, direction and lamps still agree, and trace again if not.
+5. [Streaks](../shaders/smear.glsl) convolve the exposure with the motion over one gap between phases. Energy stays the same. The nearer surface decides, so still things in front stay clean.
+6. [The lens](../shaders/layers.glsl) files each phase as far, sharp, near or top, blurs the layers with their own circles and stacks them back to front.
+7. [Air](../shaders/air.glsl) adds single scattering along the central ray, with equi-angular samples around each lamp. [Skin](../shaders/skin.glsl) blurs demodulated light with two Gaussians per colour. The [print](../shaders/develop.glsl) comes last.
+
+Phase and sample patterns depend on the pixel and the absolute frame number only. A split render gives the same frames.
+
 ## Traversal choices
 
 `reference` computes child tokens while walking. `packed` precomputes them on the host. A leaf address occupies 24 bits. If its count will not fit in six bits, an extra record stores the full range. The full traversal stops when its stack is empty.
@@ -31,6 +45,8 @@ The main intersection uses a triangle test with an additional dominant-axis proj
 
 ## Reading
 
+- Jorge Jimenez and coauthors, *Practical Realtime Strategies for Accurate Indirect Occlusion*, 2016. The occlusion of the film path uses its arc integral.
+- Christopher Kulla and Marcos Fajardo, [Importance Sampling Techniques for Path Tracing in Participating Media](https://doi.org/10.1111/j.1467-8659.2012.03148.x). Equi-angular samples for the air.
 - Sven Woop, Carsten Benthin and Ingo Wald, [Watertight Ray/Triangle Intersection](https://jcgt.org/published/0002/01/05/). The projection in the edge retest follows the dominant-axis idea.
 - Eric Heitz, [Sampling the GGX Distribution of Visible Normals](https://jcgt.org/published/0007/04/01/). See the half-vector sampler in [surface.glsl](../shaders/surface.glsl).
 - Tom Duff and coauthors, [Building an Orthonormal Basis, Revisited](https://jcgt.org/published/0006/01/01/). Forge builds a local frame for scattering and light samples.

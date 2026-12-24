@@ -93,7 +93,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", help="a new .forge file, or - for stdout")
     parser.add_argument("--frames", type=int, default=1)
-    parser.add_argument("--shutter", type=int, choices=(1, 3, 5, 7, 9), default=1)
+    parser.add_argument("--shutter", type=int, choices=range(1, 16, 2), default=1)
     args = parser.parse_args()
     if args.frames < 1:
         parser.error("--frames must be positive")

@@ -174,7 +174,7 @@ void Hierarchy::pack(const Mesh& mesh, const std::vector<Material>& materials) {
     std::array<u32, 8192> visibility{};
     for (size_t i = 0; i < materials.size(); ++i) {
         auto& m = materials[i];
-        if (m.maps[0] >= 0 && m.cutoff > .001f)
+        if ((m.maps[0] >= 0 && m.cutoff > .001f) || m.kind == 9)
             visibility[i] |= 0x80000000u;
         if (m.kind == 3 || m.kind == 7)
             visibility[i] |= 0x40000000u;
@@ -193,6 +193,28 @@ void Hierarchy::pack(const Mesh& mesh, const std::vector<Material>& materials) {
         float ratio = sqrtf((du * du + dv * dv + su * su + sv * sv) / max(1e-12f, square(e) + square(d)));
         attrib[i] = {a.u, a.v, b.u, b.v, c.u, c.v, f.m, ratio};
     }
+}
+
+void Hierarchy::rasterOnly(const Mesh& mesh, const std::vector<Material>& materials) {
+    validateMesh(mesh, materials.size());
+    // Keep file order. Do not touch padding vertices without a face.
+    if (encoded || nodes.size() != 1 || refs.size() != mesh.faces.size()) {
+        refs.resize(mesh.faces.size());
+        for (size_t j = 0; j < refs.size(); ++j)
+            refs[j].idx = int(j);
+    }
+    encoded = false;
+    maxDepth = 0;
+    pack(mesh, materials);
+    Bounds b;
+    for (const auto& t : triangles) {
+        b.add(t.a);
+        b.add(t.b);
+        b.add(t.c);
+    }
+    if (triangles.empty())
+        b.lo = b.hi = V{1.e8f, 1.e8f, 1.e8f};
+    nodes.assign(1, Node{b.lo, 0, b.hi, 0});
 }
 
 bool Hierarchy::refit(const Mesh& mesh, const std::vector<Material>& materials, bool packed) {

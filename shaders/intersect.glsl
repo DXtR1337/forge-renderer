@@ -143,7 +143,7 @@ bool walk(vec3 o, vec3 d, bool dynamic, bool shadow, inout Hit h) {
                             Data tag = dynamic ? data1[a] : data0[a];
                             Material mask = mat[tag.id & 8191u];
                             vec2 uv = tag.a * (1. - u - v) + tag.b * u + tag.c * v;
-                            if (texmap(mask.maps.x, uv, -3.).a < mask.surf.y)
+                            if (mask.surf.x == 9. || texmap(mask.maps.x, uv, -3.).a < mask.surf.y)
                                 continue;
                         }
 #endif

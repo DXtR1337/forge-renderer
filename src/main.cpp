@@ -1,4 +1,7 @@
 #include "renderer.hpp"
+#include "video_pipe.hpp"
+#include <csignal>
+#include <memory>
 #include "negative.hpp"
 #include "gl.hpp"
 #include "image.hpp"
@@ -23,21 +26,21 @@ namespace fs = std::filesystem;
 using std::runtime_error;
 using std::string;
 namespace {
-const char* usage = R"(Forge 0.1.0   |   C++ / OpenGL cinematic renderer
+const char* usage = R"(Forge 0.2.0   |   C++ / OpenGL cinematic renderer
 
   forge agent|mcp [--root DIR] [--max-samples N]
   forge film --example
   forge plan|scout|preview|film MOVIE.json [--draft] [--max-samples N]
   forge info
   forge check [--shaders DIR]
-  forge render [--scene meridian|eclipse | --obj FILE | --input FILE] [options]
+  forge render [--scene keeper|chronometer|meridian|eclipse | --obj FILE | --input FILE] [options]
   forge export --input STAGE.png --out motion.glb
-  forge export [--scene meridian|eclipse | --obj FILE | --input FILE] --out FILE [options]
+  forge export [--scene keeper|chronometer|meridian|eclipse | --obj FILE | --input FILE] --out FILE [options]
 
 Scene and motion
   --width N --height N    Pixel dimensions (default 960 by 540)
-  --spp N                  Paths per pixel, 1..4096 (default 16)
-  --shutter N              Temporal phases, odd 1..9, at most spp (default 1)
+  --spp N                  Paths per pixel, 1..4096 (default 16, film and hybrid: phases, at least 5)
+  --shutter N              Temporal phases, odd 1..15, at most spp (default 1)
   --exposure N             Fraction of one frame, 0..1 (default 0.5)
   --frames N --start N     Frame count and first frame index (default 1 and 0)
   --fps N                  Time base of procedural animation (default 24)
@@ -48,23 +51,40 @@ Scene and motion
   --effect none|horizon|embers|jet  Volume or lens effect for a scene stream
 
 Rendering
-  --path reference|packed|tiles    Traversal mode (default packed)
+  --path reference|packed|tiles|hybrid    Hybrid uses raster visibility and cached diffuse light
+  --path film              Raster motion, exposure-local reuse and the film look below
+  --path hybrid-a          Cached diffuse light and shadow maps
+  --path hybrid-b          As above with selective reflections and refraction
+  --path hybrid            Selective glossy transport and traced soft shadows
+  --path probe             Control with primary and shadow rays and cached diffuse light
   --tile 2|4|8             Primary-ray tile edge, for tiles only (default 4)
   --batch N|auto           Samples per compute dispatch, 1..16 or bounded auto (default 1)
-  --upload driver|ring     Dynamic buffers or three persistent slots (default driver)
+  --upload driver|ring     Dynamic buffers or persistent slots (default driver, ring for film)
   --flush phase            Flush once per phase instead of after every strip
   --builder auto|scalar|avx2 Choose the CPU tree builder (default auto)
-  --refit                  Refit the moving BVH within each frame (render only)
+  --refit                  Refit the moving BVH within each frame (render only, always on for film)
+  --motion-window N        Hybrid only. Refit across frames with guarded keys every N (2..64)
+  --pose-ahead             Hybrid only. Prepare the next central pose during post
+  --pipe-nv12              Send centred limited BT.709 NV12 via --out - instead of RGBA
+  --pipe-p010              The same in ten bits, without an 8-bit stage in between
   --static-hub             Build Meridian's stationary hub once (render only)
   --local-stack            Profile the older per-call BVH stack in packed modes
   --rows N                 Dispatch height, multiple of 8 or 0 for automatic
-  --filter guided|off|oidn|cuda    Denoising pass (default guided)
+  --filter guided|off|oidn|cuda|shared   Denoising (shared uses NVIDIA OpenGL/CUDA interop)
   --oidn-lib FILE          Absolute path to a trusted OIDN 2 library
   --sequence               Stratify the first material choice
   --no-detail              Disable optional wet surface and textile detail
   --quick-edges            Skip the slower edge retest (may miss seams)
   --shaders DIR            Override the built-in shader set
   --audit                  Also read back and validate HDR signal on CPU
+
+Film look, for --path film (docs/film-look.md describes each one)
+  --look film|classic      The film chain or the plain one of the path tracer (default film)
+  --film KEY=N[,KEY=N]     Set single controls, 0 turns one off. Keys and defaults:
+                           ao 1, contact 1, air .25, haze .36, anisotropy .45, reach 40,
+                           skin 1, cream 1, cat 1, core 1, smear 1, print 1, halation 1,
+                           flare 1, grain 1, mist .5, vignette 1, aberration 1
+  --strict-reuse           Compare lamps exactly inside an exposure, no flicker tolerance
 
 Output
   --out FILE               PNG or raw .rgba, '-' for packed RGBA8 stdout
@@ -135,7 +155,7 @@ Command parse(const std::vector<string>& args) {
         else if (key == "--up")
             c.up = value();
         else if (key == "--shutter")
-            o.shutter = number(1, 9);
+            o.shutter = number(1, 15);
         else if (key == "--frames")
             o.frames = number(1, 1000000);
         else if (key == "--start")
@@ -190,7 +210,9 @@ Command parse(const std::vector<string>& args) {
             const string& builder = value();
             if (builder != "auto" && builder != "scalar" && builder != "avx2")
                 throw runtime_error("Expected --builder auto, scalar or avx2");
-            o.builder = chooseBuilder(builder=="scalar"?Builder::Scalar:builder=="avx2"?Builder::Avx2:Builder::Auto);
+            o.builder = chooseBuilder(builder == "scalar" ? Builder::Scalar
+                                      : builder == "avx2" ? Builder::Avx2
+                                                          : Builder::Auto);
         } else if (key == "--flush") {
             if (value() != "phase")
                 throw runtime_error("Expected --flush phase");
@@ -223,6 +245,15 @@ Command parse(const std::vector<string>& args) {
             c.json = fs::u8path(value());
         else if (key == "--refit")
             o.refit = true;
+        else if (key == "--motion-window") {
+            o.motionWindow = number(2, 64);
+            o.refit = true;
+        } else if (key == "--pose-ahead")
+            o.poseAhead = true;
+        else if (key == "--pipe-nv12")
+            o.nv12 = true;
+        else if (key == "--pipe-p010")
+            o.p010 = true;
         else if (key == "--static-hub")
             c.staticHub = true;
         else if (key == "--discard")
@@ -237,6 +268,15 @@ Command parse(const std::vector<string>& args) {
             o.localStack = true;
         else if (key == "--count-rays")
             o.countRays = true;
+        else if (key == "--strict-reuse")
+            o.strictReuse = true;
+        else if (key == "--look") {
+            const string v = value();
+            if (v != "film" && v != "classic")
+                throw runtime_error("Expected --look film or classic");
+            o.classic = v == "classic";
+        } else if (key == "--film")
+            parseLook(value(), o.look);
         else if (key == "--audit")
             o.audit = true;
         else
@@ -250,15 +290,27 @@ Command parse(const std::vector<string>& args) {
         throw runtime_error("Lamp masks overlap");
     if (c.staticHub && (c.action != "render" || c.scene != "meridian" || !c.input.empty() || !c.obj.empty()))
         throw runtime_error("--static-hub requires rendering the built-in Meridian scene");
+    o.profileSteps = !c.json.empty();
     if (o.countRays && c.json.empty())
         throw runtime_error("--count-rays requires --stats-json");
     if (o.refit && c.action != "render")
         throw runtime_error("--refit requires render");
+    const bool video = o.nv12 || o.p010;
+    if ((o.poseAhead || video) && c.action != "render")
+        throw runtime_error("Video options require render");
+    if (o.nv12 && o.p010)
+        throw runtime_error("Choose --pipe-nv12 or --pipe-p010");
+    if (video && (c.out != "-" || !c.negative.empty() || !c.pfm.empty() || !c.sums.empty() || o.audit ||
+                  o.width % 4 || o.height % 2))
+        throw runtime_error(
+            "Piped video requires --out -, width divisible by 4, even height and no extra image outputs");
+    if (o.poseAhead && c.input == "-")
+        throw runtime_error("--pose-ahead needs an independent file or built-in scene");
     if (c.action == "check" || c.action == "info")
         return c;
     if (int(!c.input.empty()) + int(!c.obj.empty()) + int(c.sceneFlag) > 1)
         throw runtime_error("Choose only one scene source");
-    if (c.scene != "meridian" && c.scene != "eclipse")
+    if (c.scene != "meridian" && c.scene != "eclipse" && c.scene != "chronometer" && c.scene != "keeper")
         throw runtime_error("Unknown scene " + c.scene);
     if (c.up != "y" && c.up != "z")
         throw runtime_error("Expected y or z for --up");
@@ -270,13 +322,36 @@ Command parse(const std::vector<string>& args) {
         throw runtime_error("Choose --tile 2, 4 or 8");
     if (o.width * o.height > 33554432)
         throw runtime_error("Maximum frame size is 33554432 pixels");
+    if (c.mode == "film" || c.mode == "hybrid" || c.mode == "hybrid-a" || c.mode == "hybrid-b" ||
+        c.mode == "probe") {
+        o.path = c.mode == "film"       ? Path::Film
+                 : c.mode == "probe"    ? Path::Probe
+                 : c.mode == "hybrid-a" ? Path::Mapped
+                 : c.mode == "hybrid-b" ? Path::Gloss
+                                        : Path::Hybrid;
+        if (!seen.count("--spp"))
+            o.spp = std::max(5, o.shutter);
+        if (!c.negative.empty())
+            throw runtime_error("--negative requires path tracing, use --path packed");
+    }
+    // Shutter streaks follow each triangle from phase to phase. That takes the
+    // earlier mesh still in the ring and the same order of triangles in both.
+    if (o.path == Path::Film && !seen.count("--upload"))
+        o.ring = true;
+    if (o.path == Path::Film && c.action == "render")
+        o.refit = true;
+    for (auto key : {"--look", "--film", "--strict-reuse"})
+        if (o.path != Path::Film && seen.count(key))
+            throw runtime_error(string(key) + " requires --path film");
     if (o.shutter % 2 == 0 || o.shutter > o.spp)
         throw runtime_error("Use an odd shutter count no greater than spp");
+    if ((o.motionWindow || o.poseAhead) && !isRaster(o.path))
+        throw runtime_error("Motion window and pose prefetch require a hybrid path");
     if (c.mode == "reference")
         o.path = Path::Reference;
     else if (c.mode == "tiles")
         o.path = Path::Tiles;
-    else if (c.mode != "packed")
+    else if (c.mode != "packed" && !isRaster(o.path) && o.path != Path::Probe)
         throw runtime_error("Unknown path " + c.mode);
     if (o.localStack && o.path == Path::Reference)
         throw runtime_error("The reference path already uses a local stack");
@@ -288,13 +363,15 @@ Command parse(const std::vector<string>& args) {
         o.denoise = Denoise::OidnCpu;
     else if (c.filter == "cuda")
         o.denoise = Denoise::OidnCuda;
+    else if (c.filter == "shared")
+        o.denoise = Denoise::OidnShared;
     else if (c.filter != "guided")
         throw runtime_error("Unknown filter " + c.filter);
-    bool oidn = c.filter == "oidn" || c.filter == "cuda";
+    bool oidn = c.filter == "oidn" || c.filter == "cuda" || c.filter == "shared";
     if (oidn && (!o.oidn.is_absolute() || !fs::is_regular_file(o.oidn)))
         throw runtime_error("Provide --oidn-lib with an absolute path to the OIDN 2 library");
     if (!oidn && !o.oidn.empty())
-        throw runtime_error("Choose --filter oidn or --filter cuda to use OIDN");
+        throw runtime_error("Choose --filter oidn, cuda or shared to use OIDN");
     if (!c.effect.empty() && c.input.empty())
         throw runtime_error("--effect requires --input");
     if (c.scene == "eclipse" || c.effect == "horizon")
@@ -325,6 +402,8 @@ Command parse(const std::vector<string>& args) {
             throw runtime_error("Expected .fneg extension");
         if (!c.negative.empty() && (o.effect == Effect::Embers || o.effect == Effect::Jet))
             throw runtime_error("--negative does not support jet or embers");
+        if (!c.negative.empty() && o.shutter > 9)
+            throw runtime_error("--negative takes at most nine shutter phases");
         if (!c.json.empty() && c.json.extension() != ".json")
             throw runtime_error("Expected .json extension");
     }
@@ -382,10 +461,15 @@ class Report {
     std::ofstream out;
     int count = 0;
     bool closed = false;
+    VideoPipe::Stats delivered{};
     void finish(bool complete) {
         if (!out.is_open() || closed)
             return;
-        out << "\n],\"written\":" << count << ",\"complete\":" << (complete ? "true" : "false") << "}\n";
+        out << "\n]";
+        if (delivered.frames)
+            out << ",\"video_bytes\":" << delivered.bytes << ",\"video_frames\":" << delivered.frames
+                << ",\"video_write_ms\":" << delivered.writeMs;
+        out << ",\"written\":" << count << ",\"complete\":" << (complete ? "true" : "false") << "}\n";
         closed = true;
         out.close();
     }
@@ -404,11 +488,18 @@ class Report {
             << ",\"tile\":" << (o.path == Path::Tiles ? o.tile : 0) << ",\"filter\":" << jsonText(c.filter)
             << ",\"upload\":\"" << (o.ring ? "ring" : "driver") << "\",\"flush\":\""
             << (o.phaseFlush ? "phase" : "default") << "\",\"refit\":" << (o.refit ? "true" : "false")
-            << ",\"builder\":" << jsonText(chooseBuilder(o.builder)==Builder::Avx2?"avx2":"scalar")
+            << ",\"builder\":" << jsonText(chooseBuilder(o.builder) == Builder::Avx2 ? "avx2" : "scalar")
             << ",\"negative\":" << (o.capture ? "true" : "false")
             << ",\"instrumented\":" << (o.countRays ? "true" : "false")
-            << ",\"static_hub\":" << (c.staticHub ? "true" : "false") << ",\"frames\":[";
+            << ",\"static_hub\":" << (c.staticHub ? "true" : "false");
+        if (o.motionWindow || o.poseAhead || o.nv12 || o.p010)
+            out << ",\"motion_window\":" << o.motionWindow
+                << ",\"pose_ahead\":" << (o.poseAhead ? "true" : "false")
+                << ",\"pipe_nv12\":" << (o.nv12 ? "true" : "false")
+                << ",\"pipe_p010\":" << (o.p010 ? "true" : "false");
+        out << ",\"frames\":[";
     }
+    void pipeSummary(VideoPipe::Stats v) { delivered = v; }
     void frame(const Result& r, double writeMs) {
         if (!out.is_open())
             return;
@@ -420,13 +511,32 @@ class Report {
             << ",\"cpu_pose_ms\":" << r.cpuMs << ",\"cpu_build_ms\":" << r.buildMs
             << ",\"upload_ms\":" << r.uploadMs << ",\"waits\":" << r.waits
             << ",\"queue_checks\":" << r.queueChecks << ",\"queue_waits\":" << r.queueWaits
-            << ",\"queue_throttle_ms\":" << r.throttleMs
-            << ",\"fence_wait_ms\":" << r.fenceMs << ",\"gpu_trace_ms\":" << r.rayMs
-            << ",\"gpu_post_ms\":" << r.postMs << ",\"readback_ms\":" << r.readMs
-            << ",\"frame_ms\":" << r.elapsedMs << ",\"write_ms\":" << writeMs;
-        if (r.rays.totals[0]) {
-            constexpr const char* labels[] = {"primary", "continuation", "shadow", "occluded",
-                "static_walks", "moving_walks", "boxes", "triangles", "surfaces", "lamps", "weighted_lamps"};
+            << ",\"queue_throttle_ms\":" << r.throttleMs << ",\"fence_wait_ms\":" << r.fenceMs
+            << ",\"gpu_trace_ms\":" << r.rayMs << ",\"gpu_post_ms\":" << r.postMs
+            << ",\"readback_ms\":" << r.readMs << ",\"frame_ms\":" << r.elapsedMs
+            << ",\"write_ms\":" << writeMs;
+        if (r.downloadMs >= 0.)
+            out << ",\"gpu_filter_ms\":" << r.filterMs << ",\"gpu_grade_ms\":" << r.gradeMs
+                << ",\"gpu_conversion_ms\":" << r.convertMs << ",\"download_ms\":" << r.downloadMs;
+        if (r.rasterPasses || r.pipeWaitMs)
+            out << ",\"center_refit\":" << (r.reusing ? "true" : "false")
+                << ",\"cost_rebuild\":" << (r.rejected ? "true" : "false")
+                << ",\"raster_only\":" << (r.rasterOnly ? "true" : "false") << ",\"cost_ratio\":" << r.ratio
+                << ",\"pose_wait_ms\":" << r.prepWaitMs << ",\"sink_wait_ms\":" << r.pipeWaitMs
+                << ",\"read_bytes\":" << r.deliveryBytes;
+        if (r.usedField)
+            out << ",\"raster_passes\":" << r.rasterPasses << ",\"field_bakes\":" << r.bakes
+                << ",\"field_paths\":" << r.probePaths << ",\"gpu_field_ms\":" << r.bakeMs;
+        if (r.rasterPasses)
+            out << ",\"map_faces\":" << r.mapFaces << ",\"gpu_visibility_ms\":" << r.rasterMs
+                << ",\"gpu_material_ms\":" << r.surfaceMs << ",\"gpu_maps_ms\":" << r.mapMs
+                << ",\"gpu_direct_ms\":" << r.directMs << ",\"gpu_diffuse_ms\":" << r.diffuseMs
+                << ",\"gpu_reflection_ms\":" << r.reflectionMs << ",\"gpu_resolve_ms\":" << r.resolveMs
+                << ",\"gpu_aperture_ms\":" << r.lensMs << ",\"gpu_air_ms\":" << r.airMs;
+        if (r.instrumented) {
+            constexpr const char* labels[] = {"primary",      "continuation", "shadow",        "occluded",
+                                              "static_walks", "moving_walks", "boxes",         "triangles",
+                                              "surfaces",     "lamps",        "weighted_lamps"};
             out << ",\"rays\":{\"peak_stack\":" << r.rays.stackPeak;
             for (size_t i = 0; i < r.rays.totals.size(); ++i)
                 out << ",\"" << labels[i] << "\":" << r.rays.totals[i];
@@ -451,7 +561,7 @@ int run(const std::vector<string>& args) {
         return 0;
     }
     if (args[1] == "--version") {
-        std::cout << "Forge 0.1.0\n";
+        std::cout << "Forge 0.2.0\n";
         return 0;
     }
     if (args[1] == "mcp" || args[1] == "agent")
@@ -477,8 +587,8 @@ int run(const std::vector<string>& args) {
 #endif
     World world;
     const auto ext = c.input.extension().u8string();
-    const bool photo = ext.size() == 4 && ext[0] == '.' && (ext[1] | 32) == 'p' &&
-                       (ext[2] | 32) == 'n' && (ext[3] | 32) == 'g';
+    const bool photo = ext.size() == 4 && ext[0] == '.' && (ext[1] | 32) == 'p' && (ext[2] | 32) == 'n' &&
+                       (ext[3] | 32) == 'g';
     if (photo) {
         if (o.frames != 1)
             throw runtime_error("A Stage PNG contains one exposure");
@@ -486,6 +596,8 @@ int run(const std::vector<string>& args) {
         if (c.given.count("--shutter") && o.shutter != shot.shutter)
             throw runtime_error("Shutter count differs from the embedded scene");
         o.shutter = shot.shutter;
+        if ((isRaster(o.path) || o.path == Path::Probe) && !c.given.count("--spp"))
+            o.spp = std::max(o.spp, o.shutter);
         if (o.spp < o.shutter)
             throw runtime_error("Need at least one sample for each shutter phase");
         if (!c.given.count("--start"))
@@ -528,7 +640,11 @@ int run(const std::vector<string>& args) {
             throw runtime_error("Cannot open OBJ");
         world = studio(readObj(input, c.up == "y"));
     } else if (!photo)
-        world = c.scene == "eclipse" ? eclipse() : c.staticHub ? meridianStaticHub() : meridian();
+        world = c.scene == "eclipse"       ? eclipse()
+                : c.scene == "chronometer" ? chronometer()
+                : c.scene == "keeper"      ? keeper()
+                : c.staticHub              ? meridianStaticHub()
+                                           : meridian();
     reframe(world, c.orbit, c.distance);
     if (c.action == "export") {
         if (c.out.extension() == ".glb") {
@@ -573,14 +689,28 @@ int run(const std::vector<string>& args) {
     if (o.spp % o.shutter != 0)
         std::cerr << "Note: shutter phases get unequal sample counts. For equal weights, use a multiple of "
                   << o.shutter << " spp.\n";
+    if (o.path == Path::Film && c.filter != "guided" && !o.classic)
+        std::cerr << "Note: with --filter " << c.filter << " the film path leaves out light below the skin"
+                  << (c.filter == "off" ? ".\n" : " and blurs with the plain lens.\n");
+    std::unique_ptr<VideoPipe> pipe;
+    if (o.nv12 || o.p010) {
+#ifdef SIGPIPE
+        std::signal(SIGPIPE, SIG_IGN);
+#endif
+        std::cin.tie(nullptr);
+        std::cerr.tie(nullptr);
+        pipe = std::make_unique<VideoPipe>(o.videoBytes());
+        o.videoSink = [&](std::vector<u8>& frame) { pipe->put(frame); };
+    }
     render(world, o, !c.pfm.empty() || !c.sums.empty() || o.audit, [&](const Result& r) {
         auto t = std::chrono::steady_clock::now();
-        save(framePath(c.out, r.index, o.frames), [&](std::ostream& out) {
-            if (c.out.extension() == ".png")
-                writePng(out, o.width, o.height, r.rgba);
-            else
-                writeRgba(out, r.rgba);
-        });
+        if (!pipe)
+            save(framePath(c.out, r.index, o.frames), [&](std::ostream& out) {
+                if (c.out.extension() == ".png")
+                    writePng(out, o.width, o.height, r.rgba);
+                else
+                    writeRgba(out, r.rgba);
+            });
         save(framePath(c.pfm, r.index, o.frames),
              [&](std::ostream& out) { writePfm(out, o.width, o.height, r.accum, o.spp); });
         save(framePath(c.sums, r.index, o.frames), [&](std::ostream& out) { writeFloat(out, r.accum); });
@@ -603,6 +733,12 @@ int run(const std::vector<string>& args) {
                   << " ms | post " << r.postMs << " ms | ready " << r.elapsedMs << " ms | write " << writeMs
                   << " ms\n";
     });
+    if (pipe) {
+        auto delivered = pipe->finish();
+        if (delivered.frames != o.frames || delivered.bytes != std::uint64_t(o.frames) * o.videoBytes())
+            throw runtime_error("Incomplete video output");
+        report.pipeSummary(delivered);
+    }
     report.close();
     return 0;
 }

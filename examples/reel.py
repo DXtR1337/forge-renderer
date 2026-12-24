@@ -139,7 +139,7 @@ def main():
     parser.add_argument("--width", type=int, default=1920)
     parser.add_argument("--height", type=int, default=1080)
     parser.add_argument("--spp", type=int, default=48)
-    parser.add_argument("--shutter", type=int, default=3, choices=(1, 3, 5, 7, 9))
+    parser.add_argument("--shutter", type=int, default=3, choices=range(1, 16, 2))
     parser.add_argument("--start", type=int, default=0)
     parser.add_argument("--frames", type=int)
     parser.add_argument("--filter", choices=("guided", "off", "oidn", "cuda"), default="guided")

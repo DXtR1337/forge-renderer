@@ -125,14 +125,14 @@ void placement(Shot& s, const Json& item, int duration, Curve::Shape shape) {
             auto& field = split[i ? "y" : "x"];
             if (at.type == Json::Object) {
                 field = at;
-                field["to"] = xy(at.at("to"),i);
+                field["to"] = xy(at.at("to"), i);
                 if (at.has("from"))
-                    field["from"] = xy(at.at("from"),i);
+                    field["from"] = xy(at.at("from"), i);
             } else if (at.type == Json::List && at.list.size() == 2 && at.list[0].type == Json::List) {
                 field = Json::array();
-                field.list = {xy(at.list[0],i),xy(at.list[1],i)};
+                field.list = {xy(at.list[0], i), xy(at.list[1], i)};
             } else
-                field = xy(at,i);
+                field = xy(at, i);
         }
     }
     s.u = curve(split, "x", .5, 0, 1, duration, shape);
@@ -151,14 +151,15 @@ string stageId(const Exposure& shot) {
 
 std::shared_ptr<Source> probe(const string& value, const fs::path& root) {
     auto s = std::make_shared<Source>();
-    if (value == "meridian" || value == "eclipse") {
+    if (value == "meridian" || value == "chronometer" || value == "eclipse" || value == "keeper") {
         s->kind = s->id = value;
         s->lights = 6;
         return s;
     }
     auto ext = fs::u8path(value).extension().u8string();
     if (ext != ".png" && ext != ".obj" && ext != ".forge")
-        throw runtime_error("scene must be meridian, eclipse, a Stage PNG, OBJ or .forge");
+        throw runtime_error(
+            "scene must be meridian, chronometer, eclipse, keeper, a Stage PNG, OBJ or .forge");
     s->file = localAsset(root, value);
     s->kind = ext;
     if (ext == ".forge") {
@@ -222,15 +223,23 @@ Timeline::Timeline(const Json& input, const Job& job) {
         throw runtime_error("Expected a shot object or {shots:[...]}");
     std::vector<Json> single;
     const auto* rows = &single;
+    string defaultPath = "packed";
+    auto verifyPath = [](const string& path) {
+        if (path != "packed" && path != "hybrid" && path != "film")
+            throw runtime_error("Use path packed, hybrid or film");
+    };
     if (input.has("shots")) {
-        input.only("film", {"fps", "size", "spp", "shutter", "exposure", "shots"});
+        input.only("film", {"fps", "size", "spp", "shutter", "exposure", "path", "shots"});
+        defaultPath = input.get("path", defaultPath);
+        verifyPath(defaultPath);
+        explicitSpp = input.has("spp");
         const auto& a = input.at("shots");
         if (a.type != Json::List)
             throw runtime_error("shots must be an array");
         rows = &a.list;
         fps = input.getInt("fps", fps, 1, 120);
         spp = input.getInt("spp", spp, 1, 4096);
-        shutter = input.getInt("shutter", spp >= 3 ? 3 : 1, 1, 9);
+        shutter = input.getInt("shutter", spp >= 3 ? 3 : 1, 1, 15);
         if (shutter > spp || !(shutter & 1))
             throw runtime_error("shutter must be odd and no greater than spp");
         if (input.has("exposure"))
@@ -248,16 +257,22 @@ Timeline::Timeline(const Json& input, const Job& job) {
         single.push_back(input);
     if (rows->empty() || rows->size() > 1024)
         throw runtime_error("Provide 1 to 1024 shots");
+    const float pickAspect = float(height) / float(width);
     if (job.mode == "preview" || job.draft)
-        shrink(job.mode == "preview");
+        shrink(job.mode == "preview", job.nvenc ? 4 : 2); // the hardware encoder takes steps of four
     std::set<string> names;
     std::map<string, std::shared_ptr<Source>> sources;
     for (const auto& item : *rows) {
         Shot s;
         const string row = "shots[" + std::to_string(shots.size()) + "]";
         try {
-            item.only(row, {"id", "scene", "seconds", "frames", "start", "speed", "ease", "orbit", "zoom",
-                            "roll", "light", "lamp", "ev", "focus", "track", "at", "trim", "reverse"});
+            item.only(row, {"id",    "scene", "seconds", "frames", "start", "speed",   "ease",
+                            "orbit", "zoom",  "roll",    "light",  "lamp",  "ev",      "focus",
+                            "fstop", "track", "macro",   "at",     "trim",  "reverse", "path"});
+            string path = item.get("path", defaultPath);
+            verifyPath(path);
+            s.fastFilm = path == "film";
+            s.hybrid = path == "hybrid" || s.fastFilm;
             s.name = item.get("id", std::to_string(shots.size() + 1));
             if (s.name.empty() || s.name.size() > 64 || !names.insert(s.name).second)
                 throw runtime_error("Give each shot a unique id of 1 to 64 bytes");
@@ -306,9 +321,15 @@ Timeline::Timeline(const Json& input, const Job& job) {
                     throw runtime_error("lamp selects a light track in a lit scene");
                 s.lamp = item.at("lamp").integer("lamp", 0, s.src->lights - 1);
             }
+            if (item.has("macro")) {
+                if (item.has("track"))
+                    throw runtime_error("Use macro or track, not both");
+                pick(s, item.at("macro"), duration, pickAspect);
+            }
             if (item.has("track")) {
                 auto& target = item.at("track");
-                if (target.type == Json::Text && target.str == "core" && value == "meridian")
+                if (target.type == Json::Text && target.str == "core" &&
+                    (value == "meridian" || value == "chronometer"))
                     s.track = 4;
                 else if (target.type == Json::Text && target.str == "core" && value == "eclipse")
                     s.track = -2;
@@ -331,6 +352,10 @@ Timeline::Timeline(const Json& input, const Job& job) {
             s.ev = curve(item, "ev", 0., -16., 16., duration, shape);
             s.light = curve(item, "light", 1., 0., 128., duration, shape);
             s.focus = curve(item, "focus", 1., .05, 32., duration, shape);
+            // Zero means preserve the authored aperture. An explicit f-number
+            // sets the physical pupil *after* applying any macro magnification.
+            if (item.has("fstop"))
+                s.fstop = curve(item, "fstop", 2.8, .25, 128., duration, shape);
             shots.push_back(s);
         } catch (const std::exception& e) {
             throw runtime_error(row + " " + e.what());
@@ -338,10 +363,10 @@ Timeline::Timeline(const Json& input, const Job& job) {
     }
 }
 
-void Timeline::shrink(bool preview) {
+void Timeline::shrink(bool preview, int step) {
     int longest = preview ? 320 : 512;
     double scale = std::min(1., longest / double(std::max(width, height)));
-    width = std::max(2, 2 * int(std::round(width * scale / 2)));
+    width = std::max(step, step * int(std::round(width * scale / step)));
     height = std::max(2, 2 * int(std::round(height * scale / 2)));
     spp = std::min(spp, preview ? 3 : 6);
     shutter = std::min(shutter, spp >= 3 && !preview ? 3 : 1);
@@ -356,12 +381,16 @@ Sample Shot::sample(double frame, int fps) const {
             ev.at(frame),
             power,
             focus.at(frame),
+            fstop.at(frame),
             power == 1.f ? -1 : lamp,
-            track, point, u.at(frame), v.at(frame)};
+            track,
+            point,
+            u.at(frame),
+            v.at(frame)};
 }
 V Sample::subject(const Stage& stage) const {
     auto& r = stage.rows;
-    if (track == -3)
+    if (track == -3 || track == -4)
         return point;
     if (track == -2)
         return r[13].xyz;
@@ -398,10 +427,10 @@ void Sample::apply(Stage& stage, float heightOverWidth) const {
     // The thin lens needs the axial depth, not the slant range.
     if (u != .5f || v != .5f) {
         V forward = r[3].xyz;
-        V offset = r[1].xyz * (36.f*(u-.5f)) + r[2].xyz * (36.f*(.5f-v)*heightOverWidth);
+        V offset = r[1].xyz * (36.f * (u - .5f)) + r[2].xyz * (36.f * (.5f - v) * heightOverWidth);
         float radius = length(offset);
         if (radius > 1.e-10f) {
-            V axis = unit(cross(offset,forward));
+            V axis = unit(cross(offset, forward));
             float angle = std::atan2(radius, r[0].w);
             for (int j = 1; j <= 3; ++j)
                 r[j].xyz = rotate(r[j].xyz, axis, angle);
@@ -409,6 +438,8 @@ void Sample::apply(Stage& stage, float heightOverWidth) const {
         }
     }
     r[1].w *= focus;
+    if (fstop > 0)
+        r[2].w = r[0].w * .0005f / fstop;
     r[7].xyz.z *= std::exp2(ev);
     for (int j = 0; j < int(r[8].xyz.z); ++j)
         if (lamp == -1 || lamp == j)
@@ -419,9 +450,22 @@ void Sample::apply(Stage& stage, float heightOverWidth) const {
 // A new playback order or a renamed shot leaves the local sampling clock intact.
 // Include evaluated controls at *every* shutter tap, including sub-frame changes.
 string Timeline::key(const Shot& shot, int frame, const string& profile) const {
-    string b = profile + "|" + shot.src->id + "|";
+    string b = profile +
+               (shot.hybrid ? (shot.fastFilm ? "|film-" : "|hybrid-") + std::to_string(samples(shot)) : "") +
+               "|" + shot.src->id + "|";
     auto add = [&](const auto& v) { b.append(reinterpret_cast<const char*>(&v), sizeof(v)); };
     frame = shot.tick(frame);
+    if (shot.track == -4) {
+        add(shot.pin.magnification);
+        add(shot.pin.moving);
+        if (shot.pin.moving) {
+            add(shot.pin.index);
+            add(shot.pin.face);
+            add(shot.pin.u);
+            add(shot.pin.v);
+        } else
+            add(shot.point);
+    }
     add(frame);
     if (!shot.src->poses.empty())
         add(shot.src->poses.at(clipIndex(shot, frame / double(fps), fps)));
@@ -435,6 +479,7 @@ string Timeline::key(const Shot& shot, int frame, const string& profile) const {
         add(s.ev);
         add(s.light);
         add(s.focus);
+        add(s.fstop);
         add(s.lamp);
         add(s.track);
         if (s.track != -1) {
@@ -448,13 +493,17 @@ string Timeline::key(const Shot& shot, int frame, const string& profile) const {
 }
 
 World Timeline::open(const Shot& initial, std::shared_ptr<std::istream>& keep,
-                     std::function<const Shot&()> current) const {
+                     std::function<const Shot&()> current, Stage* original) const {
     const auto& src = *initial.src;
     World w;
     if (src.kind == "meridian")
         w = meridian();
+    else if (src.kind == "chronometer")
+        w = chronometer();
     else if (src.kind == "eclipse")
         w = eclipse();
+    else if (src.kind == "keeper")
+        w = keeper();
     else if (src.kind == ".obj") {
         std::ifstream in(src.file);
         w = studio(readObj(in));
@@ -470,7 +519,7 @@ World Timeline::open(const Shot& initial, std::shared_ptr<std::istream>& keep,
         keep = std::make_shared<std::ifstream>(src.file, std::ios::binary);
         w = readStream(*keep);
     }
-    w.animate = [this, &initial, keep, current = std::move(current),
+    w.animate = [this, &initial, keep, original, current = std::move(current),
                  source = std::move(w.animate)](Pose& pose, double sec) {
         const auto& shot = current ? current() : initial;
         double f = sec * fps;
@@ -492,7 +541,9 @@ World Timeline::open(const Shot& initial, std::shared_ptr<std::istream>& keep,
                 throw runtime_error("Cannot seek to pose");
         }
         source(pose, sample.time);
-        sample.apply(pose.stage, float(height)/float(width));
+        if (original)
+            *original = pose.stage;
+        shot.aim(sample, pose, float(height) / float(width));
     };
     return w;
 }

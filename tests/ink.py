@@ -29,11 +29,11 @@ def ground(z, material, size=85.):
     return [(-size, -size, z), (size, -size, z), (size, size, z), (-size, size, z)], (0, 0, 1), material
 
 
-def stage(x=0., time=0., sun=(-.5, -.8, .4), z=0., tint=(1, 1, 1), lamps=1, bulb=None):
+def stage(x=0., time=0., sun=(-.5, -.8, .4), z=0., tint=(1, 1, 1), lamps=1, bulb=None, fog=0.):
     # The camera looks along +Y, sensor and lens 36 mm: at y = 1 the frame is 1 wide.
     rows = [(0., 0., 0., 0.)] * 144
     rows[:4] = [(x, 0, z, 36), (1, 0, 0, 4), (0, 0, 1, 0), (0, 1, 0, 0)]
-    rows[4:8] = [(.2, .2, .2, 0), (.2, .2, .2, 1), (0, 0, 0, 0), (.1, .1, .1, 0)]
+    rows[4:8] = [(.2, .2, .2, fog), (.2, .2, .2, 1), (0, 0, 0, 0), (.1, .1, .1, 0)]
     rows[8] = (time, 1., lamps, 0.)
     rows[16:18] = [(*sun, -.01), (*tint, 3.)]
     if bulb:
@@ -216,11 +216,70 @@ class Ink(unittest.TestCase):
             self.assertTrue(whole[size * j:size * (j + 1)] == alone, f"frame {j}")
 
     def test_every_control(self):
-        full = self.render("--scene", "kite", "--start", 31)
-        for change in ("line=0", "boil=0", "tone=3", "patch=0", "gap=0.2", "rim=0", "shadow=0", "mist=0", "bloom=0",
-                       "grain=0", "vignette=0", "hold=1"):
-            with self.subTest(change=change):
-                self.assertTrue(full != self.render("--scene", "kite", "--start", 31, "--ink", change))
+        # Each control in a picture where its work can be counted. The strokes, patches, steps, shadows and held
+        # drawings have tests of their own above; here every key still has to pull the right way.
+        size = (1280, 720)
+
+        def green(data, styles, *controls):
+            return self.channel(self.render("--ink", ",".join((PLAIN, *controls)), data=data, styles=styles, size=size),
+                                1, size=size)
+
+        def count(picture, test):
+            return sum(test(v) for row in picture for v in row)
+        nothing, wall = scene.mesh([]), [card(4., -30, 30, 0)]
+        two = [paint("#c0c0c0", "#404040", weight=0), paint(BLACK, flat=True, weight=0)]
+        side = (-.5, -.8, .1)
+
+        def spread(boil):
+            widths = self.stroke("line=2", f"boil={boil}", size=size)[0]
+            return max(widths) - min(widths)
+
+        # Narrow folds that turn away from the lamp, on a wall that faces it.
+        folds = [([(x, 3.99, -9), (x + .010, 3.99, -9), (x + .010, 3.99, 9), (x, 3.99, 9)], (.95, .3, 0), 0)
+                 for x in (-1.2 + .06 * i for i in range(40))]
+        folded = assets(2, wall + folds) + stage(sun=side) + nothing
+
+        speck = assets(2, wall) + stage(sun=side) + scene.mesh([card(3., -.5, -.38, 1, -.06, .06)])
+        tall = assets(2, wall) + stage(sun=side) + scene.mesh([card(3., -.5, -.1, 1, -.2, .2)])
+        step = assets(1, [*wall, card(3.5, -30, 0, 0)]) + stage() + nothing
+        # A dark thing whose side looks to the right, where the rim comes from when the lamp stands left.
+        turned = ([(-.4, 3., -.4), (.4, 3., -.4), (.4, 3., .4), (-.4, 3., .4)], (.8, -.6, 0), 1)
+        dark = [paint(BLACK, flat=True, weight=0), {**paint(BLACK, weight=0), "rim": 1}]
+        edged = assets(2, wall) + stage() + scene.mesh([turned])
+        far = assets(1, [card(8., -30, 30, 0)]) + stage(fog=.05) + nothing
+        lamp = assets(2, [*wall, card(3.9, -.3, .3, 1, -.3, .3)]) + stage() + nothing
+        shining = [paint(BLACK, flat=True, weight=0), paint(WHITE, flat=True, weight=0)]
+        white = [paint(WHITE, flat=True, weight=0)]
+        inked = [paint(WHITE, flat=True)]
+
+        def drawings(hold):
+            data = assets(2, wall) + b"".join(
+                stage(time=j / 24) + scene.mesh([card(3., -.5 + .05 * j, .05 * j, 1, -.5, .5)]) for j in range(6))
+            video = self.render("--frames", 6, "--ink", f"{PLAIN},hold={hold}", data=data, styles=two)
+            return len({video[k:k + 4 * W * H] for k in range(0, len(video), 4 * W * H)})
+        sky = lambda **look: self.channel(self.render(
+            "--ink", ",".join(f"{k}={v}" for k, v in {**dict(p.split("=") for p in PLAIN.split(",")), **look}.items()),
+            data=assets(1, wall) + stage() + nothing, styles=[paint("#808080", flat=True, weight=0)], size=size), 1, size=size)
+        rough = lambda picture: sum(abs(a - b) for row in picture[300:320] for a, b in zip(row, row[1:]))
+        # Key, what is counted, its value when the control is weak and when it is strong. The count has to grow.
+        for key, measure, weak, strong, least in (
+                ("line", lambda n: sum(self.stroke(f"line={n}", size=size)[0]), 0, 1, 100),
+                ("boil", spread, 0, 1, .3),
+                ("tone", lambda n: -count(green(folded, two, f"tone={n}", "patch=0"), lambda v: v < 0x50), 0, 1, 5000),
+                ("patch", lambda n: -count(green(speck, two, f"patch={n}"), lambda v: v == 0x40), 0, 20, 50),
+                ("gap", lambda n: -count(green(step, inked, f"gap={n}"), lambda v: v < 200), 1, 100, 200),
+                ("rim", lambda n: count(green(edged, dark, f"rim={n}"), lambda v: v > 60), 0, 1, 200),
+                ("rim", lambda n: count(green(edged, dark, f"rim={n}"), lambda v: v > 60), 1, 3, 200),
+                ("shadow", lambda n: count(green(tall, two, f"shadow={n}"), lambda v: v == 0x40), 0, 1, 1000),
+                ("mist", lambda n: -green(far, white, f"mist={n}")[360][640], 0, 1, 40),
+                ("bloom", lambda n: sum(green(lamp, shining, f"bloom={n}")[360][400:530]), 0, 1, 300),
+                ("grain", lambda n: rough(sky(grain=n)), 0, 1, 2000),
+                ("vignette", lambda n: -sky(vignette=n)[0][0], 0, 1, 10),
+                ("hold", lambda n: -drawings(n), 1, 2, 3)):
+            with self.subTest(control=key, strong=strong):
+                a, b = measure(weak), measure(strong)
+                print(f"\n{key}: {a:.4g} at {weak}, {b:.4g} at {strong}", file=sys.stderr)
+                self.assertGreaterEqual(b - a, least)
 
     def test_controls_do_what_they_say(self):
         def look(*controls):

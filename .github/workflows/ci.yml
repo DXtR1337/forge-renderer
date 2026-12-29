@@ -54,9 +54,7 @@ jobs:
           python -B benchmarks/lighting.py --verify benchmarks/results/agent/lighting.json
           python -B benchmarks/compact.py --verify benchmarks/results/agent/compact.json
       - name: Compare the film path tables with their report
-        run: |
-          python -B benchmarks/film_look.py check
-          python -B benchmarks/ink.py check
+        run: python -B benchmarks/film_look.py check
       - name: Exercise the camera bridge
         run: node --test examples/hybrid/test-camera.mjs
       - name: Configure

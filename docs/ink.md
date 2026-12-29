@@ -48,10 +48,10 @@ A scene in C++ gives every material an `InkStyle` (`src/scene.hpp`). From outsid
 | `line` | darkened shade | Colour of the stroke. Where two materials meet, the darker of the two draws it. |
 | `edge` | .05 | Cosine to the key light where light turns into shade. Raise it to shade more. |
 | `deep_edge` | -.55 | The same for the deep tone. |
-| `weight` | 1 | Width of the stroke. `0` draws none of its own, so clouds and grass meet as plain colour, but a figure in front of them keeps its outline. Below `0` nothing is drawn on either side: eyes and a blush on a face, a string in front of a coat. |
+| `weight` | 1, or .7 if the material glows | Width of the stroke. `0` draws none of its own, so clouds and grass meet as plain colour, but a figure in front of them keeps its outline. Below `0` nothing is drawn on either side: eyes and a blush on a face, a string in front of a coat. |
 | `rim` | 1 | Width of the rim light on this material. Only the moving mesh has one. |
 | `fine` | 0 | Keeps thin shapes. The smoothing that makes a border calm also swallows a string or the tip of a leaf. Try 1 for hair and grass, 5 for a line half a pixel wide. |
-| `flat` | false | Takes no light at all. Eyes, printed letters, a distant sea. |
+| `flat` | false, or true if the material glows | Takes no light at all. Eyes, printed letters, a distant sea. |
 
 Strokes follow materials. Two fingers side by side, two locks of hair or the two halves of a coat need two materials to get a line between them, even if both have the same colours.
 
@@ -59,19 +59,12 @@ Strokes follow materials. Two fingers side by side, two locks of hair or the two
 
 1. **Visibility.** A map twice as wide and twice as high as the frame holds the nearest triangle. Vertices are rounded to 1/16384 of a sample and the fragment shader decides by the exact edges. The four samples of a pixel never share a column or a row, and the pattern shifts from pixel to pixel. A plain grid moves an upright edge in steps of half a pixel, and an outline would tremble while the camera creeps.
 2. **One lighting value per pixel**: the cosine to the strongest lamp, with a shadow from one of two maps, one around the cast and one around the set.
-3. **Fields.** A field is one material on the moving or on the fixed mesh. Each pixel keeps the four strongest fields around it with their blurred coverage. The border between two fields lies where their coverage is equal, which is a smooth curve. The cost does not grow with the number of materials.
+3. **Fields.** A field is one material on the moving or on the fixed mesh. A blur along the rows and one along the columns each collect the first eight fields they meet, from the pixel outwards, and keep the four strongest with their coverage. The border between two fields lies where their coverage is equal, which is a smooth curve.
 4. **Tones.** The lighting is blurred inside its own field, split in two, stripped of small patches and blurred once more, so the border between light and shade is one calm line.
 5. **Line and paint.** Four samples per pixel, each with a soft border half a pixel wide, so an edge without a stroke also moves evenly. Steps in depth inside one field get a lighter stroke.
 6. **Finish.** Glow, grain, vignette, and NV12 or P010 for a video.
 
-The formulas for the width of a stroke, the turn of a tone and the rim are in `shaders/ink.glsl`. That file uses no images or buffers and also compiles as GLSL ES 3.00, so a WebGL 2 viewer can draw the same line.
-
-## What it costs
-
-<!-- ink-table -->
-<!-- /ink-table -->
-
-`python benchmarks/ink.py measure ./build/forge` fills this table. `--stats-json` writes the numbers of every frame. A drawing that is held under a camera that stands still costs only the finish.
+The formulas for the width of a stroke, the turn of a tone and the rim are in `shaders/ink.glsl`. That file uses no images or buffers.
 
 ## Limits
 

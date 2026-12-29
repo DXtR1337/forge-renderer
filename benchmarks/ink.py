@@ -1,8 +1,8 @@
 """Time and picture of --path ink.
 
-python benchmarks/ink.py measure FORGE   times every row and fills the table in docs/ink.md
+python benchmarks/ink.py measure FORGE   times every row and writes the chapter on cost in docs/ink.md
 python benchmarks/ink.py picture FORGE   renders docs/images/kite.jpg again, needs FFmpeg
-python benchmarks/ink.py check           compares the table with benchmarks/results/ink.json
+python benchmarks/ink.py check           compares that chapter with benchmarks/results/ink.json
 """
 import argparse
 import json
@@ -54,9 +54,13 @@ def table(report):
 
 
 def fill(report, write):
+    """The chapter exists only with numbers in it: `measure` puts it before the limits of the path."""
     text = MANUAL.read_text(encoding="utf-8")
-    body = f"\n{table(report)}\n" if report else "\n"
-    new = re.sub(r"(?s)(<!-- ink-table -->).*?(<!-- /ink-table -->)", lambda m: m[1] + body + m[2], text)
+    chapter = f"## What it costs\n\n{table(report)}\n\n"
+    new = re.sub(r"(?s)## What it costs\n.*?(?=## Limits\n)", "", text)
+    if new.count("## Limits\n") != 1:
+        raise SystemExit("docs/ink.md has no chapter on limits to put the table before")
+    new = new.replace("## Limits\n", chapter + "## Limits\n")
     if write:
         MANUAL.write_text(new, encoding="utf-8", newline="\n")
     elif new != text:
@@ -69,7 +73,9 @@ def main():
     parser.add_argument("forge", type=Path, nargs="?")
     args = parser.parse_args()
     if args.action == "check":
-        fill(json.loads(REPORT.read_text(encoding="utf-8")) if REPORT.exists() else None, write=False)
+        if not REPORT.exists():
+            raise SystemExit("There is no benchmarks/results/ink.json: run measure on the card first")
+        fill(json.loads(REPORT.read_text(encoding="utf-8")), write=False)
         print("The table matches")
         return
     if not args.forge or not args.forge.is_file():

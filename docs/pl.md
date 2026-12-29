@@ -84,6 +84,7 @@ Narzędzie do zapisu MP4 wymaga Pythona 3.9 lub nowszego i programu FFmpeg dost�
 | `--spp 24` | 24 ścieżki światła na piksel. Wyższa wartość ogranicza szum. |
 | `--shutter 3` | Trzy chwile w czasie ekspozycji, nieparzysta liczba do 15. Dla równych wag wybierz wielokrotność tej liczby w `--spp`. |
 | `--path film` | Szybka ścieżka do ruchu, z wyglądem filmowym. Zacznij od `--shutter 9`. |
+| `--path ink` | Rysunek jak w filmie animowanym: kontur, dwa płaskie tony i światło na krawędzi. Bez `--spp` i `--shutter`. [Ustawienia](ink.md) |
 | `--exposure 0.5` | Migawka jest otwarta przez połowę czasu klatki. Przy 24 kl./s odpowiada to 1/48 s. |
 | `--start 95` | Początek od klatki 95, z zachowaniem czasu animacji i ziarna. Numeracja zaczyna się od zera. |
 | `--pfm swiatlo.pfm` | Dodatkowy zapis liniowego RGB przed odszumianiem i krzywą tonalną. |

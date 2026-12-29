@@ -84,10 +84,21 @@ struct Pose {
     Stage stage;
     Mesh moving;
 };
+// Paint and pen of one material for --path ink. Colours are display values, not light.
+struct InkStyle {
+    V light{}, shade{}, deep{}, line{};
+    float edge = .05f;      // cosine to the key light where light turns into shade
+    float deepEdge = -.55f; // and shade into deep shade
+    float weight = 1;       // stroke, 0 for scenery without strokes, below 0 for paint on another thing
+    float rim = 1;
+    float fine = 0;    // holds thin shapes against the smoothing of borders: strings, tips of grass
+    bool flat = false; // takes no light at all
+};
 struct World {
     std::array<std::vector<std::vector<u8>>, 6> textures;
     std::vector<Material> materials;
     Mesh fixed;
+    std::vector<InkStyle> inks; // empty, or one per material
     std::function<void(Pose&, double)> animate;
     u32 material(V color, float metal = 0, float rough = .44f, int type = 0, V emission = {});
     u32 emitter(V color) { return material({}, 0, .35f, 1, color); }
@@ -101,6 +112,7 @@ World meridian();
 World meridianStaticHub();
 World chronometer();
 World keeper();
+World kite();
 World eclipse();
 World studio(Mesh model);
 Mesh readObj(std::istream& in, bool yUp = true);

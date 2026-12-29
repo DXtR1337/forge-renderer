@@ -106,6 +106,10 @@ using GLsync = struct SyncHandle*;
 #define GL_R32I 0x8235
 #define GL_R32UI 0x8236
 #define GL_RGBA32UI 0x8D70
+#define GL_RGBA16UI 0x8D76
+#define GL_RG32UI 0x823C
+#define GL_RG32F 0x8230
+#define GL_R16F 0x822D
 #define GL_MAX_FRAGMENT_SHADER_STORAGE_BLOCKS 0x90DA
 #define GL_RED_INTEGER 0x8D94
 #define GL_UNSIGNED_INT 0x1405

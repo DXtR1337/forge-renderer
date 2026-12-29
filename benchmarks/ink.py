@@ -1,0 +1,100 @@
+"""Time and picture of --path ink.
+
+python benchmarks/ink.py measure FORGE   times every row and fills the table in docs/ink.md
+python benchmarks/ink.py picture FORGE   renders docs/images/kite.jpg again, needs FFmpeg
+python benchmarks/ink.py check           compares the table with benchmarks/results/ink.json
+"""
+import argparse
+import json
+import platform
+import re
+import shutil
+import statistics
+import subprocess as sp
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+REPORT = ROOT / "benchmarks" / "results" / "ink.json"
+MANUAL = ROOT / "docs" / "ink.md"
+SIZES = {"1080p": (1920, 1080), "2160p": (3840, 2160)}
+WARM, FRAMES = 4, 24
+ROWS = [("kite", "a new drawing in every frame", ["--ink", "hold=1"]),
+        ("kite", "drawn on twos, the default", []),
+        ("keeper", "drawn on twos, the default", [])]
+
+
+def timing(exe, scene, size, flags):
+    w, h = SIZES[size]
+    with tempfile.TemporaryDirectory(prefix="tmp-forge-ink-") as d:
+        stats = Path(d) / "stats.json"
+        sp.run([exe, "render", "--scene", scene, "--path", "ink", "--width", str(w), "--height", str(h), "--start", "24",
+                "--frames", str(WARM + FRAMES), "--discard", "--stats-json", stats, *flags],
+               check=True, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+        frames = json.loads(stats.read_text(encoding="utf-8"))["frames"][WARM:]
+    card = [f["gpu_trace_ms"] + f["gpu_post_ms"] for f in frames]
+    whole = [f["frame_ms"] for f in frames]
+    # Held and new drawings alternate, so a median would show only one of them.
+    return dict(scene=scene, size=size, flags=flags, renderer=frames[0]["renderer"], driver=frames[0]["driver"],
+                triangles=frames[0]["pose_triangles"], mean_gpu_ms=round(statistics.fmean(card), 1),
+                mean_ms=round(statistics.fmean(whole), 1), worst_ms=round(max(whole), 1))
+
+
+def table(report):
+    lines = ["| Scene | How | 1080p, card | 1080p, frame | 2160p, card | 2160p, frame |", "|---|---|---:|---:|---:|---:|"]
+    for i, (scene, label, _) in enumerate(ROWS):
+        cells = [next(r for r in report["rows"] if (r["row"], r["size"]) == (i, size)) for size in SIZES]
+        lines.append(f"| {scene.capitalize()} | {label} | " + " | ".join(
+            f"{c['mean_gpu_ms']:.0f} ms | {c['mean_ms']:.0f} ms" for c in cells) + " |")
+    first = report["rows"][0]
+    card, driver = first["renderer"].split("/")[0], first["driver"].split()[-1]
+    return "\n".join([*lines, "", f"Card and driver: {card}, driver {driver}. Mean of {report['frames']} consecutive frames after "
+                      f"{report['warm_up']} for warm-up. *Frame* runs from the first command to the pixels in memory and "
+                      "includes the animation of the mesh on the processor."])
+
+
+def fill(report, write):
+    text = MANUAL.read_text(encoding="utf-8")
+    body = f"\n{table(report)}\n" if report else "\n"
+    new = re.sub(r"(?s)(<!-- ink-table -->).*?(<!-- /ink-table -->)", lambda m: m[1] + body + m[2], text)
+    if write:
+        MANUAL.write_text(new, encoding="utf-8", newline="\n")
+    elif new != text:
+        raise SystemExit("docs/ink.md does not match benchmarks/results/ink.json")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("action", choices=("measure", "picture", "check"))
+    parser.add_argument("forge", type=Path, nargs="?")
+    args = parser.parse_args()
+    if args.action == "check":
+        fill(json.loads(REPORT.read_text(encoding="utf-8")) if REPORT.exists() else None, write=False)
+        print("The table matches")
+        return
+    if not args.forge or not args.forge.is_file():
+        parser.error("name the forge executable")
+    exe = args.forge.resolve()
+    if args.action == "picture":
+        ffmpeg = shutil.which("ffmpeg")
+        if not ffmpeg:
+            raise SystemExit("Install FFmpeg or add it to PATH")
+        with tempfile.TemporaryDirectory(prefix="tmp-forge-ink-") as d:
+            out = Path(d) / "kite.png"
+            sp.run([exe, "render", "--scene", "kite", "--path", "ink", "--width", "3840", "--height", "2160",
+                    "--out", out], check=True)
+            sp.run([ffmpeg, "-v", "error", "-y", "-i", out, "-vf", "scale=2560:-2:flags=lanczos", "-frames:v", "1",
+                    "-q:v", "3", "-pix_fmt", "yuvj444p", ROOT / "docs" / "images" / "kite.jpg"], check=True)
+        return
+    rows = []
+    for size in SIZES:
+        for i, (scene, label, flags) in enumerate(ROWS):
+            rows.append(dict(row=i, **timing(exe, scene, size, flags)))
+            print(f"{size} {scene:8} {label:30} {rows[-1]['mean_gpu_ms']:7.1f} ms card {rows[-1]['mean_ms']:7.1f} ms", flush=True)
+    report = dict(schema="forge-ink/1", system=platform.platform(), frames=FRAMES, warm_up=WARM, rows=rows)
+    REPORT.write_text(json.dumps(report, indent=1) + "\n", encoding="utf-8", newline="\n")
+    fill(report, write=True)
+
+
+if __name__ == "__main__":
+    main()

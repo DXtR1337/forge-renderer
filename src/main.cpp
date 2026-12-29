@@ -8,6 +8,7 @@
 #include "print.hpp"
 #include "film.hpp"
 #include "glb.hpp"
+#include "ink.hpp"
 #include <charconv>
 #include <chrono>
 #include <fstream>
@@ -33,9 +34,9 @@ const char* usage = R"(Forge 0.2.0   |   C++ / OpenGL cinematic renderer
   forge plan|scout|preview|film MOVIE.json [--draft] [--max-samples N]
   forge info
   forge check [--shaders DIR]
-  forge render [--scene keeper|chronometer|meridian|eclipse | --obj FILE | --input FILE] [options]
+  forge render [--scene keeper|kite|chronometer|meridian|eclipse | --obj FILE | --input FILE] [options]
   forge export --input STAGE.png --out motion.glb
-  forge export [--scene keeper|chronometer|meridian|eclipse | --obj FILE | --input FILE] --out FILE [options]
+  forge export [--scene keeper|kite|chronometer|meridian|eclipse | --obj FILE | --input FILE] --out FILE [options]
 
 Scene and motion
   --width N --height N    Pixel dimensions (default 960 by 540)
@@ -53,6 +54,7 @@ Scene and motion
 Rendering
   --path reference|packed|tiles|hybrid    Hybrid uses raster visibility and cached diffuse light
   --path film              Raster motion, exposure-local reuse and the film look below
+  --path ink               Outlines and flat tones, drawn like an animated film (docs/ink.md)
   --path hybrid-a          Cached diffuse light and shadow maps
   --path hybrid-b          As above with selective reflections and refraction
   --path hybrid            Selective glossy transport and traced soft shadows
@@ -85,6 +87,12 @@ Film look, for --path film (docs/film-look.md describes each one)
                            skin 1, cream 1, cat 1, core 1, smear 1, print 1, halation 1,
                            flare 1, grain 1, mist .5, vignette 1, aberration 1
   --strict-reuse           Compare lamps exactly inside an exposure, no flicker tolerance
+
+Drawing, for --path ink (docs/ink.md)
+  --ink KEY=N[,KEY=N]      Set single controls. 1 is the default, 0 turns one off. Keys:
+                           line, boil, tone, patch, gap, rim, shadow, mist, bloom, grain, vignette
+                           and hold (default 2), the number of frames that share one drawing
+  --ink-style FILE         Colours, tone edges and stroke weights per material, in JSON
 
 Output
   --out FILE               PNG or raw .rgba, '-' for packed RGBA8 stdout
@@ -120,7 +128,7 @@ u32 maskBits(const string& s) {
 struct Command {
     Options o;
     string action, scene = "meridian", filter = "guided", mode = "packed", up = "y", effect;
-    fs::path out, input, obj, pfm, stats, sums, json, negative;
+    fs::path out, input, obj, pfm, stats, sums, json, negative, inkStyle;
     std::set<string> given;
     float orbit = 0, distance = 1;
     bool discard = false, force = false, sceneFlag = false, staticHub = false;
@@ -277,6 +285,10 @@ Command parse(const std::vector<string>& args) {
             o.classic = v == "classic";
         } else if (key == "--film")
             parseLook(value(), o.look);
+        else if (key == "--ink")
+            parseInk(value(), o.ink);
+        else if (key == "--ink-style")
+            c.inkStyle = fs::u8path(value());
         else if (key == "--audit")
             o.audit = true;
         else
@@ -310,7 +322,7 @@ Command parse(const std::vector<string>& args) {
         return c;
     if (int(!c.input.empty()) + int(!c.obj.empty()) + int(c.sceneFlag) > 1)
         throw runtime_error("Choose only one scene source");
-    if (c.scene != "meridian" && c.scene != "eclipse" && c.scene != "chronometer" && c.scene != "keeper")
+    if (c.scene != "meridian" && c.scene != "eclipse" && c.scene != "chronometer" && c.scene != "keeper" && c.scene != "kite")
         throw runtime_error("Unknown scene " + c.scene);
     if (c.up != "y" && c.up != "z")
         throw runtime_error("Expected y or z for --up");
@@ -343,6 +355,17 @@ Command parse(const std::vector<string>& args) {
     for (auto key : {"--look", "--film", "--strict-reuse"})
         if (o.path != Path::Film && seen.count(key))
             throw runtime_error(string(key) + " requires --path film");
+    if (c.mode == "ink") {
+        o.path = Path::Ink;
+        for (auto key : {"--spp", "--shutter", "--exposure", "--filter", "--sequence", "--no-detail", "--quick-edges",
+                         "--refit", "--batch", "--rows", "--upload", "--builder", "--flush", "--effect", "--pfm",
+                         "--sums", "--audit", "--count-rays", "--negative", "--motion-window", "--pose-ahead"})
+            if (seen.count(key))
+                throw runtime_error(string(key) + " has no meaning with --path ink");
+    } else
+        for (auto key : {"--ink", "--ink-style"})
+            if (seen.count(key))
+                throw runtime_error(string(key) + " requires --path ink");
     if (o.shutter % 2 == 0 || o.shutter > o.spp)
         throw runtime_error("Use an odd shutter count no greater than spp");
     if ((o.motionWindow || o.poseAhead) && !isRaster(o.path))
@@ -351,7 +374,7 @@ Command parse(const std::vector<string>& args) {
         o.path = Path::Reference;
     else if (c.mode == "tiles")
         o.path = Path::Tiles;
-    else if (c.mode != "packed" && !isRaster(o.path) && o.path != Path::Probe)
+    else if (c.mode != "packed" && !isRaster(o.path) && o.path != Path::Probe && o.path != Path::Ink)
         throw runtime_error("Unknown path " + c.mode);
     if (o.localStack && o.path == Path::Reference)
         throw runtime_error("The reference path already uses a local stack");
@@ -643,9 +666,13 @@ int run(const std::vector<string>& args) {
         world = c.scene == "eclipse"       ? eclipse()
                 : c.scene == "chronometer" ? chronometer()
                 : c.scene == "keeper"      ? keeper()
+                : c.scene == "kite"        ? kite()
                 : c.staticHub              ? meridianStaticHub()
                                            : meridian();
     reframe(world, c.orbit, c.distance);
+    if (!c.inkStyle.empty())
+        readInkStyles(c.inkStyle, world);
+    o.replay = c.input.empty();
     if (c.action == "export") {
         if (c.out.extension() == ".glb") {
             std::stringstream data(std::ios::binary | std::ios::in | std::ios::out);

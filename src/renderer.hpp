@@ -2,7 +2,7 @@
 #include "bvh.hpp"
 namespace forge {
 enum class Denoise { Guided, Off, OidnCpu, OidnCuda, OidnShared };
-enum class Path { Reference, Packed, Tiles, Hybrid, Probe, Mapped, Gloss, Film };
+enum class Path { Reference, Packed, Tiles, Hybrid, Probe, Mapped, Gloss, Film, Ink };
 inline bool isRaster(Path p) {
     return p == Path::Hybrid || p == Path::Mapped || p == Path::Gloss || p == Path::Film;
 }
@@ -16,6 +16,11 @@ struct FilmLook {
           halation = -1, grain = -1, print = -1, mist = -1, vignette = -1, aberration = -1, anisotropy = -1,
           reach = -1, smear = -1;
 };
+// Controls of --path ink. Everything is relative to the default, except hold, a count of frames.
+struct InkLook {
+    float line = 1, boil = 1, tone = 1, patch = 1, gap = 1, rim = 1, shadow = 1, mist = 1, bloom = 1, grain = 1,
+          vignette = 1, hold = 2;
+};
 struct Options {
     int width = 960, height = 540, spp = 16, shutter = 1, frames = 1, start = 0, fps = 24, rows = 0,
         batch = 1, tile = 4;
@@ -28,6 +33,9 @@ struct Options {
     // Exact light comparison for reuse of maps and responses inside an exposure.
     bool strictReuse = false;
     FilmLook look;
+    InkLook ink;
+    // The world answers for any time, so a held drawing can be asked for again.
+    bool replay = false;
     bool classic = false; // the image chain of the path tracer, on the film path
     // 8-bit NV12 and 10-bit P010 are delivery formats. The sink may swap a same-sized buffer.
     bool nv12 = false, p010 = false, profileSteps = false;
@@ -88,6 +96,7 @@ using Submit = std::function<void(const Result&)>;
 FilmLook filmLook(const Options&);
 // Parse KEY=VALUE[,KEY=VALUE...] into the look. Throws on an unknown key.
 void parseLook(const std::string&, FilmLook&);
+void parseInk(const std::string&, InkLook&);
 void checkShaders(const std::filesystem::path& dir);
 void render(World& world, const Options& options, bool retainHdr, const Submit& submit);
 } // namespace forge

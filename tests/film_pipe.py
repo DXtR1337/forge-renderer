@@ -121,6 +121,19 @@ class FilmPipe(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 plan(*bad)
 
+    def test_ink(self):
+        p = plan('--scene','kite','--path','ink','--ink','hold=1,grain=0','--ink-style','ink.json','--pipe-nv12')
+        a = p['renderer']
+        self.assertEqual((value(a,'--scene'),value(a,'--path'),value(a,'--ink')),('kite','ink','hold=1,grain=0'))
+        self.assertEqual(value(a,'--ink-style'),'ink.json')
+        for k in ('--spp','--shutter','--batch','--filter','--exposure','--refit','--pose-ahead'):
+            self.assertNotIn(k,a)
+        self.assertEqual(plan('--input','x.forge','--path','ink','--frames','7')['source_poses'],7)
+        for bad in (('--ink','hold=1'),('--path','ink','--spp','9'),('--path','ink','--shutter','3'),
+                    ('--path','ink','--film','grain=0')):
+            with self.assertRaises(SystemExit):
+                plan(*bad)
+
     def test_stream_stdin(self):
         p = plan('--path','film','--input','-','--width','1080','--height','1920','--pipe-nv12')
         self.assertNotIn('--pose-ahead',p['renderer'])

@@ -41,6 +41,18 @@ The film path is new. It rasterizes what the camera sees, caches slow light and 
 
 Every one of these is a number on the command line. [All 18 controls, their defaults and what you see without them](docs/film-look.md)
 
+## Draw it instead
+
+`--path ink` draws the same geometry with outlines and flat tones, the way an animated film does. The cast is held for two frames, the camera moves on every one, and the outline keeps still.
+
+![A child in a yellow raincoat flying a kite, drawn with outlines and flat tones](docs/images/kite.jpg)
+
+```sh
+./build/forge render --scene kite --path ink --width 1920 --height 1080 --out kite.png
+```
+
+Palettes, stroke weights and all controls: [Ink](docs/ink.md). The scene is [one file](src/kite.cpp).
+
 ## How long a frame takes
 
 <!-- film-table -->

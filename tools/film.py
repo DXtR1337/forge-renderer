@@ -50,7 +50,7 @@ def main():
     parser.add_argument("executable", type=Path)
     parser.add_argument("output", type=Path, help="new .mp4 file")
     source = parser.add_mutually_exclusive_group()
-    source.add_argument("--scene", choices=["keeper", "chronometer", "meridian", "eclipse"])
+    source.add_argument("--scene", choices=["keeper", "kite", "chronometer", "meridian", "eclipse"])
     source.add_argument("--obj", type=Path)
     source.add_argument("--input", type=Path, help="Forge file or - for stdin, one pose per shutter phase from the first pose. --start does not seek.")
     parser.add_argument("--up", choices=("y", "z"), help="vertical axis for an OBJ")
@@ -67,17 +67,28 @@ def main():
     parser.add_argument("--height", type=int, default=720)
     parser.add_argument("--spp", type=int, help="default 24, or max(5, shutter) on the film path")
     parser.add_argument("--shutter", type=int, choices=range(1, 16, 2), help="odd, default 3, or 5 on the film path")
-    parser.add_argument("--path", choices=["reference", "packed", "tiles", "film"], default="packed")
+    parser.add_argument("--path", choices=["reference", "packed", "tiles", "film", "ink"], default="packed")
     video = parser.add_mutually_exclusive_group()
     video.add_argument("--pipe-nv12", action="store_true", help="GPU conversion to BT.709 NV12, width divisible by four")
     video.add_argument("--pipe-p010", action="store_true", help="the same in ten bits, encoded as HEVC Main 10")
     parser.add_argument("--look", choices=("film", "classic"), help="film path only, see docs/film-look.md")
     parser.add_argument("--film", metavar="KEY=N[,KEY=N]", help="film path only, single controls of the look")
+    parser.add_argument("--ink", metavar="KEY=N[,KEY=N]", help="ink path only, single controls of the drawing, see docs/ink.md")
+    parser.add_argument("--ink-style", type=Path, help="ink path only, palettes and strokes per material")
     parser.add_argument("--batch", type=int, default=1)
     parser.add_argument("--nvenc", action="store_true", help="encode on an NVIDIA GPU instead of the CPU")
     parser.add_argument("--filter", choices=["guided", "off", "oidn", "cuda", "shared"], default="guided")
     parser.add_argument("--oidn-lib", type=Path)
     args = parser.parse_args()
+    ink = args.path == "ink"
+    if ink:
+        # A drawing has one exposure and one sample. The renderer rejects these too, but only after a start.
+        for name in ("spp", "shutter", "exposure", "batch", "filter", "effect"):
+            if getattr(args, name) != parser.get_default(name):
+                parser.error(f"--{name} has no meaning with --path ink")
+        args.shutter = args.spp = 1
+    elif args.ink or args.ink_style:
+        parser.error("--ink and --ink-style require --path ink")
     if args.shutter is None:
         args.shutter = 5 if args.path == "film" else 3
     if args.spp is None:
@@ -121,13 +132,16 @@ def main():
         source_args = ["--scene", args.scene or "meridian"]
     renderer = [args.executable.resolve(strict=True), "render", *source_args, "--out", "-",
                 "--frames", args.frames, "--start", args.start, "--fps", args.fps,
-                "--spp", args.spp, "--shutter", args.shutter, "--width", args.width,
-                "--height", args.height, "--path", args.path, "--batch", args.batch,
-                "--filter", args.filter, "--exposure", args.exposure]
-    for key in ("tile", "up", "effect", "stats", "look", "film"):
+                "--width", args.width, "--height", args.height, "--path", args.path]
+    if not ink:
+        renderer.extend(["--spp", args.spp, "--shutter", args.shutter, "--batch", args.batch,
+                         "--filter", args.filter, "--exposure", args.exposure])
+    for key in ("tile", "up", "effect", "stats", "look", "film", "ink"):
         value = getattr(args, key)
         if value is not None:
             renderer.extend(["--" + key, value])
+    if args.ink_style:
+        renderer.extend(["--ink-style", args.ink_style])
     if args.oidn_lib:
         renderer.extend(["--oidn-lib", args.oidn_lib.resolve(strict=True)])
     if args.stats_json:

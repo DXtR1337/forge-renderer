@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MIT
 #include "record.hpp"
 #include "json.hpp"
+#include "print.hpp"
 #include <cstring>
 #include <fstream>
 #include <ostream>
+#include <random>
 #include <set>
 #include <unordered_map>
 
@@ -134,11 +136,27 @@ Place place(const Json& j, const char* what) { // four by four, row after row
 // One JSON file and the block of numbers next to it.
 class Blob {
     string bytes;
+    Blob() = default;
 
   public:
     Json info;
     Blob(const fs::path& json) : info(Json::parse(readFile(json), 64)) {
         bytes = readFile(fs::path(json).replace_extension(".bin"));
+    }
+    // Both in one file: the length of the JSON in four bytes, the JSON, zeros up to a multiple of 16, the
+    // block.
+    static Blob packed(const fs::path& path) {
+        Blob b;
+        const string all = readFile(path);
+        u32 length = 0;
+        if (all.size() >= 4)
+            std::memcpy(&length, all.data(), 4);
+        const size_t block = (size_t(length) + 4 + 15) / 16 * 16;
+        if (all.size() < 4 || block > all.size())
+            throw runtime_error("Truncated " + path.filename().u8string());
+        b.info = Json::parse(all.substr(4, length), 64);
+        b.bytes = all.substr(block);
+        return b;
     }
     bool has(const string& name) const { return info.at("spis").has(name); }
     template <class T> View<T> get(const string& name, std::initializer_list<int> shape) const {
@@ -356,6 +374,7 @@ class Record {
     fs::path root;
     RecordOptions o;
     Blob shot;
+    std::unique_ptr<Blob> added; // paint of single frames that came later than the shot
     const Json* track;
     string group;
     int frameCount = 0;
@@ -407,9 +426,38 @@ class Record {
             throw runtime_error("Cannot decode " + name);
         return p;
     }
-    Picture inside(const string& name) const {
-        const auto v = shot.get<u8>(name, {-1});
+    Picture inside(const string& name, const Blob& from) const {
+        const auto v = from.get<u8>(name, {-1});
         return decode({v.data, v.data + v.count}, name);
+    }
+    Picture inside(const string& name) const { return inside(name, shot); }
+    // Paint that the recording engine works out from rules of its own can come in a file next to the shot, so
+    // the shot does not have to be recorded again. It belongs to one recording and says to which.
+    void supplement(const fs::path& path) {
+        const fs::path file = fs::path(path).replace_extension(".widoki");
+        if (!fs::exists(file))
+            return;
+        added = std::make_unique<Blob>(Blob::packed(file));
+        if (added->info.at("format").text("format") != "widoki-postaci/1")
+            throw runtime_error("Unknown format of " + file.filename().u8string());
+        auto digest = [](const fs::path& p) {
+            std::ifstream in(p, std::ios::binary);
+            return sourceId(in, fs::file_size(p));
+        };
+        const Json& source = added->info.at("zrodlo");
+        if (source.at("json").text("zrodlo") != digest(path) ||
+            source.at("bin").text("zrodlo") != digest(fs::path(path).replace_extension(".bin")))
+            throw runtime_error(file.filename().u8string() + " was made for another recording of this shot");
+    }
+    // The number a frame of this track has in the film.
+    int filmFrame(int k) const { return track->has("klatki") ? entry("klatki", k) : k; }
+    // What that file adds to one thing in one frame, or nothing.
+    const Json* more(int k, const string& id) const {
+        if (!added || !added->info.at("tory").has(o.track))
+            return nullptr;
+        const Json& frames = added->info.at("tory").at(o.track);
+        const string name = std::to_string(filmFrame(k));
+        return frames.has(name) && frames.at(name).has(id) ? &frames.at(name).at(id) : nullptr;
     }
 
   public:
@@ -429,6 +477,7 @@ class Record {
             throw runtime_error("This shot has frames 0 to " + std::to_string(frameCount - 1));
         if (!(o.aspect > .05f && o.aspect < 20))
             throw runtime_error("Unexpected shape of the frame");
+        supplement(path);
         const auto& left = list(j.at("nieznane"), "nieznane");
         for (const auto& n : left)
             unknown("not recorded: " + n.dump().substr(0, 80));
@@ -485,6 +534,8 @@ class Record {
     struct Sheet { // a face wrapped around a cylinder in the space of the head
         float low, top, angle, radius, axis, bend, chin;
         int width, height;
+        // The axis moves back along the neck, which lies behind the face.
+        float axisAt(float z) const { return axis + bend * smooth(0, 1, (chin + .010f - z) / .070f); }
     };
     static Sheet sheet(const Json& j) {
         Sheet s{real(j, "z0"),
@@ -501,16 +552,103 @@ class Record {
         return s;
     }
     static u32 wrap(const Sheet& s, V h) {
-        const float axis = s.axis + s.bend * smooth(0, 1, (s.chin + .010f - h.z) / .070f),
-                    angle = std::atan2(h.x, axis - h.y), dense = float(s.width) / (2 * s.angle * s.radius);
+        const float axis = s.axisAt(h.z), angle = std::atan2(h.x, axis - h.y),
+                    dense = float(s.width) / (2 * s.angle * s.radius);
         if (!(std::abs(angle) < s.angle - .02f))
             return 0;
         const float u = .5f + angle * s.radius * dense / float(s.width),
                     v = (s.top - h.z) * dense / float(s.height);
         return v > 0 && v < 1 ? inkOver(u, v) : 0;
     }
+    // How far the skin lies from the axis of that cylinder, as a share of its radius, for every eighth texel.
+    struct Relief {
+        int width = 0, height = 0;
+        std::vector<float> share;
+    };
+    std::map<string, Relief> reliefs;
+    const Relief& relief(const Actor& a, const string& name, const Sheet& s) {
+        Relief& r = reliefs[name + "/" + std::to_string(s.width) + "/" + std::to_string(s.height)];
+        if (r.width)
+            return r;
+        r.width = (s.width + 7) / 8;
+        r.height = (s.height + 7) / 8;
+        r.share.assign(size_t(r.width) * size_t(r.height), 0);
+        const float dense = float(s.width) / (2 * s.angle * s.radius);
+        for (size_t i = 0; i < a.triangles.count / 3; ++i) {
+            if (!a.face[i])
+                continue;
+            float x[3], y[3], far[3];
+            for (size_t k = 0; k < 3; ++k) {
+                const float* p = &a.rest.data[3 * size_t(a.triangles[3 * i + k])];
+                const float axis = s.axisAt(p[2]);
+                x[k] = (float(s.width) / 2 + std::atan2(p[0], axis - p[1]) * s.radius * dense) / 8;
+                y[k] = (s.top - p[2]) * dense / 8;
+                far[k] = std::hypot(p[0], axis - p[1]) / s.radius;
+            }
+            const float area = (x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0]);
+            const auto [left, right] = std::minmax({x[0], x[1], x[2]});
+            const auto [top, bottom] = std::minmax({y[0], y[1], y[2]});
+            if (std::abs(area) < 1e-9f || right - left > float(r.width) / 2) // behind the head
+                continue;
+            for (int v = std::max(0, int(top - 1)); v < std::min(r.height, int(bottom + 2)); ++v)
+                for (int u = std::max(0, int(left - 1)); u < std::min(r.width, int(right + 2)); ++u) {
+                    const float px = float(u) + .5f - x[0], py = float(v) + .5f - y[0],
+                                b = (px * (y[2] - y[0]) - (x[2] - x[0]) * py) / area,
+                                c = ((x[1] - x[0]) * py - px * (y[1] - y[0])) / area;
+                    if (b < -.2f || c < -.2f || b + c > 1.2f)
+                        continue;
+                    float& share = r.share[size_t(v) * size_t(r.width) + size_t(u)];
+                    share = std::max(share, far[0] * (1 - b - c) + far[1] * b + far[2] * c);
+                }
+        }
+        return r;
+    }
+    // A pen draws one width on the picture of the film. Unrolled on a cylinder, a stroke on the nose is as
+    // wide as one on the cheek, but the nose stands further from the axis and stretches it again. This takes
+    // the stretch out of every crossing of a row with a stroke. Long crossings run along the row and stay.
+    static void even(Picture& p, const Relief& r) {
+        std::vector<float> line(size_t(p.width));
+        for (int y = 0; y < p.height; ++y) {
+            u8* row = &p.rgba[4 * size_t(y) * size_t(p.width)];
+            std::fill(line.begin(), line.end(), 0.f);
+            bool any = false;
+            for (int x = 0; x < p.width;) {
+                if (!row[4 * x + 2]) {
+                    ++x;
+                    continue;
+                }
+                int end = x;
+                float sum = 0, middle = 0;
+                for (; end < p.width && row[4 * end + 2]; ++end) {
+                    sum += float(row[4 * end + 2]);
+                    middle += float(row[4 * end + 2]) * (float(end) + .5f);
+                }
+                middle /= sum;
+                const size_t at = size_t(std::min(y / 8, r.height - 1)) * size_t(r.width) +
+                                  size_t(std::clamp(int(middle / 8), 0, r.width - 1));
+                float share = r.share[at] > 0 ? std::clamp(r.share[at], .7f, 2.5f) : 1.f;
+                share += (1 - share) * smooth(24, 60, float(end - x));
+                const float half = float(end - x) / (2 * share) + 1;
+                const int last = std::min(p.width, int(middle + half) + 2);
+                for (int u = std::max(0, int(middle - half) - 1); u < last; ++u) {
+                    // The mean of the old stroke over the texels that this one stands for.
+                    const float a = middle + (float(u) - middle) * share, b = a + share;
+                    float covered = 0;
+                    for (int q = std::max(x, int(std::floor(a))); q < std::min(end, int(std::ceil(b))); ++q)
+                        covered += float(row[4 * q + 2]) *
+                                   std::max(0.f, std::min(b, float(q + 1)) - std::max(a, float(q)));
+                    line[size_t(u)] = std::max(line[size_t(u)], covered / share);
+                }
+                any = true;
+                x = end;
+            }
+            if (any)
+                for (int x = 0; x < p.width; ++x)
+                    row[4 * x + 2] = u8(std::clamp(line[size_t(x)] + .5f, 0.f, 255.f));
+        }
+    }
     // A face is one picture, or the first of a row of pictures that each change a part of it.
-    PicturePtr face(const Json& j) {
+    PicturePtr face(const Json& j, const Relief& r) {
         std::vector<string> names;
         if (j.has("warstwy"))
             for (const auto& n : list(j.at("warstwy"), "warstwy", 1))
@@ -536,6 +674,7 @@ class Record {
                     std::copy(c, c + 3, &all.rgba[k]);
             }
         }
+        even(all, r);
         return p = std::make_shared<Picture>(std::move(all));
     }
     // Bones and shapes to places and normals, one for every welded vertex.
@@ -640,12 +779,20 @@ class Record {
         return int(ink.maps.size()) - 1;
     }
     // Paint that is neither on the mesh nor on the face. Only what the camera of the film saw counts here.
-    void views(InkPose& ink, const Thing& t) {
+    void views(InkPose& ink, const Thing& t, const Json* extra) {
         const Json& ob = *t.ob;
-        if (!ob.has("widoki") || ob.at("widoki").type == Json::Null)
-            return;
         const int first = int(ink.views.size());
-        for (const auto& set : list(ob.at("widoki"), "widoki")) {
+        if (extra)
+            views(ink, ob, extra->at("widoki"), *added);
+        if (ob.has("widoki") && ob.at("widoki").type != Json::Null)
+            views(ink, ob, ob.at("widoki"), shot);
+        for (int f = 0; f < block; ++f) {
+            ink.styles[size_t(t.base + f)].view = first;
+            ink.styles[size_t(t.base + f)].views = int(ink.views.size()) - first;
+        }
+    }
+    void views(InkPose& ink, const Json& ob, const Json& sets, const Blob& from) {
+        for (const auto& set : list(sets, "widoki")) {
             const string& frame = set.at("uklad").text("uklad");
             const Place where =
                             frame == "swiat" ? Place{} : place(ob.at(frame == "M" ? "M" : "glowa"), "widoki"),
@@ -672,25 +819,18 @@ class Record {
                 const string& name = j.at("mapa").text("mapa");
                 auto& picture = pictures["view:" + name];
                 if (!picture)
-                    picture = std::make_shared<Picture>(inside(name));
+                    picture = std::make_shared<Picture>(inside(name, from));
                 v.map = mapIndex(ink, picture);
                 ink.views.push_back(v);
             }
         }
-        for (int f = 0; f < block; ++f) {
-            ink.styles[size_t(t.base + f)].view = first;
-            ink.styles[size_t(t.base + f)].views = int(ink.views.size()) - first;
-        }
     }
     // Paint and strokes of the 64 fields of one thing.
-    void dress(Moment& m, Thing& t, const Json& light, const Json& scene, const Camera& eye, V centre) {
+    void dress(Moment& m, Thing& t, const Json& light, const Json& scene) {
         const Json& ob = *t.ob;
         InkPose& ink = *m.ink;
         const V stroke = color(light.at("kreska"), "kreska");
-        const float share = real(light, "kreska_ile"), scale = eye.perMetre(centre);
-        const float area = std::min(.55f * scale * scale, .6f * 1080 * 1080 * o.aspect),
-                    smallest = real(scene, "wyspa");
-        const auto patch = [&](float part) { return std::sqrt(smallest * part * area) / scale / .016f; };
+        const float share = real(light, "kreska_ile"), smallest = real(scene, "wyspa");
         for (int f = 0; f < fieldsPerFigure; ++f) {
             InkStyle& s = ink.styles[size_t(t.base + f)];
             const auto& tones = t.tones[size_t(f)];
@@ -709,7 +849,8 @@ class Record {
             s.lead = t.base;
             s.soft = real(scene, "sig_ton") / 7;
             s.gap = real(scene, "prog_glebi") / .02f;
-            s.patch = patch(1);
+            s.patch = smallest;
+            s.body = t.base / block % 512;
         }
         if (!t.actor)
             return;
@@ -725,17 +866,17 @@ class Record {
             s.rim = float(number(rims[size_t(f)], "rim"));
             if (kind == "twarz") {
                 s.soft *= .45f;
-                s.patch = patch(real(info, "wyspa_twarzy", 1));
+                s.patch = smallest * real(info, "wyspa_twarzy", 1);
             } else if (kind == "oko") { // eyes and teeth: small, and drawn in two tones on purpose
                 s.soft *= .13f;
                 s.patch = 0;
                 s.deepEdge = -9;
             } else if (kind == "cialo" && real(info, "uprosc", 0) > 0)
-                s.patch = patch(std::max(1.f, .015f / std::max(1e-6f, smallest)));
+                s.patch = std::max(smallest, .015f);
             const auto& step = list(steps[size_t(f)], "skoki", 3);
             const float deeper = float(number(step[0], "skoki"));
             if (deeper > 1) {
-                s.gap *= deeper;
+                s.relief = deeper;
                 s.gapLow = float(number(step[1], "skoki"));
                 s.gapHigh = float(number(step[2], "skoki"));
             }
@@ -751,6 +892,10 @@ class Record {
         for (const auto& [name, tone] : {std::pair{"szyja", -.6f}, {"x21", .6f}})
             if (const int f = a.field(name); f >= 0)
                 ink.styles[size_t(t.base + f)].tone = tone; // the shadow of the jaw, the light on a brow
+        if (ob.has("brwi") && ob.at("brwi").type == Json::Text)
+            for (auto name : {"brwi", "x21"})
+                if (const int f = a.field(name); f >= 0)
+                    ink.styles[size_t(t.base + f)].gap = 1e9f; // no step from a brow draws a stroke
     }
 
     void figure(Moment& m, Thing& t, int index, const Camera& eye, V key) {
@@ -835,19 +980,23 @@ class Record {
         }();
         const bool above = toward.z > -.25f;
         const V lamp = unit(key);
+        // Half a step across the light, towards where the head looks. It keeps the normals below from turning
+        // round between two corners of a triangle where the real ones point at the lamp.
+        const V ahead = back.y * -1.f, slant = ahead - lamp * dot(ahead, lamp),
+                aside = unit(length(slant) > 1e-3f
+                                 ? slant
+                                 : cross(lamp, std::abs(lamp.z) < .9f ? V{0, 0, 1} : V{1, 0, 0})) *
+                        .5f;
         // The normal that gives such a place its tone, as close to the real one as that allows.
         auto facing = [&](V rest, V n) {
             const V d = rest - ball,
                     e{d.x / square_(across.x), d.y / square_(across.y), d.z / square_(across.z)};
             const float tone =
                 std::clamp(dot(e, viewer) / std::max(1e-9f, length(e) * length(viewer)) + .12f, -1.f, 1.f);
-            V side = n - lamp * dot(n, lamp);
-            if (length(side) < 1e-4f)
-                side = cross(lamp, std::abs(lamp.z) < .9f ? V{0, 0, 1} : V{1, 0, 0});
-            return lamp * tone + unit(side) * std::sqrt(1 - tone * tone);
+            return lamp * tone + unit(n - lamp * dot(n, lamp) + aside) * std::sqrt(1 - tone * tone);
         };
         auto below = [&](V r) { // metres below the jaw
-            if (jaw.empty() || r.y > .13f)
+            if (jaw.empty())
                 return -1.f;
             const float x = std::clamp((-r.y + .09f) / .23f, 0.f, 1.f) * float(jaw.size() - 1);
             const size_t i = std::min(size_t(x), jaw.size() - 2);
@@ -855,8 +1004,7 @@ class Record {
         };
 
         Build& b = m.build;
-        std::vector<u32> plain(a.weld.count, ~0u), masked(wrapped ? a.weld.count : 0, ~0u),
-            shown(frontal ? a.weld.count : 0, ~0u);
+        std::vector<u32> plain(a.weld.count, ~0u), masked(wrapped ? a.weld.count : 0, ~0u);
         auto corner = [&](u32 i, bool onFace) {
             Corner c;
             const u32 w = a.weld[i];
@@ -886,53 +1034,86 @@ class Record {
                              : a.hand[i] ? std::min<int>(a.hand[i], 14)
                              : onFace    ? 16 + index % 239
                                          : 0;
-            Corner c[3] = {corner(v[0], onFace), corner(v[1], onFace), corner(v[2], onFace)};
-            const V centre = (c[0].m.rest + c[1].m.rest + c[2].m.rest) / 3;
-            const bool turned = frontal && centre.z > frontalFrom && centre.y < .075f &&
-                                (layer < 0 ? f : painted(layer, c)) == skin;
-            if (turned)
-                for (auto& q : c)
-                    q.v.n = facing(q.m.rest, q.v.n);
-            const bool nearNeck =
-                !jaw.empty() &&
-                (a.head[i] || onFace || (std::abs(centre.x) < .1f && centre.z > jaw.back() - .05f));
-            if (nearNeck) {
-                float most = -1;
-                for (auto& q : c)
-                    most = std::max(most, q.cut = below(q.m.rest));
-                const int own = layer < 0 ? f : painted(layer, c);
-                // Skin under the jaw is one patch of shade. The table may name cloth there, where no
-                // camera of the film ever looked.
-                const bool isSkin = own == skin, wrong = a.group[size_t(own)] == cloth &&
-                                                         centre.z < jaw.front() && (a.head[i] || onFace);
-                if (most > 0 && (isSkin || wrong || onFace)) {
-                    const std::vector<Corner> whole{c[0], c[1], c[2]};
-                    b.fan(clip(whole, true), material, part);
-                    auto under = clip(whole, false);
-                    for (auto& q : under) {
-                        q.m.over = 0;
-                        q.cut = deep + wider * std::max(0.f, .05f - std::abs(q.m.rest.x)) - below(q.m.rest);
-                        if (!above || q.m.rest.y < -.075f || q.m.rest.y > .115f)
-                            q.cut = -1;
+            const Corner corners[3] = {corner(v[0], onFace), corner(v[1], onFace), corner(v[2], onFace)};
+            const int own = layer < 0 ? f : painted(layer, corners);
+            auto put = [&](const Corner* c, bool shared) {
+                const V centre = (c[0].m.rest + c[1].m.rest + c[2].m.rest) / 3;
+                const bool nearNeck =
+                    !jaw.empty() &&
+                    (a.head[i] || onFace || (std::abs(centre.x) < .1f && centre.z > jaw.back() - .05f));
+                if (nearNeck) {
+                    std::vector<Corner> whole{c[0], c[1], c[2]};
+                    float most = -1;
+                    for (auto& q : whole)
+                        most = std::max(most, q.cut = below(q.m.rest));
+                    // Skin under the jaw is one patch of shade. The table may name cloth there, where no
+                    // camera of the film ever looked.
+                    const bool isSkin = own == skin, wrong = a.group[size_t(own)] == cloth &&
+                                                             centre.z < jaw.front() && (a.head[i] || onFace);
+                    if (most > 0 && (isSkin || wrong || onFace)) {
+                        b.fan(clip(whole, true), material, part);
+                        auto under = clip(whole, false);
+                        // Takes away what lies past a plane at rest. The shade ends on two of them.
+                        auto past = [&](float sign, float y, int other) {
+                            for (auto& q : under)
+                                q.cut = sign * (q.m.rest.y - y);
+                            b.fan(clip(under, false), other, part);
+                            under = clip(under, true);
+                        };
+                        const int bare = wrong ? t.base + skin : material;
+                        past(1, .115f, material);
+                        for (auto& q : under)
+                            q.m.over = 0;
+                        if (above && (isSkin || wrong)) {
+                            past(-1, -.075f, bare);
+                            for (auto& q : under)
+                                q.cut = deep + wider * std::max(0.f, .05f - std::abs(q.m.rest.x)) -
+                                        below(q.m.rest);
+                            b.fan(clip(under, false), t.base + neck, part);
+                            under = clip(under, true);
+                        }
+                        b.fan(under, bare, part);
+                        return;
                     }
-                    if (isSkin || wrong) {
-                        b.fan(clip(under, false), t.base + neck, part);
-                        b.fan(clip(under, true), wrong ? t.base + skin : material, part);
-                    } else
-                        b.fan(under, material, part);
-                    continue;
                 }
+                u32 id[3];
+                for (int k = 0; k < 3; ++k) {
+                    u32 single = ~0u;
+                    u32& known = !shared || (onFace && !wrapped) ? single
+                                 : onFace                        ? masked[v[k]]
+                                                                 : plain[v[k]];
+                    if (known == ~0u)
+                        known = b.add(c[k].v, c[k].m);
+                    id[k] = known;
+                }
+                b.face(id[0], id[1], id[2], material, part);
+            };
+            // The part of the skin that is lit from the side of the viewer ends on two planes at rest. The
+            // triangles are cut there, or the patch of light would have teeth.
+            auto lit = [&](V r) { return r.z > frontalFrom && r.y < .075f; };
+            if (!frontal || own != skin ||
+                !(lit(corners[0].m.rest) || lit(corners[1].m.rest) || lit(corners[2].m.rest))) {
+                put(corners, true);
+                continue;
             }
-            u32 id[3];
-            for (int k = 0; k < 3; ++k) {
-                u32& known = onFace && wrapped ? masked[v[k]] : turned ? shown[v[k]] : plain[v[k]];
-                if (onFace && (!wrapped || turned))
-                    known = ~0u;
-                if (known == ~0u)
-                    known = b.add(c[k].v, c[k].m);
-                id[k] = known;
-            }
-            b.face(id[0], id[1], id[2], material, part);
+            auto each = [&](const std::vector<Corner>& piece, bool turned) {
+                for (size_t k = 2; k < piece.size(); ++k) {
+                    Corner c[3] = {piece[0], piece[k - 1], piece[k]};
+                    if (turned)
+                        for (auto& q : c)
+                            q.v.n = facing(q.m.rest, q.v.n);
+                    put(c, false);
+                }
+            };
+            std::vector<Corner> whole(corners, corners + 3);
+            for (auto& q : whole)
+                q.cut = frontalFrom - q.m.rest.z;
+            each(clip(whole, false), false);
+            auto upper = clip(whole, true);
+            for (auto& q : upper)
+                q.cut = q.m.rest.y - .075f;
+            each(clip(upper, false), false);
+            each(clip(upper, true), true);
         }
         if (ob.has("brwi") && ob.at("brwi").type == Json::Text)
             brows(b, t, index, eye, head, round);
@@ -1109,7 +1290,8 @@ class Record {
             if (const int f = t.actor->field("blik"); f >= 0)
                 t.shines[size_t(f)] = true;
             if (ob.has("twarz") && ob.at("twarz").type == Json::Object)
-                t.face = face(ob.at("twarz").at(ob.at("twarz_film").text("twarz_film")));
+                t.face = face(ob.at("twarz").at(ob.at("twarz_film").text("twarz_film")),
+                              relief(*t.actor, ob.at("aktor").text("aktor"), sheet(ob.at("twarz_uklad"))));
         } else if (kind == "bryla") {
             if (truth(ob, "swieci", false))
                 t.shines.assign(64, true);
@@ -1160,8 +1342,8 @@ class Record {
             l.shadows = ink.lamps[0].shadows && same(own, light);
             t.lamp = int(ink.lamps.size());
             ink.lamps.push_back(l);
-            dress(m, t, own, scene, eye, centre);
-            views(ink, t);
+            dress(m, t, own, scene);
+            views(ink, t, more(k, ob.at("id").text("id")));
             // The first figure is the one the light is for, and a prop only when nobody is there.
             const bool hero = t.actor && std::none_of(m.things.begin(), m.things.end(),
                                                       [](const Thing& q) { return q.actor != nullptr; });
@@ -1186,6 +1368,10 @@ class Record {
         ink.marks = m.build.marks;
         ink.parts = m.build.parts;
         ink.line = real(scene, "kreska") * real(scene, "gruba");
+        ink.shortest = real(scene, "min_kreska", 0);
+        ink.frame = filmFrame(k);
+        ink.press =
+            11 + unsigned(filmFrame(k) / 2 % 3); // a drawing lasts two frames, and three grids take turns
         ink.bloom = real(scene, "poswiata");
         ink.bloomFrom = real(scene, "prog_poswiaty");
         ink.grain = real(scene, "ziarno");
@@ -1311,7 +1497,9 @@ class Record {
     std::vector<std::pair<Name, const Json*>> named(int k) const {
         std::vector<std::pair<Name, const Json*>> out;
         std::map<string, int> count;
-        for (const auto& n : list(site(k).side->at("kulisy"), "kulisy")) {
+        const auto here = site(k);
+        const Json& cards = here.side->at("kulisy");
+        for (const auto& n : list(cards, "kulisy")) {
             const Json& j = item("kulisy", n.integer("kulisy", 0, 1 << 24));
             const string& id = j.at("id").text("id");
             out.push_back({{id, count[id]++}, &j});
@@ -1437,6 +1625,8 @@ class Record {
         if (!info.has("malarz") || info.at("malarz").type != Json::Object)
             return;
         for (const auto& [key, value] : info.at("malarz").fields) {
+            if (key == "przed") // numbers for stan.lokiec, which has a name of its own
+                continue;
             if (key != "szyja" && value.type != Json::Null)
                 unknown(name + ".malarz." + key);
             else if (value.type == Json::Object)
@@ -1461,9 +1651,14 @@ class Record {
                     !(key == "widoki" && o.drawn))
                     unknown(ob.at("id").text("id") + "." + key);
             // Numbers for paint that the recording engine works out from rules of its own.
+            std::set<string> done;
+            if (const Json* extra = more(k, ob.at("id").text("id")); extra && o.drawn)
+                for (const auto& n : list(extra->at("zastepuje"), "zastepuje"))
+                    done.insert(n.text("zastepuje"));
             if (figure && ob.has("stan") && ob.at("stan").type == Json::Object)
                 for (const auto& [key, value] : ob.at("stan").fields)
-                    if (value.type != Json::Null && !(value.type == Json::List && value.list.empty()))
+                    if (!done.count(key) && value.type != Json::Null &&
+                        !(value.type == Json::List && value.list.empty()))
                         unknown(ob.at("id").text("id") + ".stan." + key);
         }
         for (const auto& ob : cast(k))
@@ -1962,6 +2157,75 @@ class Traced {
 };
 } // namespace
 
+std::vector<float> pressure(unsigned seed, size_t count) {
+    std::mt19937 bits(seed);
+    const auto uniform = [&] {
+        const double high = double(bits() >> 5), low = double(bits() >> 6);
+        return (high * 67108864 + low) / 9007199254740992.;
+    };
+    std::vector<float> out;
+    while (out.size() < count) {
+        double a, b, r;
+        do {
+            a = 2 * uniform() - 1;
+            b = 2 * uniform() - 1;
+            r = a * a + b * b;
+        } while (r >= 1 || r == 0);
+        const double f = std::sqrt(-2 * std::log(r) / r);
+        out.insert(out.end(), {float(f * b), float(f * a)});
+    }
+    out.resize(count);
+    return out;
+}
+std::vector<float> paper(int width, int height) {
+    const int w = width + 256, h = height + 256, w2 = w / 2 + 1, h2 = h / 2 + 1;
+    const size_t fine = size_t(w) * size_t(h);
+    const auto numbers = pressure(5, fine + size_t(w2) * size_t(h2));
+    // A blur of half a pixel. Behind the edge the sheet is mirrored.
+    float bell[3] = {1, std::exp(-2.f), std::exp(-8.f)};
+    const float sum = bell[0] + 2 * (bell[1] + bell[2]);
+    for (float& b : bell)
+        b /= sum;
+    std::vector<float> rows(fine), out(fine);
+    const auto blur = [&](const float* from, float* to, int n, int step) {
+        for (int i = 0; i < n; ++i) {
+            float v = bell[0] * from[i * step];
+            for (int k = 1; k < 3; ++k) {
+                const int below = std::abs(i - k), above = i + k < n ? i + k : 2 * (n - 1) - i - k;
+                v += bell[k] * (from[below * step] + from[above * step]);
+            }
+            to[i * step] = v;
+        }
+    };
+    for (int y = 0; y < h; ++y)
+        blur(&numbers[size_t(y) * size_t(w)], &rows[size_t(y) * size_t(w)], w, 1);
+    for (int x = 0; x < w; ++x)
+        blur(&rows[size_t(x)], &out[size_t(x)], h, w);
+    // Coarser flakes of twice the size lie under it.
+    const auto place = [](int i, int large, int small) {
+        const float at =
+            std::clamp((float(i) + .5f) * float(small) / float(large) - .5f, 0.f, float(small - 1));
+        const int low = std::min(int(at), small - 2);
+        return std::pair{low, at - float(low)};
+    };
+    for (int y = 0; y < h; ++y) {
+        const auto [v, fy] = place(y, h, h2);
+        const float *top = &numbers[fine + size_t(v) * size_t(w2)], *below = top + w2;
+        for (int x = 0; x < w; ++x) {
+            const auto [u, fx] = place(x, w, w2);
+            const float flake = (top[u] * (1 - fx) + top[u + 1] * fx) * (1 - fy) +
+                                (below[u] * (1 - fx) + below[u + 1] * fx) * fy;
+            float& o = out[size_t(y) * size_t(w) + size_t(x)];
+            o = 1.15f * o + .22f * flake;
+        }
+    }
+    return out;
+}
+std::array<int, 2> paperShift(int frame) {
+    std::mt19937 bits(unsigned(frame) * 7 + 1);
+    const int y = int(bits() & 255), x = int(bits() & 255);
+    return {x, y};
+}
 World readRecord(const fs::path& shot, const RecordOptions& options) {
     auto record = std::make_shared<Record>(shot, options);
     World world;

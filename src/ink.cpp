@@ -263,7 +263,7 @@ class Drawing {
                     change(s);
             if (s.lead >= count || s.lamp < 0 || s.lamp >= int(ink.lamps.size()) || s.map >= maps ||
                 s.over >= maps || s.first < 0 || s.first >= count || s.pairs >= int(ink.pairs.size()) ||
-                s.row < 0 || s.row > 63 || s.views < 0 || s.views > 8 ||
+                s.row < 0 || s.row > 63 || s.body < 0 || s.body > 511 || s.views < 0 || s.views > 8 ||
                 (s.views && (s.view < 0 || s.view + s.views > int(ink.views.size()))))
                 throw runtime_error("A style of a recorded drawing points past its tables");
             inks.push_back(record(s, true));
@@ -271,7 +271,7 @@ class Drawing {
                               {u32(s.map + 1), u32(s.over + 1), u32(s.first) + 1,
                                s.views ? u32(s.view) | u32(s.views) << 16 : 0},
                               {s.soft, s.patch, s.gap, s.tone},
-                              {s.gapLow, s.gapHigh, 0, 0}});
+                              {s.gapLow, s.gapHigh, float(s.body), s.relief}});
         }
         marks = ink.marks;
         vertices = mesh.vertices;
@@ -380,7 +380,8 @@ class Drawing {
 };
 
 struct Programs {
-    Program raster, shadow, surface, across, down, tone, islands, line, glow, finish, video, paint, pen, eye;
+    Program raster, shadow, surface, across, down, tone, islands, line, glow, finish, video, paint, pen, eye,
+        brief;
     void compile(const Options& o, bool painted) {
         auto& d = o.shaders;
         const std::string extra = painted ? "#define PAINTED 1\n" : "";
@@ -390,16 +391,19 @@ struct Programs {
         across.compile(d, {"ink_frame.glsl", "ink_fields.glsl"}, "#define ACROSS 1\n");
         down.compile(d, {"ink_frame.glsl", "ink_fields.glsl"});
         tone.compile(d, {"ink_frame.glsl", "ink_traits.glsl", "ink_tone.glsl"}, extra);
-        islands.compile(d, {"ink.glsl", "ink_frame.glsl", "ink_traits.glsl", "ink_islands.glsl"}, extra);
+        islands.compile(
+            d, {"ink.glsl", "ink_frame.glsl", "ink_traits.glsl", "ink_forest.glsl", "ink_islands.glsl"},
+            extra);
         line.compile(d, {"ink.glsl", "ink_frame.glsl", "ink_traits.glsl", "ink_line.glsl"}, extra);
         if (painted) {
+            brief.compile(d, {"ink_frame.glsl", "ink_forest.glsl", "ink_short.glsl"});
             paint.compile(d, {"ink_frame.glsl", "ink_traits.glsl", "ink_paint.glsl"}, extra);
             pen.compile(d, {"ink_frame.glsl", "ink_mark.glsl"}, "", true);
             eye.compile(d, {"ink_frame.glsl", "ink_mark.glsl"}, "#define EYE 1\n", true);
         }
-        glow.compile(d, {"ink.glsl", "ink_frame.glsl", "ink_finish.glsl"}, "#define GLOW 1\n");
+        glow.compile(d, {"ink.glsl", "ink_frame.glsl", "ink_finish.glsl"}, extra + "#define GLOW 1\n");
         finish.compile(d, {"ink.glsl", "ink_frame.glsl", "ink_finish.glsl"},
-                       o.p010 ? "#define OUTPUT_FORMAT rgba16f\n" : "");
+                       extra + (o.p010 ? "#define OUTPUT_FORMAT rgba16f\n" : ""));
         if (o.nv12 || o.p010)
             video.compile(d, {o.p010 ? "p010.glsl" : "nv12.glsl"});
     }
@@ -568,9 +572,9 @@ void checkInkShaders(const std::filesystem::path& dir) {
 // Maps, lamps, strokes and the set of a recorded drawing on the card.
 namespace {
 struct Painter {
-    Texture maps, painted, pens, bodies[2];
+    Texture maps, painted, pens, bodies[2], halo, grain;
     Target penTarget, eyeTarget;
-    Buffer sheets, views, lamps, pairs, strokes;
+    Buffer sheets, views, lamps, pairs, strokes, press;
     std::vector<PicturePtr> loaded;
     PaintedSet set;
     size_t penCount = 0;
@@ -582,8 +586,14 @@ struct Painter {
         penTarget.make(&pens, nullptr);
         eyeTarget.make(&drawn, nullptr);
         set.make(w, h);
+        halo.make(15, (w + 3) / 4, (h + 3) / 4, GL_RGBA16F);
+        const auto sheet = paper(w, h);
+        grain.make(15, w + 256, h + 256, GL_R16F);
+        grain.unit(15);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w + 256, h + 256, GL_RED, GL_FLOAT, sheet.data());
     }
-    void load(const InkPose& ink, float unit) {
+    void load(const InkPose& ink, int w, int h, float unit) {
         int most = 8;
         std::vector<Row> sizes;
         for (const auto& m : ink.maps) {
@@ -646,6 +656,13 @@ struct Painter {
         penCount = ink.pens.size();
         lines.resize(std::max<size_t>(lines.size(), 3));
         strokes.upload(0, lines, true);
+        // One node of the pressure for about 70 pixels at 1080 lines, and a few more to spare.
+        const int rows = std::max(3, int(float(h) / (70 * unit)) + 3),
+                  columns = std::max(3, int(float(w) / (70 * unit)) + 3);
+        std::vector<float> nodes{float(columns), float(rows)};
+        const auto numbers = pressure(ink.press, size_t(rows) * size_t(columns));
+        nodes.insert(nodes.end(), numbers.begin(), numbers.end());
+        press.upload(6, nodes, true);
         check("recorded drawing");
     }
     static V unit_(V v) { return unit(v); }
@@ -845,8 +862,10 @@ void renderInk(World& world, const Options& o, const Submit& submit) {
         f.keyColor = {display(lamps.tint), 0};
         if (ink) {
             f.right.w *= ink->line;
+            f.mapSpan.xyz.z = look.boil;
             f.mist.w = 0;
-            f.finish.xyz = {ink->bloom * look.bloom, ink->grain * look.grain, ink->vignette * look.vignette};
+            f.finish.xyz = {ink->bloom * look.bloom, ink->grain * look.grain * std::clamp(unitLine, .5f, 1.f),
+                            ink->vignette * look.vignette};
         }
         frameBuffer.put(0, &f, sizeof f, true, GL_UNIFORM_BUFFER);
 
@@ -854,7 +873,7 @@ void renderInk(World& world, const Options& o, const Submit& submit) {
         if (!still)
             drawing.send();
         if (ink)
-            painter->load(*ink, unitLine);
+            painter->load(*ink, w, h, unitLine);
         r.uploadMs = elapsed(upload);
         r.triangles = drawing.faces.size();
         r.reserved = drawing.reserved();
@@ -923,6 +942,26 @@ void renderInk(World& world, const Options& o, const Submit& submit) {
             fields.image(0);
             tones[0].image(1);
             dispatch(w, h);
+            // One dispatch reaches 65535 groups along an axis, so large frames spread over rows of groups.
+            auto spread = [](size_t count) {
+                const size_t groups = (count + 63) / 64, wide = std::min<size_t>(groups, 32768);
+                glDispatchCompute(GLuint(wide), GLuint((groups + wide - 1) / wide), 1);
+            };
+            static const std::array<std::int32_t, 513> none{};
+            state.put(5, none.data(), sizeof none, true);
+            if (ink && ink->shortest > 0) {
+                p.brief.use();
+                for (int i = 0; i < 3; ++i)
+                    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, i, forest[i].id);
+                fields.image(0, GL_READ_WRITE);
+                glUniform1f(1, ink->shortest);
+                for (int step = 0; step < 4; ++step) {
+                    glUniform1i(0, step);
+                    spread(step ? pixels : size_t(h));
+                    glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_SHADER_IMAGE_ACCESS_BARRIER_BIT |
+                                    GL_TEXTURE_FETCH_BARRIER_BIT);
+                }
+            }
             times.stamp(3);
 
             for (int k = 0; k < 2; ++k) {
@@ -956,16 +995,10 @@ void renderInk(World& world, const Options& o, const Submit& submit) {
             p.islands.use();
             for (int i = 0; i < 5; ++i)
                 glBindBufferBase(GL_SHADER_STORAGE_BUFFER, i, forest[i].id);
-            const std::int32_t none = 0;
-            state.put(5, &none, sizeof none, true);
+            glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 5, state.id);
             glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 6, drawing.palette().id);
             tones[2].unit(0);
             tones[0].image(0);
-            // One dispatch reaches 65535 groups along an axis, so large frames spread over rows of groups.
-            auto spread = [](size_t count) {
-                const size_t groups = (count + 63) / 64, wide = std::min<size_t>(groups, 32768);
-                glDispatchCompute(GLuint(wide), GLuint((groups + wide - 1) / wide), 1);
-            };
             for (int kind = 0; kind < 3; ++kind) {
                 glUniform1i(1, kind);
                 for (int step = 0; step < 4; ++step) {
@@ -1004,6 +1037,7 @@ void renderInk(World& world, const Options& o, const Submit& submit) {
                 painter->set.before.unit(7);
                 glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, painter->lamps.id);
                 glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 5, painter->pairs.id);
+                glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 6, painter->press.id);
             }
             dispatch(w, h);
             if (ink && !ink->eyes.empty()) {
@@ -1035,18 +1069,33 @@ void renderInk(World& world, const Options& o, const Submit& submit) {
         if (look.bloom > 0 && !still) {
             p.glow.use();
             glUniform1f(1, ink ? ink->bloomFrom : .82f);
-            for (int step = 0; step < 3; ++step) {
+            const auto run = [&](int step, const Texture& from, const Texture& to) {
                 glUniform1i(0, step);
                 drawn.unit(0);
-                glow[step == 2 ? 1 : 0].unit(1);
-                glow[step == 1 ? 1 : 0].image(0);
+                from.unit(1);
+                to.image(0);
                 dispatch(glow[0].w, glow[0].h);
+            };
+            run(0, glow[0], glow[0]);
+            if (ink) { // a record has two glows, one inside the other
+                glUniform1f(2, 4);
+                run(1, glow[0], glow[1]);
+                run(2, glow[1], painter->halo);
+                glUniform1f(2, 14);
             }
+            run(1, glow[0], glow[1]);
+            run(2, glow[1], glow[0]);
         }
         p.finish.use();
         glClearTexImage(result.id, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
         drawn.unit(0);
         glow[0].unit(1);
+        if (ink) {
+            const auto shift = paperShift(ink->frame);
+            painter->halo.unit(2);
+            painter->grain.unit(3);
+            glUniform2i(0, shift[0], shift[1]);
+        }
         result.image(0);
         dispatch(w, h);
         times.stamp(7);

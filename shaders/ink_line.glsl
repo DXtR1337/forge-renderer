@@ -11,12 +11,18 @@ layout(binding = 4) uniform usampler2D sides;      // light and deep shade as si
 #ifdef PAINTED
 layout(std430, binding = 4) readonly buffer Lamps { Lamp lamp[]; };
 layout(std430, binding = 5) readonly buffer Pairs { float pair[]; }; // 64 by 64 for each figure
+layout(std430, binding = 6) readonly buffer Press { vec2 nodes; float node[]; };
 layout(binding = 5) uniform usampler2D painted;
 layout(binding = 6) uniform sampler2D behind; // the set, and the part of it before the figures
 layout(binding = 7) uniform sampler2D before;
 #endif
 layout(rgba16f, binding = 0) writeonly uniform image2D drawn;
 ivec2 extent;
+#ifdef PAINTED
+const float COVER = .92; // how much of the paint a stroke hides
+#else
+const float COVER = .94;
+#endif
 
 struct Near { vec2 side, tone; float scale; };
 // A value of one field at any point, from the pixels that show this field.
@@ -101,7 +107,11 @@ vec3 paint(uint field, vec2 p, vec2 pixel, float noise, Near n) {
             vec2 dx = read(field, p + vec2(1., 0.)).side - read(field, p - vec2(1., 0.)).side;
             vec2 dy = read(field, p + vec2(0., 1.)).side - read(field, p - vec2(0., 1.)).side;
             vec2 slope = .5 * sqrt(dx * dx + dy * dy);
+#ifdef PAINTED
+            cover = vec2(toneCover(n.side.x + .02 * noise, slope.x), toneCover(n.side.y, slope.y));
+#else
             cover = vec2(toneCover(n.side.x, slope.x), toneCover(n.side.y, slope.y));
+#endif
         }
         color = toneColor(color, c.shade.rgb, c.deep.rgb, cover.x, cover.y);
 #ifdef PAINTED
@@ -125,6 +135,23 @@ vec3 paint(uint field, vec2 p, vec2 pixel, float noise, Near n) {
     return mix(color, mist.rgb, mistAmount(depth, mist.w, 0.));
 }
 #ifdef PAINTED
+// How hard the pen presses here, -1 to 1: normal numbers on a coarse grid with a cubic between them.
+// It decides where a stroke swells and where it fades, so it is the noise of the record, not one of our own.
+float press(vec2 p) {
+    vec2 at = (p + .5) * nodes / size.xy - .5, f = fract(at), g = 1. - f;
+    ivec2 i = ivec2(floor(at)), last = ivec2(nodes) - 1;
+    vec2 w[4];
+    w[0] = -.75 * f * g * g;
+    w[1] = (1.25 * f - 2.25) * f * f + 1.;
+    w[2] = (1.25 * g - 2.25) * g * g + 1.;
+    w[3] = 1. - w[0] - w[1] - w[2];
+    float sum = 0.;
+    for (int k = 0; k < 16; ++k) {
+        ivec2 n = clamp(i + ivec2(k & 3, k >> 2) - 1, ivec2(0), last);
+        sum += w[k & 3].x * w[k >> 2].y * node[n.y * (last.x + 1) + n.x];
+    }
+    return clamp(sum / 1.6, -1., 1.);
+}
 // Strokes somebody painted on the body, for one of the four samples of a pixel.
 float fixedStroke(ivec2 pixel, int s) {
     return float(texelFetch(painted, 2 * pixel + ivec2(s & 1, s >> 1), 0).r >> 24) / 255.;
@@ -138,11 +165,12 @@ void main() {
     uvec4 f = texelFetch(ids, pixel, 0);
     vec4 w = texelFetch(weights, pixel, 0);
     vec3 color = vec3(0.);
-    float noise = mapSpan.z * inkNoise(vec2(pixel) / (46. * size.w), int(ahead.w));
 #ifdef PAINTED
+    float noise = mapSpan.z * press(vec2(pixel));
     vec4 veil = texelFetch(before, pixel, 0);
     bool plain = fixedStroke(pixel, 0) + fixedStroke(pixel, 1) + fixedStroke(pixel, 2) + fixedStroke(pixel, 3) == 0.;
 #else
+    float noise = mapSpan.z * inkNoise(vec2(pixel) / (46. * size.w), int(ahead.w));
     const vec4 veil = vec4(0.);
     const bool plain = true;
 #endif
@@ -218,7 +246,7 @@ void main() {
             // The darker of the two inks draws the border. The sky has none.
             uint owner = A.light.w <= 0. ? b : B.light.w <= 0. ? a : dot(B.line.rgb, vec3(1.)) < dot(A.line.rgb, vec3(1.)) ? b : a;
             float depth = eye.w / max(owner == a ? n.scale : read(b, at).scale, 1e-3);
-            c = mix(c, mix(ink[owner].line.rgb, mist.rgb, mistAmount(depth, mist.w, 0.)), stroke * .94);
+            c = mix(c, mix(ink[owner].line.rgb, mist.rgb, mistAmount(depth, mist.w, 0.)), stroke * COVER);
         }
 #ifdef PAINTED
         if (a != 0u)

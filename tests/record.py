@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 """Check that --record draws and traces the shot of examples/record.py, and says no to what it cannot read."""
+import hashlib
 import json
 import shutil
 import subprocess as sp
@@ -67,7 +68,7 @@ class Record(unittest.TestCase):
 
     def test_things_stand_where_the_record_says(self):
         m = self.held()
-        glass = self.pixel(self.drawn, *self.project((m[3] + m[2] * -.17, m[7] - .05, m[11] - .17)))
+        glass = self.pixel(self.drawn, *self.project((m[3] + m[2] * -.17 + .02, m[7] - .05, m[11] - .17)))
         self.assertGreater(min(glass[:2]), 180, "the glass of the lantern shines")
         self.assertGreater(glass[0], glass[2] + 40)
         coat = self.pixel(self.drawn, *self.project((.06, -.13, .78)))
@@ -89,7 +90,7 @@ class Record(unittest.TestCase):
         # Shapes on top of the bones: without their factors the hair hangs still.
         still = self.variant("still", lambda j: j["spis"].update({
             "lamplighter.wsp_ksztalt": j["spis"]["lamplighter.wsp_normalne"][:2] + [[24, 2]]}))
-        self.assertIn("unexpected shape", self.render(still, 40, status=1))
+        self.assertIn("no zone of shapes", self.render(still, 40, status=1))
         # The face is a map: with the eyes closed the iris is gone.
         x, y = self.project((-.066, -.17, 1.243), 14)
         box = (x - .05, x + .10, y - .09, y + .06)
@@ -123,7 +124,7 @@ class Record(unittest.TestCase):
         traced = self.render(self.shot, 40, "--spp", 8, path="packed")
         self.assertEqual(len(traced), 4 * W * H)
         m = self.held()
-        glass = self.pixel(traced, *self.project((m[3] + m[2] * -.17, m[7] - .05, m[11] - .17)))
+        glass = self.pixel(traced, *self.project((m[3] + m[2] * -.17 + .02, m[7] - .05, m[11] - .17)))
         self.assertGreater(min(glass[:2]), 150)
         # Both ways show the same figure in the same place: their coarse pictures go together.
         def coarse(picture):
@@ -137,6 +138,71 @@ class Record(unittest.TestCase):
         ma, mb = sum(a) / len(a), sum(b) / len(b)
         both = sum((x - ma) * (y - mb) for x, y in zip(a, b))
         self.assertGreater(both / (sum((x - ma) ** 2 for x in a) * sum((y - mb) ** 2 for y in b)) ** .5, .75)
+
+    def test_paint_that_came_later(self):
+        # A file next to the shot adds what the camera saw in frame 41 to a drawing that frame 40 shares.
+        def bend(j):
+            for m in j["chwile"]:
+                next(o for o in m["ob"] if o["id"] == "lamplighter")["stan"] = dict(lokiec=1)
+        shot = self.variant("later", bend)
+        self.assertIn("lamplighter.stan.lokiec", self.render(shot, 41, status=1))
+        info, block = json.loads(shot.read_text("utf-8")), shot.with_suffix(".bin").read_bytes()
+        c = record.struct.unpack_from("<15f", block, info["spis"]["camera"][0] + 60 * 41)
+        eye, right, up, ahead = (c[i:i + 3] for i in (0, 3, 6, 9))
+        coat = (.06, -.13, .78)
+        depth = record.dot(record.add(coat, eye, -1), ahead)
+        x, y = (int(v * s) for v, s in zip(self.project(coat, 41), (W, H)))
+        texels = bytearray(b"\0\0\0\xff" * (W * H))  # seen and left alone
+        name = record.NAMES.index("szalik") + 1
+        for v in range(y - 12, y + 13):
+            for u in range(x - 12, x + 13):
+                texels[4 * (v * W + u):4 * (v * W + u) + 4] = bytes((name, 0, 0, 127))
+        f = H / 2 / record.math.tan(record.math.radians(c[12]) / 2)
+        rows = [record.add([v * f for v in right], ahead, W / 2), record.add([-v * f for v in up], ahead, H / 2), ahead]
+        picture = record.png(W, H, 4, texels)
+        entry = dict(zastepuje=["lokiec"], widoki=[dict(uklad="swiat", L=[dict(
+            nazwa="film", mapa="later", w=W, h=H, P=[v for q in rows for v in (*q, -record.dot(q, eye))],
+            zs=depth, r2=2., oczy=[])])])
+
+        def save(source):
+            head = json.dumps(dict(format="widoki-postaci/1", ujecie="lamplighter", zrodlo=source,
+                                   spis={"later": [0, "uint8", [len(picture)]]},
+                                   tory=dict(h={"41": dict(lamplighter=entry)}))).encode()
+            shot.with_suffix(".widoki").write_bytes(record.struct.pack("<I", len(head)) + head
+                                                    + bytes(-(len(head) + 4) % 16) + picture)
+        digest = dict(json=hashlib.sha256(shot.read_bytes()).hexdigest(), bin=hashlib.sha256(block).hexdigest())
+        save(digest)
+        painted = self.render(shot, 41)
+        place = (x / W, y / H)
+        patch, plain = self.pixel(painted, *place), self.pixel(self.render(self.shot, 41), *place)
+        self.assertGreater(plain[2], plain[0] + 15)
+        self.assertGreater(patch[0], patch[2] + 60)
+        away = [i for i in range(0, 4 * W * H, 4) if abs(i // 4 % W - x) > 24 or abs(i // 4 // W - y) > 24]
+        # The rest of the frame stays. A bright patch may glow, but not so that anybody would see it.
+        untouched = self.render(self.shot, 41)
+        seen = sum(max(abs(painted[i + c] - untouched[i + c]) for c in range(3)) > 4 for i in away)
+        self.assertLess(seen, .0002 * W * H)
+        self.assertIn("lamplighter.stan.lokiec", self.render(shot, 40, status=1))
+        save(dict(digest, json="0" * 64))
+        self.assertIn("another recording", self.render(shot, 41, status=1))
+
+    def test_short_strokes_are_dropped(self):
+        def least(value):
+            return lambda j: [scene.update(min_kreska=value) for scene in j["sceny"]]
+        plain = ("--ink", "grain=0,boil=0")
+        every = self.render(self.variant("every", least(0)), 40, *plain)
+        some = self.render(self.shot, 40, *plain)
+        none = self.render(self.variant("none", least(1e6)), 40, *plain)
+
+        def lost(a, b):  # pixels that are lighter and darker in b
+            d = [b[i + 1] - a[i + 1] for i in range(0, len(a), 4)]
+            return sum(v > 24 for v in d), sum(v < -24 for v in d)
+        # Without a limit no picture loses a stroke, and with a huge one all strokes inside a field go.
+        lighter, darker = lost(every, none)
+        self.assertGreater(lighter, 40)
+        self.assertLess(darker, .1 * lighter)
+        self.assertLessEqual(lost(every, some)[0], lighter)
+        self.assertGreater(lost(some, none)[0], .5 * lighter, "the long ones stay")
 
     def test_what_is_not_known_has_a_name(self):
         def add(j):

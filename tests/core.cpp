@@ -8,6 +8,7 @@
 #include <fstream>
 #include <filesystem>
 #include <cstring>
+#include <tuple>
 
 namespace {
 using namespace forge;
@@ -460,6 +461,23 @@ struct Block {
 };
 // A recorded figure of one triangle: two bones, one shape on top of them, and nothing else in the set.
 void records() {
+    // The numbers of numpy.random.RandomState(11).normal(size=5).
+    const float numbers[] = {1.7494547f, -.2860730f, -.4845651f, -2.6533186f, -.0082846f};
+    const auto pen = pressure(11, 5);
+    for (size_t i = 0; i < 5; ++i)
+        expect(pen.size() == 5 && std::abs(pen[i] - numbers[i]) < 1e-6f, "the pen presses as in the record");
+    // Five flakes of the sheet that NumPy and OpenCV make for 16 by 9 pixels, and the part three frames see.
+    const auto sheet = paper(16, 9);
+    expect(sheet.size() == 272 * 265, "the paper is larger than the picture");
+    for (const auto& [x, y, flake] : {std::tuple{0, 0, .13243f},
+                                      {271, 0, .54647f},
+                                      {37, 100, .26640f},
+                                      {271, 264, -1.48422f},
+                                      {150, 200, .93733f}})
+        expect(std::abs(sheet[size_t(y * 272 + x)] - flake) < 2e-5f, "the grain is the one of the record");
+    expect(paperShift(0) == std::array{235, 37} && paperShift(40) == std::array{86, 116} &&
+               paperShift(2386) == std::array{94, 39},
+           "each frame shows its own part of the paper");
     namespace fs = std::filesystem;
     struct Folder {
         fs::path at = fs::temp_directory_path() / "tmp-forge-core-record";

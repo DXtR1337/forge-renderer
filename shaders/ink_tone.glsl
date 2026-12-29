@@ -46,7 +46,11 @@ void main() {
     sigma = max(.8, sigma);
     // Taps closer than sigma / 2.5 add cost and no smoothness inside a field. Next to its border they
     // do: every other pixel would lose the same tap, and the border of the tone would turn into a comb.
+#ifdef PAINTED
+    const int stride = 1; // painted tones jump in the middle of a field too
+#else
     int stride = max(1, int(sigma / 2.5));
+#endif
     vec2 sum;
     float total;
     if (gather(p, extent, field, sigma, stride, sum, total) && stride > 1)

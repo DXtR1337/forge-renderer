@@ -17,11 +17,12 @@ A record is a folder. Its keys are Polish, because the engine that writes it is.
 | `aktorzy/A.json` | A figure at rest: mesh, four bones to a vertex, 64 fields of colour, the strength of the stroke between any two of them. |
 | `aktorzy/A-GROUP.baza.json` | Shapes on top of the bones, shared by a group of shots. |
 | `ujecia/SHOT.json` | `tory` (tracks) point to a moment, a place, a light and a list of works for every frame, and hold the camera. |
+| `ujecia/SHOT.widoki` | Optional: paint for single frames, added after the shot was recorded. It names the recording it belongs to by its SHA-256 and is refused next to any other. Where it names a field, it holds the finished drawing, strokes included. |
 | `plotna/`, `plotna.json` | Paintings of the set, WebP or PNG, and their extent in metres. |
 
 A vertex is `rest + mean + sum(factor[zone][i] * shape[i])`, moved by its bones. The face is a map around a cylinder: field, change of tone, stroke.
 
-**Drawn**, a record keeps the colours, tones and strokes it came with. The map of the face, the strokes on the hands, the glow of the eyes, the cards of the set, the sky, the moon and the lamps in the mist are drawn as recorded. **Traced**, colours become materials, the key, the rim and the shade become lamps, the face becomes a texture, and the cards shine with their own paint, so the palette holds.
+**Drawn**, a record keeps the colours, tones and strokes it came with. The map of the face, the strokes on the hands, the glow of the eyes, the cards of the set, the sky, the moon and the lamps in the mist are drawn as recorded. So are the pressure of the pen and the grain of the film: a record keeps their seeds, and Forge draws the same numbers from them as NumPy. **Traced**, colours become materials, the key, the rim and the shade become lamps, the face becomes a texture, and the cards shine with their own paint, so the palette holds.
 
 A frame does not depend on where a render starts or how long it is, so several computers can share a shot. What is decided once, such as the size of a texture or the traced set, is decided from the whole shot.
 
@@ -30,7 +31,7 @@ A record may ask for something Forge does not know. It then stops and lists the 
 ## Limits
 
 - Cast shadows between figures use one light. A figure with a light of its own takes none.
-- Paint that the recording engine adds by rules of its own is in the picture only if the record stores it: `widoki`, the paint as single cameras saw it, or numbers under `malarz`. `widoki` are drawn, not traced.
-- Not read yet: sunlit halves of a figure (`drugie`), reflections on wet floors, glass and storms. Drawn, small patches of paint (`uprosc`) and the shortest strokes (`min_kreska`) stay.
+- Paint that the recording engine adds by rules of its own is in the picture only if the record or its `.widoki` file stores it: `widoki`, the paint as single cameras saw it, or numbers under `malarz`. `widoki` are drawn, not traced.
+- Not read yet: sunlit halves of a figure (`drugie`), reflections on wet floors, glass and storms. Drawn, small patches of paint (`uprosc`) stay.
 - The traced set stands as it does in the middle of the shot.
 - The pictures of a face are kept in memory: trace long shots in parts.

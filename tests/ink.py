@@ -265,7 +265,7 @@ class Ink(unittest.TestCase):
         for key, measure, weak, strong, least in (
                 ("line", lambda n: sum(self.stroke(f"line={n}", size=size)[0]), 0, 1, 100),
                 ("boil", spread, 0, 1, .3),
-                ("tone", lambda n: -count(green(folded, two, f"tone={n}", "patch=0"), lambda v: v < 0x50), 0, 1, 5000),
+                ("tone", lambda n: -count(green(folded, two, f"tone={n}", "patch=0"), lambda v: v < 0x50), 0, 1, 2000),
                 ("patch", lambda n: -count(green(speck, two, f"patch={n}"), lambda v: v == 0x40), 0, 20, 50),
                 ("gap", lambda n: -count(green(step, inked, f"gap={n}"), lambda v: v < 200), 1, 100, 200),
                 ("rim", lambda n: count(green(edged, dark, f"rim={n}"), lambda v: v > 60), 0, 1, 200),

@@ -93,9 +93,18 @@ struct InkPose {
     std::vector<InkWash> washes;
     float farFrom = 0, farBlur = 0;       // what stands farther is blurred, pixels at 1080 lines
     float line = 1;                       // width of all strokes
+    float shortest = 0;                   // strokes from a step in depth that cover less are dropped
+    unsigned press = 0;                   // seed of the noise that presses the pen, see pressure()
+    int frame = 0;                        // number of the frame in the film. The grain follows it
     float bloom = .35f, bloomFrom = .82f; // strength and the brightness where it starts
     float vignette = .18f, grain = .016f;
     V mist{}; // over the cards: colour, share per metre and where it starts
     float mistDensity = 0, mistFrom = 0;
 };
+// Normal numbers, the same ones NumPy's RandomState(seed) draws. A record keeps only the seed.
+std::vector<float> pressure(unsigned seed, size_t count);
+// The grain of the film: one sheet, 256 pixels wider and higher than the picture. Each frame shows another
+// part of it, so computers that share a film leave the same grain.
+std::vector<float> paper(int width, int height);
+std::array<int, 2> paperShift(int frame);
 } // namespace forge

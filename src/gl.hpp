@@ -37,6 +37,7 @@ using GLsync = struct SyncHandle*;
 #define GL_REPEAT 0x2901
 #define GL_LINEAR 0x2601
 #define GL_LINEAR_MIPMAP_LINEAR 0x2703
+#define GL_RED 0x1903
 #define GL_RGB 0x1907
 #define GL_RGBA 0x1908
 #define GL_UNSIGNED_BYTE 0x1401
@@ -163,6 +164,7 @@ using GLsync = struct SyncHandle*;
     X(void, DepthMask, GLboolean)                                                                            \
     X(void, ColorMask, GLboolean, GLboolean, GLboolean, GLboolean)                                           \
     X(void, Uniform1f, GLint, float)                                                                         \
+    X(void, Uniform2i, GLint, GLint, GLint)                                                                  \
     X(void, GetBufferSubData, GLenum, ptrdiff_t, ptrdiff_t, void*)                                           \
     X(void, GetTextureSubImage, GLuint, GLint, GLint, GLint, GLint, GLsizei, GLsizei, GLsizei, GLenum,        \
       GLenum, GLsizei, void*)                                                                                \

@@ -99,20 +99,22 @@ struct InkStyle {
     float tint = 0;    // how far `light` takes the colour of the key light
 
     // The rest comes with a recorded drawing (drawing.hpp). Numbers of materials, maps and tables, or -1.
-    int lead = -1;   // material whose light and shade it shares: lips and cheeks are one face
-    int lamp = 0;    // in InkPose::lamps
-    int map = -1;    // painted by the UV of the mesh, and `over` it by InkPose::marks. Red: 0 for no
-    int over = -1;   // change or 1 + n for the material `first` + n, bit 7: a step in depth draws no
-    int first = 0;   // stroke here. Green: 0 or tone 1 + 98 * (t + 1.25). Blue: cover of a stroke
-    int view = -1;   // first of the paintings from cameras that lie over both, and how many. The first
-    int views = 0;   // that saw a place decides
-    int pairs = -1;  // table of 64 by 64 stroke weights inside one figure
-    int row = 0;     // its row and column in that table
-    float tone = -9; // above -5: this tone, whatever the light does
-    float soft = 1;  // blur of its tone
-    float patch = 1; // smallest patch of a tone
-    float gap = 1;   // step in depth that draws a stroke, where the body at rest is
-    float gapLow = -1e9f, gapHigh = 1e9f; // between these heights
+    int lead = -1;       // material whose light and shade it shares: lips and cheeks are one face
+    int lamp = 0;        // in InkPose::lamps
+    int map = -1;        // painted by the UV of the mesh, and `over` it by InkPose::marks. Red: 0 for no
+    int over = -1;       // change or 1 + n for the material `first` + n, bit 7: a step in depth draws no
+    int first = 0;       // stroke here. Green: 0 or tone 1 + 98 * (t + 1.25). Blue: cover of a stroke
+    int view = -1;       // first of the paintings from cameras that lie over both, and how many. The first
+    int views = 0;       // that saw a place decides
+    int pairs = -1;      // table of 64 by 64 stroke weights inside one figure
+    int row = 0;         // its row and column in that table
+    float tone = -9;     // above -5: this tone, whatever the light does
+    float soft = 1;      // blur of its tone
+    int body = 0;        // whose patches of tone are measured together, below 512
+    float patch = .003f; // smallest patch of a tone, as a share of what shows of its figure
+    float gap = 1;       // step in depth that draws a stroke
+    float relief = 1;    // times this where the body at rest is between these heights
+    float gapLow = -1e9f, gapHigh = 1e9f;
 };
 struct World {
     std::array<std::vector<std::vector<u8>>, 6> textures;

@@ -103,10 +103,11 @@ void main() {
             if (depth <= 0. || any(lessThan(at, vec2(.5))) || any(greaterThan(at, sheet[map].xy - .5)))
                 continue;
             Paint q = look(map, at, depth, view[k].reach.xy, share);
-            if (share < .35)
-                continue;
-            p = Paint(q.name > 0u ? q.name : p.name, q.name > 0u ? q.bare : p.bare, q.tone < 8. ? q.tone : p.tone,
-                      max(p.stroke, q.stroke));
+            if (share < .35 || (q.name == 0u && q.tone > 8. && q.stroke <= 0.))
+                continue; // not seen from there, or seen and left alone
+            // A view that names a field holds the finished drawing of this place, strokes included.
+            p = q.name > 0u ? Paint(q.name, q.bare, q.tone < 8. ? q.tone : p.tone, q.stroke)
+                            : Paint(p.name, p.bare, q.tone < 8. ? q.tone : p.tone, max(p.stroke, q.stroke));
             break;
         }
         if (p.name > 0u)

@@ -74,14 +74,19 @@ vec3 restAt(float id, ivec2 sample_) {
     vec2 w = vec2(r.x * v.y - v.x * r.y, u.x * r.y - r.x * u.y) / area;
     return mark[f.x].rest * (1. - w.x - w.y) + mark[f.y].rest * w.x + mark[f.z].rest * w.y;
 }
+float apart(ivec2 p, ivec2 o) { return dot(vec2(sampleAt(p + o) - sampleAt(p)), vec2(o)) / UNIT; }
 // The same step as below, with what a record adds: places without strokes, reliefs that ask for a deeper
 // step, and hands. Fingers that touch lie in one plane, and only the body at rest tells them apart.
 bool stepTo(ivec2 p, ivec2 o, vec2 s, uint look) {
     vec2 t = texelFetch(seen, p + o, 0).rg;
     uint other = texelFetch(painted, p + o, 0).r;
-    if (t.x <= 0. || t.x == s.x || ((look ^ other) & 32767u) != 0u || ((look | other) & 32768u) != 0u)
+    // The mark that forbids a stroke counts on this side only: a mouth has none, the jaw beside a neck has.
+    if (t.x <= 0. || t.x == s.x || ((look ^ other) & 32767u) != 0u || (look & 32768u) != 0u)
         return false;
-    uint part = face[int(s.x) - 1].w >> 16, beside = face[int(t.x) - 1].w >> 16;
+    uint mine = face[int(s.x) - 1].w, theirs = face[int(t.x) - 1].w;
+    if (max(trait[mine & 32767u].feel.z, trait[theirs & 32767u].feel.z) > 1e6)
+        return false; // a brow hovers over the skin, and a view may have painted skin on it
+    uint part = mine >> 16, beside = theirs >> 16;
     float z = 1. / s.y, far = 1. / t.y, wide = 3.5 * z / (2. * eye.w);
     vec3 rest = restAt(s.x, p);
     if (part > 0u && beside > 0u && max(part, beside) < 15u) {
@@ -90,12 +95,17 @@ bool stepTo(ivec2 p, ivec2 o, vec2 s, uint look) {
             return true;
     }
     Trait own_ = trait[look & 32767u];
-    float least = max(sunY.w * max(1., .2 * z), z * .0002);
+    float least = max(sunY.w * own_.feel.z, z * .0002);
     if (rest.z > own_.span.x && rest.z < own_.span.y)
-        least *= own_.feel.z;
+        least *= own_.span.w;
     if (abs(far - z) < least)
         return false;
-    return abs(planeAt(s.x, p + o) - far) > least && abs(planeAt(t.x, p) - z) > least;
+    // The step has to stand out from the slopes on both sides of it. The samples do not lie evenly, some
+    // are eight times closer than others, so what counts is the change over a distance.
+    vec2 before = texelFetch(seen, p - o, 0).rg, after = texelFetch(seen, p + 2 * o, 0).rg;
+    float slope = max(before.x > 0. ? abs(1. / before.y - z) / apart(p - o, o) : 0.,
+                      after.x > 0. ? abs(1. / after.y - far) / apart(p + o, o) : 0.);
+    return abs(far - z) > 2.5 * slope * apart(p, o);
 }
 #else
 bool stepTo(ivec2 p, ivec2 o, vec2 s, uint field) {
@@ -148,14 +158,17 @@ void main() {
         Vertex A = vertex[f.x], B = vertex[f.y], D = vertex[f.z];
         vec3 at = A.a.xyz * w.x + B.a.xyz * w.y + D.a.xyz * w.z;
         vec3 n = vec3(A.a.w, A.b.xy) * w.x + vec3(B.a.w, B.b.xy) * w.y + vec3(D.a.w, D.b.xy) * w.z;
-        // Seen from behind, a leaf or a scarf shows its other side. The plane of the triangle decides,
-        // since a smooth normal leans away from the eye along every outline.
         vec3 plane = cross(B.a.xyz - A.a.xyz, D.a.xyz - A.a.xyz);
         if (dot(n, n) < 1e-10)
             n = plane; // a mesh without normals
         n *= inversesqrt(dot(n, n) + 1e-24);
+#ifndef PAINTED
+        // Seen from behind, a leaf or a scarf shows its other side. The plane of the triangle decides,
+        // since a smooth normal leans away from the eye along every outline. A record was painted with its
+        // normals as they are: the inside of a collar stays dark there.
         if (dot(plane, eye.xyz - at) * dot(plane, n) < 0.)
             n = -n;
+#endif
         float tone = dot(n, toKey);
 #ifdef PAINTED
         own = f.w >> 16 > 15u ? f.w >> 16 : 0u;

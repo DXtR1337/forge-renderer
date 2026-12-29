@@ -1,43 +1,15 @@
 // SPDX-License-Identifier: MIT
 // Removes specks of light inside shade and of shade inside light, as an animator would. Connected pixels
-// of one field on one side of the tone form a patch. Each row is cut into runs, touching runs are joined
-// in a lock-free forest, and a patch below the smallest size takes the other side. A patch that is most
-// of what is visible of its field stays: a hand behind a curtain may be all shade.
-layout(local_size_x = 64) in;
+// of one field on one side of the tone form a patch, and one below the smallest size takes the other side.
+// A patch that is most of what is visible of its field stays: a hand behind a curtain may be all shade.
 layout(binding = 0) uniform usampler2D source;
 layout(rg32ui, binding = 0) writeonly uniform uimage2D dest;
-layout(std430, binding = 0) buffer Start { int start[]; };
-layout(std430, binding = 1) coherent buffer Parent { int parent[]; };
-layout(std430, binding = 2) buffer Count { int count[]; };
 layout(std430, binding = 3) buffer Whole { int whole[]; };
 layout(std430, binding = 4) buffer Side { uint side[]; };
-layout(std430, binding = 5) buffer State { int failed; };
 layout(std430, binding = 6) readonly buffer Inks { Ink ink[]; };
 layout(location = 0) uniform int step_; // 0 runs, 1 join, 2 count, 3 apply, 4 write
 layout(location = 1) uniform int kind;  // 0 the whole field, 1 light, 2 deep shade
 
-int root(int i) {
-    for (int t = 0; t < 4096; ++t) {
-        int j = atomicAdd(parent[i], 0);
-        if (j == i)
-            return i;
-        i = j;
-    }
-    atomicOr(failed, 1);
-    return i;
-}
-void join(int a, int b) {
-    for (int t = 0; t < 256; ++t) {
-        a = root(a);
-        b = root(b);
-        if (a == b)
-            return;
-        int high = max(a, b);
-        if (atomicCompSwap(parent[high], high, min(a, b)) == high)
-            return;
-    }
-    atomicOr(failed, 2);
-}
 void main() {
     int i = int(gl_GlobalInvocationID.y * gl_NumWorkGroups.x * gl_WorkGroupSize.x + gl_GlobalInvocationID.x);
     int w = int(size.x), n = w * int(size.y);
@@ -86,6 +58,11 @@ void main() {
             while (j < end && start[j] == a)
                 ++j;
             atomicAdd(count[root(a)], j - i);
+#ifdef PAINTED
+            uint f = texelFetch(source, p, 0).g & 65535u;
+            if (kind == 0 && f != 0u)
+                atomicAdd(total[int(trait[f].span.z)], j - i);
+#endif
         }
     } else if (step_ == 3) {
         int area = count[root(a)];
@@ -94,11 +71,14 @@ void main() {
             return;
         }
         uvec2 v = texelFetch(source, p, 0).rg;
-        float scale = unpackHalf2x16(v.y >> 16).x, edge = mapSpan.w * scale;
+        uint field = v.y & 65535u;
 #ifdef PAINTED
-        edge *= trait[v.y & 65535u].feel.y;
+        vec2 share = vec2(trait[field].feel.y, mapSpan.w / .016);
+        float least = share.x * share.y * share.y * float(total[int(trait[field].span.z)]);
+#else
+        float edge = mapSpan.w * unpackHalf2x16(v.y >> 16).x, least = edge * edge;
 #endif
-        if ((v.y & 65535u) != 0u && edge > 0. && float(area) < max(20. * size.w * size.w, edge * edge) && 5 * whole[i] >= 7 * area)
+        if (field != 0u && least > 0. && float(area) < max(20. * size.w * size.w, least) && 5 * whole[i] >= 7 * area)
             side[i] |= 4u << kind; // decided now, applied when nobody reads the old side any more
     } else {
         uvec2 v = texelFetch(source, p, 0).rg;

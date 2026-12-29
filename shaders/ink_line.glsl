@@ -8,12 +8,20 @@ layout(binding = 1) uniform sampler2D weights;
 layout(binding = 2) uniform sampler2D steps;
 layout(binding = 3) uniform usampler2D smoothTone; // blurred tone and rim
 layout(binding = 4) uniform usampler2D sides;      // light and deep shade as signed fields
+#ifdef PAINTED
+layout(std430, binding = 4) readonly buffer Lamps { Lamp lamp[]; };
+layout(std430, binding = 5) readonly buffer Pairs { float pair[]; }; // 64 by 64 for each figure
+layout(binding = 5) uniform usampler2D painted;
+layout(binding = 6) uniform sampler2D behind; // the set, and the part of it before the figures
+layout(binding = 7) uniform sampler2D before;
+#endif
 layout(rgba16f, binding = 0) writeonly uniform image2D drawn;
 ivec2 extent;
 
 struct Near { vec2 side, tone; float scale; };
 // A value of one field at any point, from the pixels that show this field.
 Near read(uint field, vec2 p) {
+    field = leadOf(field);
     ivec2 i = ivec2(floor(p));
     vec2 f = p - vec2(i);
     Near r = Near(vec2(0.), vec2(0.), 0.);
@@ -21,7 +29,7 @@ Near read(uint field, vec2 p) {
     for (int k = 0; k < 4; ++k) {
         ivec2 o = ivec2(k & 1, k >> 1), q = clamp(i + o, ivec2(0), extent - 1);
         uvec2 a = texelFetch(sides, q, 0).rg;
-        if ((a.y & 65535u) != field)
+        if (leadOf(a.y & 65535u) != field)
             continue;
         float w = (o.x == 1 ? f.x : 1. - f.x) * (o.y == 1 ? f.y : 1. - f.y) + 1e-5;
         r.side += w * unpackSnorm2x16(a.x);
@@ -35,7 +43,7 @@ Near read(uint field, vec2 p) {
             for (int x = -2; x <= 3; ++x) {
                 ivec2 q = clamp(i + ivec2(x, y), ivec2(0), extent - 1);
                 uvec2 a = texelFetch(sides, q, 0).rg;
-                if ((a.y & 65535u) != field)
+                if (leadOf(a.y & 65535u) != field)
                     continue;
                 vec2 d = vec2(q) - p;
                 float w = exp(-1.5 * dot(d, d)) + 1e-9;
@@ -52,8 +60,8 @@ Near read(uint field, vec2 p) {
     r.scale /= total;
     return r;
 }
-// How much of the moving mesh covers a point.
-float cast_(vec2 p) {
+// How much of the moving mesh covers a point, or in a record the figure this field belongs to.
+float cast_(vec2 p, uint field) {
     ivec2 i = ivec2(floor(p));
     vec2 f = p - vec2(i);
     float sum = 0.;
@@ -63,12 +71,19 @@ float cast_(vec2 p) {
         vec4 w = texelFetch(weights, q, 0);
         float part = 0.;
         for (int j = 0; j < 4; ++j)
+#ifdef PAINTED
+            part += w[j] * float(trait[a[j]].kin.z == trait[field].kin.z);
+#else
             part += w[j] * ink[a[j]].line.w;
+#endif
         sum += part * (o.x == 1 ? f.x : 1. - f.x) * (o.y == 1 ? f.y : 1. - f.y);
     }
     return sum;
 }
 vec3 sky(vec2 p) {
+#ifdef PAINTED
+    return textureLod(behind, (p + .5) / size.xy, 0.).rgb;
+#endif
     vec3 d = ahead.xyz + right.xyz * ((p.x + .5 - .5 * size.x) / eye.w) + up.xyz * ((.5 * size.y - p.y - .5) / eye.w);
     float h = clamp(d.z / length(d) * 1.9 + .08, 0., 1.);
     return mix(horizon.rgb, zenith.rgb, h * (2. - h));
@@ -89,16 +104,32 @@ vec3 paint(uint field, vec2 p, vec2 pixel, float noise, Near n) {
             cover = vec2(toneCover(n.side.x, slope.x), toneCover(n.side.y, slope.y));
         }
         color = toneColor(color, c.shade.rgb, c.deep.rgb, cover.x, cover.y);
-        if (c.more.x > 0. && rim.w > 0. && c.line.w > .5) {
-            float w = rimWidth(rim.w * c.more.x * inkSize(n.scale / size.w), n.tone.y, noise);
-            vec2 way = vec2(dot(rim.xyz, right.xyz), -dot(rim.xyz, up.xyz));
+#ifdef PAINTED
+        Lamp own = lamp[trait[field].kin.y];
+        vec4 side = own.rim;
+        vec3 edge = own.color.rgb;
+        float wide = clamp(sqrt(n.scale / size.w / 800.), .42, 1.15);
+#else
+        vec4 side = rim;
+        vec3 edge = rimColor.rgb;
+        float wide = inkSize(n.scale / size.w);
+#endif
+        if (c.more.x > 0. && side.w > 0. && c.line.w > .5) {
+            float w = rimWidth(side.w * c.more.x * wide, n.tone.y, noise);
+            vec2 way = vec2(dot(side.xyz, right.xyz), -dot(side.xyz, up.xyz));
             float l = length(way);
             if (w > .4 && l > .05)
-                color = mix(color, rimColor.rgb, rimCover(cast_(p + way / l * w), up.w));
+                color = mix(color, edge, rimCover(cast_(p + way / l * w, field), up.w));
         }
     }
     return mix(color, mist.rgb, mistAmount(depth, mist.w, 0.));
 }
+#ifdef PAINTED
+// Strokes somebody painted on the body, for one of the four samples of a pixel.
+float fixedStroke(ivec2 pixel, int s) {
+    return float(texelFetch(painted, 2 * pixel + ivec2(s & 1, s >> 1), 0).r >> 24) / 255.;
+}
+#endif
 void main() {
     ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
     extent = ivec2(size.xy);
@@ -108,9 +139,16 @@ void main() {
     vec4 w = texelFetch(weights, pixel, 0);
     vec3 color = vec3(0.);
     float noise = mapSpan.z * inkNoise(vec2(pixel) / (46. * size.w), int(ahead.w));
-    if (w.x > .9999 && texelFetch(steps, pixel, 0).r < .02) {
+#ifdef PAINTED
+    vec4 veil = texelFetch(before, pixel, 0);
+    bool plain = fixedStroke(pixel, 0) + fixedStroke(pixel, 1) + fixedStroke(pixel, 2) + fixedStroke(pixel, 3) == 0.;
+#else
+    const vec4 veil = vec4(0.);
+    const bool plain = true;
+#endif
+    if (plain && w.x > .9999 && texelFetch(steps, pixel, 0).r < .02) {
         color = paint(f.x, vec2(pixel), vec2(pixel), noise, f.x == 0u ? Near(vec2(1.), vec2(1.), 0.) : read(f.x, vec2(pixel)));
-        imageStore(drawn, pixel, vec4(color, 1.));
+        imageStore(drawn, pixel, vec4(color * (1. - veil.a) + veil.rgb, 1.));
         return;
     }
     for (int s = 0; s < 4; ++s) {
@@ -160,8 +198,14 @@ void main() {
             // drawn on either side: a blush on a cheek, the string before a coat.
             // Between the moving mesh and the set the stroke is full, inside either of them lighter.
             float weight = min(A.light.w, B.light.w) < 0. ? 0. : max(A.light.w, B.light.w);
+#ifdef PAINTED
+            uvec4 p = trait[a].kin, q = trait[b].kin;
+            if (a != 0u && b != 0u)
+                weight = p.z > 0u && p.z == q.z ? pair[(p.z - 1u) * 4096u + p.w * 64u + q.w] : 1.;
+#else
             if (min(A.light.w, B.light.w) > 0. && A.line.w == B.line.w)
                 weight = .62 * min(A.light.w, B.light.w);
+#endif
             stroke = strokeCover(strokeHalf(right.w, weight, max(size1, size2), noise), apart);
             // Where no stroke hides the border, choosing one side per sample would move an upright edge in
             // steps of half a pixel. A ramp as wide as the distance between the samples moves it evenly.
@@ -176,7 +220,11 @@ void main() {
             float depth = eye.w / max(owner == a ? n.scale : read(b, at).scale, 1e-3);
             c = mix(c, mix(ink[owner].line.rgb, mist.rgb, mistAmount(depth, mist.w, 0.)), stroke * .94);
         }
+#ifdef PAINTED
+        if (a != 0u)
+            c = mix(c, A.line.rgb, fixedStroke(pixel, s));
+#endif
         color += .25 * c;
     }
-    imageStore(drawn, pixel, vec4(color, 1.));
+    imageStore(drawn, pixel, vec4(color * (1. - veil.a) + veil.rgb, 1.));
 }

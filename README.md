@@ -51,7 +51,7 @@ Every one of these is a number on the command line. [All 18 controls, their defa
 ./build/forge render --scene kite --path ink --width 1920 --height 1080 --out kite.png
 ```
 
-Palettes, stroke weights and all controls: [Ink](docs/ink.md). The scene is [one file](src/kite.cpp).
+Palettes, stroke weights and all controls: [Ink](docs/ink.md). The scene is [one file](src/kite.cpp). A shot recorded by another program can be drawn or traced from the same files: [Recorded shots](docs/record.md).
 
 ## How long a frame takes
 

@@ -1,8 +1,12 @@
 #include "bvh.hpp"
 #include "image.hpp"
+#include "drawing.hpp"
+#include "record.hpp"
 #include <iostream>
 #include <limits>
 #include <sstream>
+#include <fstream>
+#include <filesystem>
 #include <cstring>
 
 namespace {
@@ -412,7 +416,7 @@ void orreryMotion() {
 void images() {
     std::array<u8, 1040> data{};
     for (size_t i = 0; i < data.size(); ++i)
-        data[i] = u8(i*169 ^ (i*i >> 5));
+        data[i] = u8(i * 169 ^ (i * i >> 5));
     for (u32 start = 0; start < 8; ++start) {
         const auto* bytes = data.data() + start;
         u32 seed = ~0u - start * 0x9e3779b9u, c = seed;
@@ -437,6 +441,176 @@ void images() {
     expect(framePath("dir/name.png", 95, 2).generic_string() == "dir/name-000095.png", "sequence numbering");
     expect(framePath("still.png", 95, 1) == "still.png" && framePath("-", 2, 3) == "-", "single frame name");
 }
+
+// One block of numbers of a record with its index.
+struct Block {
+    std::string bytes, index;
+    template <class T>
+    void put(const std::string& name, const char* kind, const std::string& shape,
+             std::initializer_list<T> v) {
+        bytes.resize((bytes.size() + 15) / 16 * 16);
+        index += (index.empty() ? "\"" : ",\"") + name + "\":[" + std::to_string(bytes.size()) + ",\"" +
+                 kind + "\",[" + shape + "]]";
+        bytes.append(reinterpret_cast<const char*>(std::data(v)), v.size() * sizeof(T));
+    }
+    void save(const std::filesystem::path& path, const std::string& info) const {
+        std::ofstream(path, std::ios::binary) << "{" << info << ",\"spis\":{" << index << "}}";
+        std::ofstream(std::filesystem::path(path).replace_extension(".bin"), std::ios::binary) << bytes;
+    }
+};
+// A recorded figure of one triangle: two bones, one shape on top of them, and nothing else in the set.
+void records() {
+    namespace fs = std::filesystem;
+    struct Folder {
+        fs::path at = fs::temp_directory_path() / "tmp-forge-core-record";
+        Folder() {
+            for (auto name : {"aktorzy", "plotna", "ujecia"})
+                fs::create_directories(at / name);
+        }
+        ~Folder() {
+            std::error_code ignored;
+            fs::remove_all(at, ignored);
+        }
+    } folder;
+    auto many = [](const std::string& one, int n) {
+        std::string s = "[" + one;
+        for (int i = 1; i < n; ++i)
+            s += "," + one;
+        return s + "]";
+    };
+    Block actor;
+    actor.put<float>("spoczynek", "float32", "3,3", {0, 0, 0, 1, 0, 0, 0, 0, 1});
+    actor.put<u8>("kosci_nr", "uint8", "3,4", {0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0});
+    actor.put<u8>("kosci_waga", "uint8", "3,4", {255, 0, 0, 0, 255, 0, 0, 0, 51, 204, 0, 0});
+    actor.put<float>("uv", "float32", "3,2", {0, 0, 1, 0, 0, 1});
+    actor.put<u32>("spaw", "uint32", "3", {0, 1, 2});
+    actor.put<u32>("reprezentant", "uint32", "3", {0, 1, 2});
+    actor.put<u32>("trojkaty", "uint32", "2,3", {0, 1, 2, 0, 2, 1});
+    for (auto name : {"twarz", "glowa", "dlon"})
+        actor.put<u8>(name, "uint8", "2", {0, 0});
+    actor.put<std::int16_t>("pole", "int16", "2", {5, 6});
+    actor.put<u8>("wagi_kresek", "uint8", "64,64", {});
+    actor.bytes.resize(actor.bytes.size() + 4096);
+    actor.put<u8>("tablica", "uint8", "1,4,4", {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0});
+    actor.save(folder.at / "aktorzy/a.json",
+               "\"pola\":" + many("\"x\"", 64) + ",\"grupa\":" + many("0", 64) + ",\"rim\":" + many("1", 64) +
+                   ",\"skoki\":" + many("[0,0,0]", 64) +
+                   ",\"grupy\":[\"cialo\"],\"kosci\":[\"b\",\"c\"],\"swieci\":[],\"barwy\":{}");
+    Block shape;
+    shape.put<float>("ksztalt_srednia", "float32", "3,4", {0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0});
+    shape.put<float>("normalne_srednia", "float32", "3,4", {0, -1, 0, 0, 0, -1, 0, 0, 0, -1, 0, 0});
+    shape.put<std::int8_t>("ksztalt_baza", "int8", "1,3,4", {0, 0, 0, 0, 0, 100, 0, 0, 0, 0, 50, 0});
+    shape.put<std::int8_t>("normalne_baza", "int8", "0,3,4", {});
+    shape.save(folder.at / "aktorzy/a-g.baza.json", "\"aktor\":\"a\"");
+    // The second bone turns by a quarter around Z and rises by 2. Row 1 of the factors: zone 0 takes .01 of
+    // the shape, zone 1 takes .02.
+    Block shot;
+    shot.put<float>("bones", "float32", "2,3,4",
+                    {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 2});
+    shot.put<float>("a.wsp_ksztalt", "float32", "2,2", {9, 9, .01f, .02f});
+    shot.put<float>("a.wsp_normalne", "float32", "2,0", {});
+    shot.put<float>("camera", "float32", "1,15", {0, -5, 0, 1, 0, 0, 0, 0, 1, 0, 1, 0, 40, 0, 0});
+    shot.put<u8>("hidden", "uint8", "1", {0x40}); // the oldest bit is the first triangle
+    shot.put<u8>("tones", "uint8", "1,3,3", {255, 255, 255, 128, 128, 128, 0, 0, 0});
+    const std::string info =
+        R"("wersja": 2, "grupa": "g", "nieznane": [], "kulisy": [], "prace": [], "listy": [[]],
+        "swiatla": [{"kier": [0, -1, 0], "punkt": null, "rim_kier": [0, 1, 0], "rim": null, "rim_szer": 0,
+                     "swiatlo": [1, 1, 1], "cien": [0.5, 0.5, 0.5], "gleboki": null, "prog": 0,
+                     "kreska": [0, 0, 0], "kreska_ile": 0, "rzucony": false}],
+        "miejsca": [{"strony": [{"kulisy": []}]}],
+        "sceny": [{"gruba": 1, "kreska": 1, "kontur": 1, "prog_glebi": 0.012, "sig_ton": 7, "wyspa": 0.003,
+                   "poswiata": 0, "prog_poswiaty": 1, "ziarno": 0, "winieta": 0}],
+        "chwile": [{"ob": [{"typ": "postac", "id": "A", "aktor": "a", "odk": 1, "pola": 0, "swiatlo": 0,
+                            "glowa": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0], "srodek": [0, 0, 0],
+                            "kosci": "bones", "ukryte": "hidden", "tony": "tones"}]}],
+        "tory": {"h": {"chwila": [0], "miejsce": [0], "prace": [0], "scena": [0], "swiatlo": [0],
+                       "kamera": "camera"}})";
+    const auto path = folder.at / "ujecia/s.json";
+    shot.save(path, info);
+    RecordOptions o;
+    o.drawn = true;
+    o.aspect = 2;
+    World w = readRecord(path, o);
+    Pose p;
+    w.animate(p, 0);
+    const auto& v = p.moving.vertices;
+    auto close = [](V a, V b) { return length(a - b) < 1e-5f; };
+    expect(p.ink && v.size() == 3 && p.moving.faces.size() == 1 && p.moving.faces[0].m == 5, "recorded mesh");
+    expect(close(v[0].p, {}), "a vertex at rest");
+    expect(close(v[1].p, {-2, 1, 2}), "shape, then bone"); // (1, .02 * 100, 0) turned and lifted
+    expect(close(v[2].p, {0, 0, 1.5f + .8f * 2}), "two bones share a vertex"); // (0, 0, 1 + .01 * 50)
+    expect(close(v[1].n, {1, 0, 0}), "the normal turns with the bone");
+    expect(close(p.stage.rows[0].xyz, {0, -5, 0}) &&
+               std::abs(p.stage.rows[0].w - 9 / std::tan(20 * 3.14159265f / 180)) < 1e-3f,
+           "the angle of the camera is the one over the height");
+    o.drawn = false;
+    World traced = readRecord(path, o);
+    Pose q;
+    traced.animate(q, 0);
+    expect(!q.ink && q.moving.faces.size() == 1 && close(q.moving.vertices[1].p, v[1].p), "the traced mesh");
+    o.drawn = true;
+    o.start = 1;
+    reject([&] { (void)readRecord(path, o); }, "a frame past the end of the shot");
+    o.start = 0;
+    // Two frames of one drawing. The camera walks up to a wall and turns to a second one, so the first frame
+    // needs less of the paintings than the shot does, and must get the same all the same.
+    auto change = [](std::string& text, const std::string& from, const std::string& to) {
+        text.replace(text.find(from), from.size(), to);
+    };
+    auto walk = info;
+    change(walk, R"("kulisy": [], "prace")",
+           R"("kulisy": [{"id": "wall", "O": [0, 1, 0], "U": [1, 0, 0], "V": [0, 0, 1], "B": [-1, 1, -1, 1],
+                          "ton": [1, 1, 1], "kr": 1, "tol": 0},
+                         {"id": "door", "O": [9, -0.5, 0], "U": [0, -1, 0], "V": [0, 0, 1], "B": [-1, 1, -1, 1],
+                          "ton": [1, 1, 1], "kr": 1, "tol": 0}], "prace")");
+    change(walk, R"({"kulisy": []})", R"({"kulisy": [0, 1]})");
+    change(walk, R"("chwila": [0], "miejsce": [0], "prace": [0], "scena": [0], "swiatlo": [0])",
+           R"("chwila": [0, 0, 0], "miejsce": [0, 0, 0], "prace": [0, 0, 0], "scena": [0, 0, 0],
+              "swiatlo": [0, 0, 0])");
+    change(walk, R"("camera"})", R"("walk"})");
+    shot.put<float>("walk", "float32", "3,15",
+                    {0, -5, 0, 1, 0,  0, 0, 0, 1, 0, 1, 0,  40, 0, 0, 0, .5f, 0, 1, 0,  0, 0, 0,
+                     1, 0,  1, 0, 40, 0, 0, 0, 0, 0, 0, -1, 0,  0, 0, 1, 1,   0, 0, 40, 0, 0});
+    const auto moving = folder.at / "ujecia/t.json";
+    shot.save(moving, walk);
+    std::ofstream(folder.at / "plotna.json")
+        << R"({"wall": {"W": [-1, 1, -1, 1]}, "door": {"W": [-1, 1, -1, 1]}})";
+    for (auto name : {"wall.png", "door.png"})
+        std::ofstream(folder.at / "plotna" / name) << "x";
+    o.height = 8;
+    o.decode = [](const std::vector<u8>&) { return Picture{128, 128, std::vector<u8>(128 * 128 * 4, 255)}; };
+    auto piece = [&](int start, int frames, int frame) {
+        o.start = start;
+        o.frames = frames;
+        World part = readRecord(moving, o);
+        Pose shown;
+        part.animate(shown, frame / 24.);
+        return std::pair{std::move(part), std::move(shown)};
+    };
+    const auto [alone, first] = piece(0, 1, 0);
+    const auto [whole, again] = piece(0, 3, 0);
+    expect(first.ink->cards.size() == 1 && first.ink->cards[0].picture->width == 128 &&
+               again.ink->cards[0].picture->width == 128,
+           "a painting keeps its size however many frames are asked for");
+    o.drawn = false;
+    const auto [some, x] = piece(0, 1, 0);
+    const auto [all, y] = piece(0, 3, 0);
+    auto equal = [](const auto& a, const auto& b) {
+        return a.size() == b.size() && !std::memcmp(a.data(), b.data(), a.size() * sizeof a[0]);
+    };
+    expect(equal(some.fixed.vertices, all.fixed.vertices) && equal(some.fixed.faces, all.fixed.faces) &&
+               some.fixed.faces.size() > 2 * 40 * 40 && some.textures == all.textures,
+           "the traced set is the one of the whole shot");
+    expect(equal(some.materials, all.materials) && equal(x.moving.vertices, y.moving.vertices),
+           "the traced frame does not depend on its neighbours");
+    o = {};
+    o.drawn = true;
+    o.aspect = 2;
+    auto broken = info;
+    broken.insert(broken.find("[[]]") + 2, "7");
+    shot.save(path, broken);
+    reject([&] { (void)readRecord(path, o); }, "a work that is not in the record");
+}
 } // namespace
 int main() {
     try {
@@ -450,6 +624,7 @@ int main() {
         motion();
         orreryMotion();
         images();
+        records();
         std::cout << checks << " CPU checks passed\n";
         return 0;
     } catch (const std::exception& e) {

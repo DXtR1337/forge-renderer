@@ -53,6 +53,14 @@ using GLsync = struct SyncHandle*;
 #define GL_DEPTH_COMPONENT32F 0x8CAC
 #define GL_DEPTH_TEST 0x0B71
 #define GL_GREATER 0x0204
+#define GL_GEQUAL 0x0206
+#define GL_BLEND 0x0BE2
+#define GL_ONE 1
+#define GL_ONE_MINUS_SRC_COLOR 0x0301
+#define GL_ONE_MINUS_SRC_ALPHA 0x0303
+#define GL_FUNC_ADD 0x8006
+#define GL_MAX 0x8008
+#define GL_TRIANGLE_STRIP 0x0005
 #define GL_LOWER_LEFT 0x8CA1
 #define GL_ZERO_TO_ONE 0x935F
 #define GL_TRIANGLES 0x0004
@@ -112,6 +120,9 @@ using GLsync = struct SyncHandle*;
 #define GL_R16F 0x822D
 #define GL_MAX_FRAGMENT_SHADER_STORAGE_BLOCKS 0x90DA
 #define GL_RED_INTEGER 0x8D94
+#define GL_RGBA_INTEGER 0x8D99
+#define GL_RGBA8UI 0x8D7C
+#define GL_R32F 0x822E
 #define GL_UNSIGNED_INT 0x1405
 #define LEGACY(X)                                                                                            \
     X(void, DrawBuffer, GLenum)                                                                              \
@@ -145,6 +156,12 @@ using GLsync = struct SyncHandle*;
     X(void, DrawArrays, GLenum, GLint, GLsizei)                                                              \
     X(void, MultiDrawArrays, GLenum, const GLint*, const GLsizei*, GLsizei)                                 \
     X(void, Uniform4f, GLint, float, float, float, float)                                                    \
+    X(void, Uniform2f, GLint, float, float)                                                                  \
+    X(void, Uniform3f, GLint, float, float, float)                                                           \
+    X(void, BlendFunc, GLenum, GLenum)                                                                       \
+    X(void, BlendEquation, GLenum)                                                                           \
+    X(void, DepthMask, GLboolean)                                                                            \
+    X(void, ColorMask, GLboolean, GLboolean, GLboolean, GLboolean)                                           \
     X(void, Uniform1f, GLint, float)                                                                         \
     X(void, GetBufferSubData, GLenum, ptrdiff_t, ptrdiff_t, void*)                                           \
     X(void, GetTextureSubImage, GLuint, GLint, GLint, GLint, GLint, GLsizei, GLsizei, GLsizei, GLenum,        \

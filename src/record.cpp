@@ -1,0 +1,1986 @@
+// SPDX-License-Identifier: MIT
+#include "record.hpp"
+#include "json.hpp"
+#include <cstring>
+#include <fstream>
+#include <ostream>
+#include <set>
+#include <unordered_map>
+
+// Reader of recorded scenes. The keys are those of the format, which has Polish names. docs/record.md
+// translates the ones that matter.
+namespace forge {
+namespace fs = std::filesystem;
+using film::Json;
+using std::runtime_error;
+using std::string;
+namespace {
+constexpr int fieldsPerFigure = 64, layersPerFigure = 8, block = fieldsPerFigure + layersPerFigure;
+
+template <class T> struct View {
+    const T* data = nullptr;
+    size_t count = 0;
+    std::vector<size_t> shape;
+    const T& operator[](size_t i) const { return data[i]; }
+    explicit operator bool() const { return data != nullptr; }
+};
+template <class T> struct Name;
+template <> struct Name<float> {
+    static constexpr const char* text = "float32";
+};
+template <> struct Name<u8> {
+    static constexpr const char* text = "uint8";
+};
+template <> struct Name<std::int8_t> {
+    static constexpr const char* text = "int8";
+};
+template <> struct Name<std::int16_t> {
+    static constexpr const char* text = "int16";
+};
+template <> struct Name<u32> {
+    static constexpr const char* text = "uint32";
+};
+
+string readFile(const fs::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in)
+        throw runtime_error("Cannot open " + path.u8string());
+    in.seekg(0, std::ios::end);
+    string text(size_t(in.tellg()), 0);
+    in.seekg(0);
+    in.read(text.data(), std::streamsize(text.size()));
+    if (!in)
+        throw runtime_error("Cannot read " + path.u8string());
+    return text;
+}
+double number(const Json& j, const char* what) {
+    return j.real(what, -1e30, 1e30);
+}
+float real(const Json& j, const char* key) {
+    return float(number(j.at(key), key));
+}
+float real(const Json& j, const char* key, float fallback) {
+    return j.has(key) && j.at(key).type != Json::Null ? real(j, key) : fallback;
+}
+bool truth(const Json& j, const char* key, bool fallback) {
+    return j.has(key) ? j.at(key).type == Json::Bool ? j.at(key).str == "true" : j.at(key).type != Json::Null
+                      : fallback;
+}
+const std::vector<Json>& list(const Json& j, const char* what, size_t least = 0) {
+    if (j.type != Json::List || j.list.size() < least)
+        throw runtime_error(string(what) + " must be a list");
+    return j.list;
+}
+V vec(const Json& j, const char* what) {
+    const auto& l = list(j, what, 3);
+    return {float(number(l[0], what)), float(number(l[1], what)), float(number(l[2], what))};
+}
+// Colours come as #rrggbb or as three numbers up to one.
+V color(const Json& j, const char* what) {
+    if (j.type != Json::Text)
+        return vec(j, what);
+    if (j.str.size() != 7 || j.str[0] != '#' ||
+        j.str.find_first_not_of("0123456789abcdefABCDEF", 1) != string::npos)
+        throw runtime_error(string(what) + " must look like #rrggbb");
+    const unsigned n = unsigned(std::stoul(j.str.substr(1), nullptr, 16));
+    return V{float(n >> 16), float(n >> 8 & 255), float(n & 255)} / 255;
+}
+float smooth(float low, float high, float x) {
+    const float t = std::clamp((x - low) / (high - low), 0.f, 1.f);
+    return t * t * (3 - 2 * t);
+}
+V blend(V a, V b, float t) {
+    return a * (1 - t) + b * t;
+}
+V times(V a, V b) {
+    return {a.x * b.x, a.y * b.y, a.z * b.z};
+}
+
+float square_(float x) {
+    return x * x;
+}
+// Rows of a rotation, possibly scaled, and a place.
+struct Place {
+    V x{1, 0, 0}, y{0, 1, 0}, z{0, 0, 1}, at{};
+    V turn(V p) const { return {dot(x, p), dot(y, p), dot(z, p)}; }
+    V operator()(V p) const { return turn(p) + at; }
+    Place inverse() const {
+        const V a{x.x, y.x, z.x}, b{x.y, y.y, z.y}, c{x.z, y.z, z.z}; // columns
+        const float d = dot(a, cross(b, c));
+        if (!(std::abs(d) > 1e-12f))
+            throw runtime_error("A recorded matrix has no inverse");
+        Place r;
+        r.x = cross(b, c) / d;
+        r.y = cross(c, a) / d;
+        r.z = cross(a, b) / d;
+        r.at = -r.turn(at);
+        return r;
+    }
+    V normal(V n) const { // by the transposed inverse, without its scale
+        const V a = cross(y, z), b = cross(z, x), c = cross(x, y);
+        const V r{dot(a, n), dot(b, n), dot(c, n)};
+        const float l = length(r);
+        return l > 1e-12f ? r / l : V{0, 0, 1};
+    }
+};
+Place place(const Json& j, const char* what) { // four by four, row after row
+    const auto& l = list(j, what, 12);
+    float v[12];
+    for (int i = 0; i < 12; ++i)
+        v[i] = float(number(l[size_t(i)], what));
+    return {{v[0], v[1], v[2]}, {v[4], v[5], v[6]}, {v[8], v[9], v[10]}, {v[3], v[7], v[11]}};
+}
+
+// One JSON file and the block of numbers next to it.
+class Blob {
+    string bytes;
+
+  public:
+    Json info;
+    Blob(const fs::path& json) : info(Json::parse(readFile(json), 64)) {
+        bytes = readFile(fs::path(json).replace_extension(".bin"));
+    }
+    bool has(const string& name) const { return info.at("spis").has(name); }
+    template <class T> View<T> get(const string& name, std::initializer_list<int> shape) const {
+        const auto& e = list(info.at("spis").at(name), "spis", 3);
+        const double at = number(e[0], "spis");
+        if (e[1].text("spis") != Name<T>::text)
+            throw runtime_error(name + " must hold " + Name<T>::text);
+        View<T> v;
+        v.count = 1;
+        for (const auto& n : list(e[2], "spis")) {
+            v.shape.push_back(size_t(n.integer("spis", 0, 1 << 30)));
+            if (v.shape.back() && v.count > (size_t(1) << 34) / v.shape.back())
+                throw runtime_error(name + " is too large");
+            v.count *= v.shape.back();
+        }
+        bool fits = v.shape.size() == shape.size();
+        size_t i = 0;
+        for (int n : shape)
+            fits = fits && (n < 0 || v.shape[i++] == size_t(n) || (--i, false)), i += n < 0;
+        if (!fits)
+            throw runtime_error(name + " has an unexpected shape");
+        if (at < 0 || at != std::floor(at) || size_t(at) % alignof(T) ||
+            at + double(v.count * sizeof(T)) > double(bytes.size()))
+            throw runtime_error(name + " lies outside of its file");
+        v.data = reinterpret_cast<const T*>(bytes.data() + size_t(at));
+        return v;
+    }
+};
+
+// What never changes about a figure.
+struct Actor {
+    Blob file;
+    std::vector<string> names;
+    std::vector<int> group;
+    View<float> rest, uv;
+    View<u8> boneIds, boneWeights, face, head, hand, table, pairs;
+    View<u32> triangles, weld, first; // first: one mesh vertex for every welded one
+    std::vector<PicturePtr> layers;   // the table of fields painted by UV
+    int boneCount = 0;
+
+    explicit Actor(const fs::path& path) : file(path) {
+        const Json& j = file.info;
+        for (const auto& n : list(j.at("pola"), "pola"))
+            names.push_back(n.text("pola"));
+        for (const auto& n : list(j.at("grupa"), "grupa"))
+            group.push_back(n.integer("grupa", 0, 63));
+        if (names.size() != fieldsPerFigure || group.size() != names.size())
+            throw runtime_error("An actor needs 64 fields");
+        rest = file.get<float>("spoczynek", {-1, 3});
+        const int n = int(rest.shape[0]);
+        boneIds = file.get<u8>("kosci_nr", {n, 4});
+        boneWeights = file.get<u8>("kosci_waga", {n, 4});
+        uv = file.get<float>("uv", {n, 2});
+        weld = file.get<u32>("spaw", {n});
+        triangles = file.get<u32>("trojkaty", {-1, 3});
+        const int m = int(triangles.shape[0]);
+        face = file.get<u8>("twarz", {m});
+        head = file.get<u8>("glowa", {m});
+        hand = file.get<u8>("dlon", {m});
+        first = file.get<u32>("reprezentant", {-1});
+        pairs = file.get<u8>("wagi_kresek", {64, 64});
+        table = file.get<u8>("tablica", {-1, -1, -1});
+        boneCount = int(list(j.at("kosci"), "kosci").size());
+        for (size_t i = 0; i < triangles.count; ++i)
+            if (triangles[i] >= u32(n))
+                throw runtime_error("A triangle of an actor points past its vertices");
+        for (size_t i = 0; i < weld.count; ++i)
+            if (weld[i] >= first.count)
+                throw runtime_error("A weld of an actor points past its vertices");
+        for (size_t i = 0; i < first.count; ++i)
+            if (first[i] >= u32(n))
+                throw runtime_error("A welded vertex of an actor points past the mesh");
+        for (size_t i = 0; i < boneIds.count; ++i)
+            if (boneWeights[i] && boneIds[i] >= boneCount)
+                throw runtime_error("A weight of an actor points past its bones");
+        const size_t w = table.shape[2], h = table.shape[1];
+        if (table.shape[0] > layersPerFigure || w < 4 || h < 4 || w > 8192 || h > 8192)
+            throw runtime_error("Unexpected size of the table of fields");
+        for (size_t l = 0; l < table.shape[0]; ++l) {
+            auto p = std::make_shared<Picture>();
+            p->width = int(w);
+            p->height = int(h);
+            p->rgba.assign(w * h * 4, 0);
+            for (size_t i = 0; i < w * h; ++i)
+                p->rgba[4 * i] = u8((table[l * w * h + i] & 63) + 1);
+            layers.push_back(p);
+        }
+    }
+    int field(const string& name) const {
+        const auto it = std::find(names.begin(), names.end(), name);
+        return it == names.end() ? -1 : int(it - names.begin());
+    }
+};
+// Shapes on top of the bones, shared by a group of shots.
+struct Shapes {
+    Blob file;
+    View<float> mean, normalMean;
+    View<std::int8_t> basis, normalBasis;
+    explicit Shapes(const fs::path& path) : file(path) {
+        mean = file.get<float>("ksztalt_srednia", {-1, 4});
+        const int n = int(mean.shape[0]);
+        normalMean = file.get<float>("normalne_srednia", {n, 4});
+        basis = file.get<std::int8_t>("ksztalt_baza", {-1, n, 4});
+        normalBasis = file.get<std::int8_t>("normalne_baza", {-1, n, 4});
+    }
+};
+struct Solid { // a prop: a closed mesh that only moves as a whole
+    View<float> p, n;
+    View<u32> t;
+    View<std::int16_t> field;
+};
+
+struct Corner {
+    Vertex v;
+    InkMark m;
+    float cut = 0;
+};
+Corner between(const Corner& a, const Corner& b, float t) {
+    Corner c;
+    c.v.p = blend(a.v.p, b.v.p, t);
+    c.v.n = blend(a.v.n, b.v.n, t);
+    c.v.u = a.v.u + (b.v.u - a.v.u) * t;
+    c.v.v = a.v.v + (b.v.v - a.v.v) * t;
+    c.m.rest = blend(a.m.rest, b.m.rest, t);
+    auto part = [t](u32 x, u32 y) { return (float(x) + (float(y) - float(x)) * t) / 65535.f; };
+    if (a.m.over && b.m.over)
+        c.m.over = inkOver(part(a.m.over & 65535, b.m.over & 65535), part(a.m.over >> 16, b.m.over >> 16));
+    return c;
+}
+// The part of a polygon where `cut` is above zero, or with `below` the rest of it.
+std::vector<Corner> clip(const std::vector<Corner>& in, bool below) {
+    std::vector<Corner> out;
+    for (size_t i = 0; i < in.size(); ++i) {
+        const Corner &a = in[i], &b = in[(i + 1) % in.size()];
+        const float p = below ? -a.cut : a.cut, q = below ? -b.cut : b.cut;
+        if (p >= 0)
+            out.push_back(a);
+        if ((p > 0 && q < 0) || (p < 0 && q > 0))
+            out.push_back(between(a, b, p / (p - q)));
+    }
+    return out;
+}
+// Field of a table of paint at one place of the mesh.
+int paintAt(const Picture& p, float u, float v) {
+    const int x = std::clamp(int((u - std::floor(u)) * float(p.width)), 0, p.width - 1),
+              y = std::clamp(int((v - std::floor(v)) * float(p.height)), 0, p.height - 1);
+    return int(p.rgba[4 * (size_t(y) * size_t(p.width) + size_t(x))]) - 1;
+}
+struct Build {
+    Mesh mesh;
+    std::vector<InkMark> marks;
+    std::vector<u8> parts;
+    u32 add(const Vertex& v, const InkMark& m) {
+        mesh.vertices.push_back(v);
+        marks.push_back(m);
+        return u32(mesh.vertices.size() - 1);
+    }
+    void face(u32 a, u32 b, u32 c, int material, int part) {
+        mesh.faces.push_back({a, b, c, u32(material)});
+        parts.push_back(u8(part));
+    }
+    void fan(const std::vector<Corner>& p, int material, int part) {
+        if (p.size() < 3)
+            return;
+        const u32 base = u32(mesh.vertices.size());
+        for (const auto& c : p)
+            add(c.v, c.m);
+        for (u32 i = 2; i < u32(p.size()); ++i)
+            face(base, base + i - 1, base + i, material, part);
+    }
+};
+// Ears of a simple polygon, as triples of its corners.
+std::vector<std::array<u32, 3>> ears(const std::vector<std::array<float, 2>>& p) {
+    std::vector<std::array<u32, 3>> out;
+    std::vector<u32> left(p.size());
+    float area = 0;
+    for (size_t i = 0; i < p.size(); ++i) {
+        const auto &a = p[i], &b = p[(i + 1) % p.size()];
+        area += a[0] * b[1] - a[1] * b[0];
+        left[i] = u32(i);
+    }
+    const float way = area < 0 ? -1.f : 1.f;
+    auto turn = [&](u32 a, u32 b, u32 c) {
+        return way * ((p[b][0] - p[a][0]) * (p[c][1] - p[a][1]) - (p[b][1] - p[a][1]) * (p[c][0] - p[a][0]));
+    };
+    while (left.size() >= 3) {
+        bool found = false;
+        for (size_t i = 0; i < left.size() && !found; ++i) {
+            const size_t n = left.size();
+            const u32 a = left[(i + n - 1) % n], b = left[i], c = left[(i + 1) % n];
+            if (turn(a, b, c) <= 0)
+                continue;
+            bool empty = true;
+            for (u32 k : left)
+                empty = empty && (k == a || k == b || k == c || turn(a, b, k) < 0 || turn(b, c, k) < 0 ||
+                                  turn(c, a, k) < 0);
+            if (!empty)
+                continue;
+            out.push_back({a, b, c});
+            left.erase(left.begin() + std::ptrdiff_t(i));
+            found = true;
+        }
+        if (!found)
+            break; // what remains is thinner than the rounding
+    }
+    return out;
+}
+struct Camera {
+    V eye, right, up, ahead;
+    float tangent = 1; // of half the angle over the height
+    float perMetre(V p) const { return 540.f / tangent / std::max(.05f, dot(p - eye, ahead)); }
+};
+
+class Record {
+    fs::path root;
+    RecordOptions o;
+    Blob shot;
+    const Json* track;
+    string group;
+    int frameCount = 0;
+    std::map<string, std::shared_ptr<Actor>> actors;
+    std::map<string, std::shared_ptr<Shapes>> shapes;
+    std::map<string, Solid> solids;
+    std::map<string, PicturePtr> pictures; // cards and faces
+    std::map<string, int> firstMaterial;   // of a thing that keeps its name through the shot
+    std::map<int, const Json*> firstSeen;  // that thing where it first appears, by its first material
+    int materialCount = 0;
+    std::set<string> missing;
+    Json cards;
+
+    // Something the reader has no answer to. Leaving it out has to be a decision of whoever asks.
+    void unknown(const string& what) { missing.insert(what); }
+
+    int entry(const char* table, int k) const {
+        const auto& l = list(track->at(table), table);
+        return l.at(size_t(k)).integer(table, 0, 1 << 24);
+    }
+    const Json& item(const char* table, int i) const {
+        const auto& l = list(shot.info.at(table), table);
+        if (i < 0 || size_t(i) >= l.size())
+            throw runtime_error(string(table) + " has no entry " + std::to_string(i));
+        return l[size_t(i)];
+    }
+    const Actor& actor(const string& name) {
+        auto& a = actors[name];
+        if (!a)
+            a = std::make_shared<Actor>(root / "aktorzy" / fs::u8path(name + ".json"));
+        return *a;
+    }
+    const Shapes& shape(const string& name) {
+        auto& s = shapes[name];
+        if (!s)
+            s = std::make_shared<Shapes>(root / "aktorzy" / fs::u8path(name + "-" + group + ".baza.json"));
+        return *s;
+    }
+    static string safe(const string& name) {
+        if (name.empty() || name.find_first_of("/\\:") != string::npos || name[0] == '.')
+            throw runtime_error("Unexpected file name in a record");
+        return name;
+    }
+    Picture decode(const std::vector<u8>& bytes, const string& name) const {
+        if (!o.decode)
+            throw runtime_error("No decoder for the pictures of a record");
+        Picture p = o.decode(bytes);
+        if (p.width < 1 || p.height < 1 || p.rgba.size() != size_t(p.width) * size_t(p.height) * 4)
+            throw runtime_error("Cannot decode " + name);
+        return p;
+    }
+    Picture inside(const string& name) const {
+        const auto v = shot.get<u8>(name, {-1});
+        return decode({v.data, v.data + v.count}, name);
+    }
+
+  public:
+    Record(const fs::path& path, const RecordOptions& options)
+        : root(fs::absolute(path).parent_path().parent_path()), o(options), shot(path) {
+        const Json& j = shot.info;
+        if (j.at("wersja").integer("wersja", 0, 1000) != 2)
+            throw runtime_error("Expected a record of version 2");
+        if (!j.at("tory").has(o.track))
+            throw runtime_error("This shot has no track " + o.track);
+        track = &j.at("tory").at(o.track);
+        group = safe(j.get("grupa", "-"));
+        frameCount = int(list(track->at("chwila"), "chwila").size());
+        if (!frameCount)
+            throw runtime_error("Track " + o.track + " of this shot has a camera and no cast");
+        if (o.start < 0 || o.frames < 1 || o.start > frameCount - o.frames)
+            throw runtime_error("This shot has frames 0 to " + std::to_string(frameCount - 1));
+        if (!(o.aspect > .05f && o.aspect < 20))
+            throw runtime_error("Unexpected shape of the frame");
+        const auto& left = list(j.at("nieznane"), "nieznane");
+        for (const auto& n : left)
+            unknown("not recorded: " + n.dump().substr(0, 80));
+        for (const auto& m : list(j.at("chwile"), "chwile"))
+            for (const auto& ob : list(m.at("ob"), "ob")) {
+                const string id = ob.at("id").text("id");
+                if (!firstMaterial.emplace(id, materialCount).second)
+                    continue;
+                firstSeen[materialCount] = &ob;
+                materialCount += block;
+            }
+        if (materialCount > 8192)
+            throw runtime_error("This shot has more things than Forge has materials");
+        // What is decided once is decided from the whole shot. A frame has to look the same whether it is
+        // asked for alone, in a piece of the shot or in all of it.
+        for (int k = 0; k < frameCount; ++k)
+            want(k);
+        if (!o.drawn)
+            settle();
+        for (int k = o.start; k < o.start + o.frames; ++k)
+            survey(k);
+        if (!missing.empty()) {
+            string all;
+            for (const auto& m : missing)
+                all += "\n  " + m;
+            if (!o.partial)
+                throw runtime_error("This shot uses what Forge cannot draw yet:" + all +
+                                    "\nAdd --partial to see it without them.");
+            if (o.notes)
+                *o.notes << "Left out of the picture:" << all << '\n';
+        }
+    }
+    int materials() const { return std::max(1, materialCount); }
+    int frame(double seconds) const { return std::clamp(int(std::lround(seconds * 24)), 0, frameCount - 1); }
+
+    Camera camera(int k) const {
+        const auto c = shot.get<float>(track->at("kamera").text("kamera"), {-1, 15});
+        if (size_t(k) >= c.shape[0])
+            throw runtime_error("The camera of this shot is too short");
+        const float* v = c.data + 15 * k;
+        if (v[13] || v[14])
+            throw runtime_error("A shifted frame is not supported");
+        Camera r{{v[0], v[1], v[2]},
+                 unit({v[3], v[4], v[5]}),
+                 unit({v[6], v[7], v[8]}),
+                 unit({v[9], v[10], v[11]})};
+        if (!(v[12] > .01f && v[12] < 170))
+            throw runtime_error("Unexpected angle of the camera");
+        r.tangent = std::tan(v[12] * pi / 360);
+        return r;
+    }
+
+  private:
+    struct Sheet { // a face wrapped around a cylinder in the space of the head
+        float low, top, angle, radius, axis, bend, chin;
+        int width, height;
+    };
+    static Sheet sheet(const Json& j) {
+        Sheet s{real(j, "z0"),
+                real(j, "z1"),
+                real(j, "kat"),
+                real(j, "prom"),
+                real(j, "os"),
+                real(j, "sz"),
+                real(j, "dol"),
+                j.at("w").integer("w", 4, 16384),
+                j.at("h").integer("h", 4, 16384)};
+        if (!(s.angle > .1f && s.angle < pi && s.radius > 1e-4f))
+            throw runtime_error("Unexpected layout of a face");
+        return s;
+    }
+    static u32 wrap(const Sheet& s, V h) {
+        const float axis = s.axis + s.bend * smooth(0, 1, (s.chin + .010f - h.z) / .070f),
+                    angle = std::atan2(h.x, axis - h.y), dense = float(s.width) / (2 * s.angle * s.radius);
+        if (!(std::abs(angle) < s.angle - .02f))
+            return 0;
+        const float u = .5f + angle * s.radius * dense / float(s.width),
+                    v = (s.top - h.z) * dense / float(s.height);
+        return v > 0 && v < 1 ? inkOver(u, v) : 0;
+    }
+    // A face is one picture, or the first of a row of pictures that each change a part of it.
+    PicturePtr face(const Json& j) {
+        std::vector<string> names;
+        if (j.has("warstwy"))
+            for (const auto& n : list(j.at("warstwy"), "warstwy", 1))
+                names.push_back(n.text("warstwy"));
+        else
+            names.push_back(j.at("mapa").text("mapa"));
+        string key;
+        for (const auto& n : names)
+            key += n + "|";
+        auto& p = pictures[key];
+        if (p)
+            return p;
+        Picture all = inside(names[0]);
+        for (size_t i = 1; i < names.size(); ++i) {
+            const Picture next = inside(names[i]);
+            if (next.width != all.width || next.height != all.height)
+                throw runtime_error("The layers of a face differ in size");
+            for (size_t k = 0; k < all.rgba.size(); k += 4) {
+                const u8* c = &next.rgba[k];
+                if (c[0] == 127 && !c[1] && !c[2])
+                    all.rgba[k] = all.rgba[k + 1] = all.rgba[k + 2] = 0;
+                else if (c[0] || c[1] || c[2])
+                    std::copy(c, c + 3, &all.rgba[k]);
+            }
+        }
+        return p = std::make_shared<Picture>(std::move(all));
+    }
+    // Bones and shapes to places and normals, one for every welded vertex.
+    void pose(const Json& ob, const Actor& a, std::vector<V>& at, std::vector<V>& normals) {
+        const string name = ob.at("aktor").text("aktor");
+        const Shapes& s = shape(name);
+        const size_t n = a.first.count;
+        if (s.mean.shape[0] != n)
+            throw runtime_error("The shapes of " + name + " belong to another mesh");
+        const int row = ob.at("odk").integer("odk", 0, 1 << 24);
+        const auto bones = shot.get<float>(ob.at("kosci").text("kosci"), {a.boneCount, 3, 4});
+        auto bend = [&](const View<float>& mean, const View<std::int8_t>& basis, const string& table,
+                        bool onRest) {
+            const auto factors = shot.get<float>(table, {-1, -1});
+            const size_t count = basis.shape[0], zones = count ? factors.shape[1] / count : 0;
+            if (size_t(row) >= factors.shape[0] || zones * count != factors.shape[1])
+                throw runtime_error(table + " has an unexpected shape");
+            const float* f = factors.data + size_t(row) * factors.shape[1];
+            std::vector<V> out(n);
+            std::vector<u32> zone(n);
+            for (size_t i = 0; i < n; ++i) {
+                const float* m = mean.data + 4 * i;
+                out[i] = {m[0], m[1], m[2]};
+                if (onRest) {
+                    const float* r = a.rest.data + 3 * a.first[i];
+                    out[i] = out[i] + V{r[0], r[1], r[2]};
+                }
+                zone[i] = u32(s.mean[4 * i + 3]);
+                if (zone[i] >= zones && count)
+                    throw runtime_error("A vertex of " + name + " has no zone of shapes");
+            }
+            for (size_t k = 0; k < count; ++k) {
+                const std::int8_t* b = basis.data + 4 * n * k;
+                for (size_t i = 0; i < n; ++i) {
+                    const float c = f[zone[i] * count + k];
+                    out[i].x += c * b[4 * i];
+                    out[i].y += c * b[4 * i + 1];
+                    out[i].z += c * b[4 * i + 2];
+                }
+            }
+            return out;
+        };
+        at = bend(s.mean, s.basis, name + ".wsp_ksztalt", true);
+        normals = bend(s.normalMean, s.normalBasis, name + ".wsp_normalne", false);
+        for (size_t i = 0; i < n; ++i) {
+            float m[12]{};
+            for (int j = 0; j < 4; ++j) {
+                const float w = a.boneWeights[4 * a.first[i] + size_t(j)] / 255.f;
+                if (w > 0)
+                    for (int k = 0; k < 12; ++k)
+                        m[k] += w * bones[size_t(12 * a.boneIds[4 * a.first[i] + size_t(j)] + k)];
+            }
+            const V p = at[i], d = normals[i];
+            at[i] = {m[0] * p.x + m[1] * p.y + m[2] * p.z + m[3], m[4] * p.x + m[5] * p.y + m[6] * p.z + m[7],
+                     m[8] * p.x + m[9] * p.y + m[10] * p.z + m[11]};
+            const V r{m[0] * d.x + m[1] * d.y + m[2] * d.z, m[4] * d.x + m[5] * d.y + m[6] * d.z,
+                      m[8] * d.x + m[9] * d.y + m[10] * d.z};
+            const float l = length(r);
+            normals[i] = l > 1e-9f ? r / l : V{0, 0, 1};
+        }
+    }
+
+  public:
+    // What a traced picture needs to know about a figure or a prop besides its mesh.
+    struct Thing {
+        const Json* ob = nullptr;
+        int base = 0, lamp = 0;
+        const Actor* actor = nullptr;
+        PicturePtr face;
+        std::array<std::array<V, 3>, 64> tones{};
+        std::vector<bool> shines = std::vector<bool>(64, false);
+    };
+    struct Moment {
+        Build build;
+        std::vector<Thing> things;
+        std::shared_ptr<InkPose> ink = std::make_shared<InkPose>();
+        V focus{};                  // the head of the first figure
+        V light{}, shade{}, deep{}; // factors of the colours under its light
+    };
+
+  private:
+    static bool same(const Json& a, const Json& b) {
+        return a.at("punkt").type == Json::Null && b.at("punkt").type == Json::Null &&
+               length(vec(a.at("kier"), "kier") - vec(b.at("kier"), "kier")) < .02f;
+    }
+    static InkLamp lamp(const Json& j, V subject) {
+        InkLamp l;
+        l.key = unit(j.at("punkt").type == Json::Null ? vec(j.at("kier"), "kier")
+                                                      : vec(j.at("punkt"), "punkt") - subject);
+        l.rim = unit(vec(j.at("rim_kier"), "rim_kier"));
+        if (j.at("rim").type != Json::Null) {
+            l.rimColor = color(j.at("rim"), "rim");
+            l.rimWidth = real(j, "rim_szer");
+        }
+        return l;
+    }
+    static int mapIndex(InkPose& ink, const PicturePtr& p) {
+        const auto it = std::find(ink.maps.begin(), ink.maps.end(), p);
+        if (it != ink.maps.end())
+            return int(it - ink.maps.begin());
+        ink.maps.push_back(p);
+        return int(ink.maps.size()) - 1;
+    }
+    // Paint that is neither on the mesh nor on the face. Only what the camera of the film saw counts here.
+    void views(InkPose& ink, const Thing& t) {
+        const Json& ob = *t.ob;
+        if (!ob.has("widoki") || ob.at("widoki").type == Json::Null)
+            return;
+        const int first = int(ink.views.size());
+        for (const auto& set : list(ob.at("widoki"), "widoki")) {
+            const string& frame = set.at("uklad").text("uklad");
+            const Place where =
+                            frame == "swiat" ? Place{} : place(ob.at(frame == "M" ? "M" : "glowa"), "widoki"),
+                        back = where.inverse();
+            for (const auto& j : list(set.at("L"), "widoki")) {
+                if (j.at("nazwa").text("nazwa") != "film")
+                    continue;
+                const auto& p = list(j.at("P"), "widoki", 12);
+                V rows[3];
+                float add[3];
+                for (size_t i = 0; i < 3; ++i) {
+                    const V r{float(number(p[4 * i], "P")), float(number(p[4 * i + 1], "P")),
+                              float(number(p[4 * i + 2], "P"))};
+                    rows[i] = back.x * r.x + back.y * r.y + back.z * r.z;
+                    add[i] = dot(r, back.at) + float(number(p[4 * i + 3], "P"));
+                }
+                InkView v;
+                v.right = rows[0];
+                v.down = rows[1];
+                v.ahead = rows[2];
+                v.at = {add[0], add[1], add[2]};
+                v.from = real(j, "zs") - real(j, "r2");
+                v.range = 2 * real(j, "r2");
+                const string& name = j.at("mapa").text("mapa");
+                auto& picture = pictures["view:" + name];
+                if (!picture)
+                    picture = std::make_shared<Picture>(inside(name));
+                v.map = mapIndex(ink, picture);
+                ink.views.push_back(v);
+            }
+        }
+        for (int f = 0; f < block; ++f) {
+            ink.styles[size_t(t.base + f)].view = first;
+            ink.styles[size_t(t.base + f)].views = int(ink.views.size()) - first;
+        }
+    }
+    // Paint and strokes of the 64 fields of one thing.
+    void dress(Moment& m, Thing& t, const Json& light, const Json& scene, const Camera& eye, V centre) {
+        const Json& ob = *t.ob;
+        InkPose& ink = *m.ink;
+        const V stroke = color(light.at("kreska"), "kreska");
+        const float share = real(light, "kreska_ile"), scale = eye.perMetre(centre);
+        const float area = std::min(.55f * scale * scale, .6f * 1080 * 1080 * o.aspect),
+                    smallest = real(scene, "wyspa");
+        const auto patch = [&](float part) { return std::sqrt(smallest * part * area) / scale / .016f; };
+        for (int f = 0; f < fieldsPerFigure; ++f) {
+            InkStyle& s = ink.styles[size_t(t.base + f)];
+            const auto& tones = t.tones[size_t(f)];
+            s.light = tones[0];
+            s.shade = tones[1];
+            s.deep = tones[2];
+            s.line = blend(tones[2], stroke, share);
+            s.edge = real(light, "prog") + real(ob, "prog", 0);
+            s.deepEdge = real(light, "prog2", -9);
+            s.flat = t.shines[size_t(f)];
+            s.weight = s.flat ? 0 : real(scene, "kontur");
+            s.lamp = t.lamp;
+            s.pairs = int(ink.pairs.size()) - 1;
+            s.row = f;
+            s.first = t.base;
+            s.lead = t.base;
+            s.soft = real(scene, "sig_ton") / 7;
+            s.gap = real(scene, "prog_glebi") / .02f;
+            s.patch = patch(1);
+        }
+        if (!t.actor)
+            return;
+        const Actor& a = *t.actor;
+        const Json& info = a.file.info;
+        const auto &rims = list(info.at("rim"), "rim", 64), &steps = list(info.at("skoki"), "skoki", 64),
+                   &groups = list(info.at("grupy"), "grupy");
+        for (int f = 0; f < fieldsPerFigure; ++f) {
+            InkStyle& s = ink.styles[size_t(t.base + f)];
+            const int g = a.group[size_t(f)];
+            const string kind = size_t(g) < groups.size() ? groups[size_t(g)].text("grupy") : "";
+            s.lead = t.base + int(std::find(a.group.begin(), a.group.end(), g) - a.group.begin());
+            s.rim = float(number(rims[size_t(f)], "rim"));
+            if (kind == "twarz") {
+                s.soft *= .45f;
+                s.patch = patch(real(info, "wyspa_twarzy", 1));
+            } else if (kind == "oko") { // eyes and teeth: small, and drawn in two tones on purpose
+                s.soft *= .13f;
+                s.patch = 0;
+                s.deepEdge = -9;
+            } else if (kind == "cialo" && real(info, "uprosc", 0) > 0)
+                s.patch = patch(std::max(1.f, .015f / std::max(1e-6f, smallest)));
+            const auto& step = list(steps[size_t(f)], "skoki", 3);
+            const float deeper = float(number(step[0], "skoki"));
+            if (deeper > 1) {
+                s.gap *= deeper;
+                s.gapLow = float(number(step[1], "skoki"));
+                s.gapHigh = float(number(step[2], "skoki"));
+            }
+        }
+        for (int l = 0; l < int(a.layers.size()); ++l) {
+            InkStyle& s = ink.styles[size_t(t.base + fieldsPerFigure + l)];
+            s = ink.styles[size_t(t.base)];
+            s.map = mapIndex(ink, a.layers[size_t(l)]);
+        }
+        if (t.face)
+            for (int f = 0; f < block; ++f)
+                ink.styles[size_t(t.base + f)].over = mapIndex(ink, t.face);
+        for (const auto& [name, tone] : {std::pair{"szyja", -.6f}, {"x21", .6f}})
+            if (const int f = a.field(name); f >= 0)
+                ink.styles[size_t(t.base + f)].tone = tone; // the shadow of the jaw, the light on a brow
+    }
+
+    void figure(Moment& m, Thing& t, int index, const Camera& eye, V key) {
+        const Json& ob = *t.ob;
+        const Actor& a = *t.actor;
+        const Json& info = a.file.info;
+        std::vector<V> at, normals;
+        pose(ob, a, at, normals);
+        const size_t faces = a.triangles.shape[0];
+        const int version = ob.at("pola").integer("pola", 0, 99);
+        const auto fields =
+            a.file.get<std::int16_t>(version ? "pole." + std::to_string(version) : "pole", {int(faces)});
+        const Json* ends = ob.has("konce") && ob.at("konce").type == Json::Object ? &ob.at("konce") : nullptr;
+        const string& mask = ends ? ends->at(ends->has(o.track) ? o.track : "h").text("konce")
+                                  : ob.at("ukryte").text("ukryte");
+        const auto hidden = shot.get<u8>(mask, {int((faces + 7) / 8)});
+        const Place head = place(ob.at("glowa"), "glowa"), back = head.inverse();
+        const bool casts = truth(ob, "rzuca", true);
+        const bool wrapped = t.face != nullptr;
+        const Sheet around = wrapped ? sheet(ob.at("twarz_uklad")) : Sheet{};
+
+        // The light of a face falls on a smooth egg and not on every bump of the mesh.
+        V middle{}, radii{1, 1, 1};
+        float egg = 0, chin = -1e9f;
+        if (info.has("zastepcza") && info.at("zastepcza").type == Json::Object) {
+            const Json& z = info.at("zastepcza");
+            middle = vec(z.at("srodek"), "srodek");
+            radii = vec(z.at("promien"), "promien");
+            egg = real(z, "ile");
+            chin = real(z, "dol") - .012f;
+        }
+        auto round = [&](V rest, V n) {
+            const V e = rest - middle;
+            const float share = egg * smooth(0, .05f, rest.z - chin);
+            if (share <= 0)
+                return n;
+            const V r = blend(
+                n,
+                head.normal(unit(V{e.x / square_(radii.x), e.y / square_(radii.y), e.z / square_(radii.z)} +
+                                 V{0, -1e-9f, 0})),
+                share);
+            const float l = length(r);
+            return l > 1e-6f ? r / l : n;
+        };
+        // The height of the jaw above a point of the neck, from the chin at the front to the ears.
+        std::vector<float> jaw;
+        float deep = 0, wider = 0;
+        // Some faces and the skin below them are lit as if the lamp stood on the side of the viewer: a lamp
+        // behind the head would drown them in one shade. The shape under that light is an egg again.
+        bool frontal = false;
+        float frontalFrom = 0;
+        V ball{}, across{1, 1, 1};
+        const V toward = back.turn(key), viewer{toward.x, -std::abs(toward.y) - .75f, toward.z};
+        int skin = a.field("skora"), neck = a.field("szyja");
+        if (info.has("malarz") && info.at("malarz").has("szyja") &&
+            info.at("malarz").at("szyja").type == Json::Object && neck >= 0) {
+            const Json& j = info.at("malarz").at("szyja");
+            for (const auto& z : list(j.at("zuchwa"), "zuchwa", 2))
+                jaw.push_back(float(number(z, "zuchwa")));
+            deep = 9;
+            if (j.has("ile")) {
+                deep = float(number(list(j.at("ile"), "ile", 2)[0], "ile"));
+                wider = float(number(j.at("ile").list[1], "ile"));
+            }
+            if (o.drawn && truth(j, "od_przodu", false)) {
+                const auto& k = list(j.at("kula"), "kula", 6);
+                float v[6];
+                for (size_t i = 0; i < 6; ++i)
+                    v[i] = float(number(k[i], "kula"));
+                frontal = v[3] > 0 && v[4] > 0 && v[5] > 0;
+                ball = {v[0], v[1], v[2]};
+                across = {v[3], v[4], v[5]};
+                frontalFrom = real(j, "dol") - .16f;
+            }
+        }
+        const int cloth = [&] { // the group of everything that is not face, eye, hair or brow
+            const auto& g = list(info.at("grupy"), "grupy");
+            for (size_t i = 0; i < g.size(); ++i)
+                if (g[i].text("grupy") == "cialo")
+                    return int(i);
+            return -1;
+        }();
+        const bool above = toward.z > -.25f;
+        const V lamp = unit(key);
+        // The normal that gives such a place its tone, as close to the real one as that allows.
+        auto facing = [&](V rest, V n) {
+            const V d = rest - ball,
+                    e{d.x / square_(across.x), d.y / square_(across.y), d.z / square_(across.z)};
+            const float tone =
+                std::clamp(dot(e, viewer) / std::max(1e-9f, length(e) * length(viewer)) + .12f, -1.f, 1.f);
+            V side = n - lamp * dot(n, lamp);
+            if (length(side) < 1e-4f)
+                side = cross(lamp, std::abs(lamp.z) < .9f ? V{0, 0, 1} : V{1, 0, 0});
+            return lamp * tone + unit(side) * std::sqrt(1 - tone * tone);
+        };
+        auto below = [&](V r) { // metres below the jaw
+            if (jaw.empty() || r.y > .13f)
+                return -1.f;
+            const float x = std::clamp((-r.y + .09f) / .23f, 0.f, 1.f) * float(jaw.size() - 1);
+            const size_t i = std::min(size_t(x), jaw.size() - 2);
+            return jaw[i] + (jaw[i + 1] - jaw[i]) * (x - float(i)) - r.z - .0005f;
+        };
+
+        Build& b = m.build;
+        std::vector<u32> plain(a.weld.count, ~0u), masked(wrapped ? a.weld.count : 0, ~0u),
+            shown(frontal ? a.weld.count : 0, ~0u);
+        auto corner = [&](u32 i, bool onFace) {
+            Corner c;
+            const u32 w = a.weld[i];
+            c.m.rest = {a.rest[3 * i], a.rest[3 * i + 1], a.rest[3 * i + 2]};
+            c.v = {at[w], normals[w], a.uv[2 * i], a.uv[2 * i + 1]};
+            if (onFace) {
+                if (o.drawn)
+                    c.v.n = round(c.m.rest, c.v.n);
+                c.m.over = wrapped ? wrap(around, back(c.v.p)) : 0;
+            }
+            return c;
+        };
+        auto painted = [&](int layer, const Corner* c) { // field of the table in the middle of a triangle
+            return paintAt(*a.layers[size_t(layer)], (c[0].v.u + c[1].v.u + c[2].v.u) / 3,
+                           (c[0].v.v + c[1].v.v + c[2].v.v) / 3);
+        };
+        for (size_t i = 0; i < faces; ++i) {
+            if (hidden[i >> 3] >> (7 - (i & 7)) & 1)
+                continue;
+            const u32* v = &a.triangles.data[3 * i];
+            const bool onFace = a.face[i] && egg > 0;
+            const int f = fields[i], layer = f < 0 ? -f - 1 : -1;
+            if (f >= fieldsPerFigure || layer >= int(a.layers.size()))
+                throw runtime_error("A triangle of an actor has no field");
+            const int material = t.base + (f < 0 ? fieldsPerFigure + layer : f);
+            const int part = !casts      ? 15
+                             : a.hand[i] ? std::min<int>(a.hand[i], 14)
+                             : onFace    ? 16 + index % 239
+                                         : 0;
+            Corner c[3] = {corner(v[0], onFace), corner(v[1], onFace), corner(v[2], onFace)};
+            const V centre = (c[0].m.rest + c[1].m.rest + c[2].m.rest) / 3;
+            const bool turned = frontal && centre.z > frontalFrom && centre.y < .075f &&
+                                (layer < 0 ? f : painted(layer, c)) == skin;
+            if (turned)
+                for (auto& q : c)
+                    q.v.n = facing(q.m.rest, q.v.n);
+            const bool nearNeck =
+                !jaw.empty() &&
+                (a.head[i] || onFace || (std::abs(centre.x) < .1f && centre.z > jaw.back() - .05f));
+            if (nearNeck) {
+                float most = -1;
+                for (auto& q : c)
+                    most = std::max(most, q.cut = below(q.m.rest));
+                const int own = layer < 0 ? f : painted(layer, c);
+                // Skin under the jaw is one patch of shade. The table may name cloth there, where no
+                // camera of the film ever looked.
+                const bool isSkin = own == skin, wrong = a.group[size_t(own)] == cloth &&
+                                                         centre.z < jaw.front() && (a.head[i] || onFace);
+                if (most > 0 && (isSkin || wrong || onFace)) {
+                    const std::vector<Corner> whole{c[0], c[1], c[2]};
+                    b.fan(clip(whole, true), material, part);
+                    auto under = clip(whole, false);
+                    for (auto& q : under) {
+                        q.m.over = 0;
+                        q.cut = deep + wider * std::max(0.f, .05f - std::abs(q.m.rest.x)) - below(q.m.rest);
+                        if (!above || q.m.rest.y < -.075f || q.m.rest.y > .115f)
+                            q.cut = -1;
+                    }
+                    if (isSkin || wrong) {
+                        b.fan(clip(under, false), t.base + neck, part);
+                        b.fan(clip(under, true), wrong ? t.base + skin : material, part);
+                    } else
+                        b.fan(under, material, part);
+                    continue;
+                }
+            }
+            u32 id[3];
+            for (int k = 0; k < 3; ++k) {
+                u32& known = onFace && wrapped ? masked[v[k]] : turned ? shown[v[k]] : plain[v[k]];
+                if (onFace && (!wrapped || turned))
+                    known = ~0u;
+                if (known == ~0u)
+                    known = b.add(c[k].v, c[k].m);
+                id[k] = known;
+            }
+            b.face(id[0], id[1], id[2], material, part);
+        }
+        if (ob.has("brwi") && ob.at("brwi").type == Json::Text)
+            brows(b, t, index, eye, head, round);
+        InkPose& ink = *m.ink;
+        if (info.has("kreski_dloni") && a.file.has("kreski_dloni.punkty"))
+            strokes(ink, a, at, eye);
+        if (wrapped) {
+            const Json& eyes = ob.at("twarz").at(ob.at("twarz_film").text("twarz_film")).at("oczy");
+            if (info.has("blask") && info.at("blask").type != Json::Null)
+                for (const auto& e : list(eyes, "oczy")) {
+                    const auto& v = list(e, "oczy", 5);
+                    InkEye g;
+                    g.at = head(vec(e, "oczy"));
+                    g.radius = float(number(v[3], "oczy"));
+                    g.open = float(number(v[4], "oczy"));
+                    g.color = color(info.at("blask"), "blask");
+                    g.strength = real(ob, "blask", 1);
+                    int n = 0;
+                    for (auto name : {"teczowka", "teczowka2", "zrenica", "blik", "bialko"})
+                        g.materials[size_t(n++)] = a.field(name) < 0 ? -1 : t.base + a.field(name);
+                    ink.eyes.push_back(g);
+                }
+        }
+    }
+    // Brows are drawn on the skin, but a lock of hair in front of the forehead does not hide them. They
+    // move a little towards the eye along its rays, which changes nothing about their outline.
+    template <class F>
+    void brows(Build& b, const Thing& t, int index, const Camera& eye, const Place& head, F round) {
+        const Actor& a = *t.actor;
+        const int brow = a.field("brwi"), light = a.field("x21"), last = 13;
+        const auto p = shot.get<float>(t.ob->at("brwi").text("brwi"), {2, -1, 3});
+        const int n = int(p.shape[1]), m = n - last;
+        if (brow < 0 || m < 3)
+            return;
+        auto put = [&](V h) {
+            Corner c;
+            c.m.rest = h;
+            c.v.n = round(h, head.normal({0, -1, 0}));
+            const V at = head(h), way = eye.eye - at;
+            c.v.p = at + way * std::min(.5f, (o.drawn ? .012f : .002f) / std::max(.02f, length(way)));
+            return c;
+        };
+        for (int side = 0; side < 2; ++side) {
+            auto point = [&](int i) {
+                const float* q = p.data + 3 * (side * n + i);
+                return V{q[0], q[1], q[2]};
+            };
+            std::vector<std::array<float, 2>> outline;
+            std::vector<Corner> c;
+            for (int i = 0; i < m; ++i) {
+                outline.push_back({point(i).x, point(i).z});
+                c.push_back(put(point(i)));
+            }
+            auto shown = [&](const Corner& q) { return dot(q.v.n, eye.eye - q.v.p) > 0; };
+            for (const auto& e : ears(outline))
+                if (shown(c[e[0]]) && shown(c[e[1]]) && shown(c[e[2]]))
+                    b.fan({c[e[0]], c[e[1]], c[e[2]]}, t.base + brow, 16 + index % 239);
+            if (light < 0)
+                continue;
+            // A thin line of light along the lower edge.
+            const float width = std::max(.0014f, 1.5f / eye.perMetre(c[0].v.p));
+            for (int i = 0; i + 1 < last; ++i) {
+                std::vector<Corner> strip;
+                for (const auto& [k, top] : {std::pair{i, true}, {i + 1, true}, {i + 1, false}, {i, false}}) {
+                    const float up = std::pow(std::sin(pi * (.04f + .92f * float(k) / 12)), .7f) * width;
+                    Corner q = put(point(m + k) + V{0, 0, top ? up : -.0002f});
+                    q.v.p = q.v.p + (eye.eye - q.v.p) * (.0005f / std::max(.02f, length(eye.eye - q.v.p)));
+                    strip.push_back(q);
+                }
+                if (shown(strip[0]) && shown(strip[1]))
+                    b.fan(strip, t.base + light, 16 + index % 239);
+            }
+        }
+    }
+    // Folds of fingers and tendons: strokes that hang on triangles of the mesh. They come and go with the
+    // size of the hand in the frame and with the angle of the skin.
+    void strokes(InkPose& ink, const Actor& a, const std::vector<V>& at, const Camera& eye) {
+        const auto points = a.file.get<u32>("kreski_dloni.punkty", {-1, 3});
+        const auto weights = a.file.get<float>("kreski_dloni.wagi", {int(points.shape[0]), 3});
+        const float sign = real(a.file.info, "znak_n", 1), line = real(item("sceny", 0), "kreska", 1);
+        for (const auto& j : list(a.file.info.at("kreski_dloni"), "kreski_dloni")) {
+            const auto& s = list(j, "kreski_dloni", 7);
+            const bool knuckle = s[0].text("kreski_dloni") == "k";
+            const float from = float(number(s[2], "kreski_dloni")),
+                        wide = float(number(s[3], "kreski_dloni")),
+                        cover = float(number(s[4], "kreski_dloni"));
+            const int first = s[5].integer("kreski_dloni", 0, int(points.shape[0])),
+                      count = s[6].integer("kreski_dloni", 2, int(points.shape[0]) - first);
+            struct Dot {
+                V p;
+                float half, cover;
+                bool shows;
+            };
+            std::vector<Dot> dots;
+            for (int i = 0; i < count; ++i) {
+                const u32* v = points.data + 3 * (first + i);
+                const float* w = weights.data + 3 * (first + i);
+                if (v[0] >= at.size() || v[1] >= at.size() || v[2] >= at.size())
+                    throw runtime_error("A stroke of an actor points past its vertices");
+                const V A = at[v[0]], B = at[v[1]], C = at[v[2]], p = A * w[0] + B * w[1] + C * w[2],
+                        n = cross(B - A, C - A), way = eye.eye - p;
+                const float scale = eye.perMetre(p), detail = std::clamp((scale - 330) / 900, 0.f, 1.f),
+                            l = length(n) * length(way), slope = l > 0 ? sign * dot(n, way) / l : 0,
+                            facing = knuckle ? 1.f : std::clamp((slope - .12f) / .25f, 0.f, 1.f);
+                const float along = .12f + (3.0216f - .12f) * float(i) / float(count - 1);
+                dots.push_back({p,
+                                wide * std::clamp(std::sqrt(scale / 1500), .6f, 2.1f) * line *
+                                    std::pow(std::sin(along), .6f) * facing,
+                                cover * std::min(1.f, (detail - from) * 6 + .35f),
+                                detail > 0 && from <= detail});
+            }
+            for (size_t i = 0; i + 1 < dots.size(); ++i)
+                if (dots[i].shows && dots[i + 1].shows)
+                    ink.pens.push_back({dots[i].p, dots[i + 1].p, dots[i].half, dots[i + 1].half,
+                                        std::max(0.f, dots[i].cover), knuckle ? .007f : .0035f});
+        }
+    }
+    void prop(Moment& m, Thing& t, int index) {
+        const Json& ob = *t.ob;
+        const string name = ob.at("siatka").text("siatka");
+        auto [it, fresh] = solids.try_emplace(name);
+        Solid& s = it->second;
+        if (fresh) {
+            s.p = shot.get<float>(name + ".P", {-1, 3});
+            s.n = shot.get<float>(name + ".N", {int(s.p.shape[0]), 3});
+            s.t = shot.get<u32>(name + ".T", {-1, 3});
+            if (shot.has(name + ".pole"))
+                s.field = shot.get<std::int16_t>(name + ".pole", {int(s.t.shape[0])});
+            for (size_t i = 0; i < s.t.count; ++i)
+                if (s.t[i] >= s.p.shape[0])
+                    throw runtime_error("A triangle of a prop points past its vertices");
+        }
+        const Place where = place(ob.at("M"), "M");
+        Build& b = m.build;
+        const u32 base = u32(b.mesh.vertices.size());
+        for (size_t i = 0; i < s.p.shape[0]; ++i) {
+            const float *q = &s.p[3 * i], *d = &s.n[3 * i];
+            const V p{q[0], q[1], q[2]}, n{d[0], d[1], d[2]};
+            b.add({where(p), where.normal(n), 0, 0}, {p, 0});
+        }
+        const int part = truth(ob, "rzuca", true) ? 0 : 15;
+        (void)index;
+        for (size_t i = 0; i < s.t.shape[0]; ++i) {
+            const int f = s.field ? s.field[i] : 0;
+            if (f < 0 || f >= fieldsPerFigure)
+                throw runtime_error("A prop takes at most 64 fields");
+            b.face(base + s.t[3 * i], base + s.t[3 * i + 1], base + s.t[3 * i + 2], t.base + f, part);
+        }
+    }
+
+  public:
+    const std::vector<Json>& cast(int k) const {
+        return list(item("chwile", entry("chwila", k)).at("ob"), "ob");
+    }
+    // A thing with its paint, but without its place.
+    Thing describe(const Json& ob) {
+        Thing t;
+        t.ob = &ob;
+        t.base = firstMaterial.at(ob.at("id").text("id"));
+        const string kind = ob.at("typ").text("typ");
+        const auto tones = shot.get<u8>(ob.at("tony").text("tony"), {-1, 3, 3});
+        if (tones.shape[0] > 64)
+            throw runtime_error("A thing takes at most 64 fields");
+        for (size_t f = 0; f < tones.shape[0]; ++f)
+            for (size_t c = 0; c < 3; ++c) {
+                const u8* v = &tones.data[9 * f + 3 * c];
+                t.tones[f][c] = V{float(v[0]), float(v[1]), float(v[2])} / 255;
+            }
+        if (kind == "postac") {
+            t.actor = &actor(safe(ob.at("aktor").text("aktor")));
+            for (const auto& n : list(t.actor->file.info.at("swieci"), "swieci"))
+                if (const int f = t.actor->field(n.text("swieci")); f >= 0)
+                    t.shines[size_t(f)] = true;
+            if (const int f = t.actor->field("blik"); f >= 0)
+                t.shines[size_t(f)] = true;
+            if (ob.has("twarz") && ob.at("twarz").type == Json::Object)
+                t.face = face(ob.at("twarz").at(ob.at("twarz_film").text("twarz_film")));
+        } else if (kind == "bryla") {
+            if (truth(ob, "swieci", false))
+                t.shines.assign(64, true);
+        } else
+            throw runtime_error("Unknown kind of thing " + kind);
+        return t;
+    }
+    Thing firstOf(const Thing& t) { return describe(*firstSeen.at(t.base)); }
+    // How many pixels the face of a thing covers at most in this shot, along its longer side.
+    float pixels(const Thing& t) const {
+        float most = 0;
+        for (int k = 0; k < frameCount; ++k) {
+            const Camera e = camera(k);
+            for (const auto& ob : cast(k))
+                if (ob.has("twarz_uklad") && ob.at("twarz_uklad").type == Json::Object &&
+                    firstMaterial.at(ob.at("id").text("id")) == t.base) {
+                    const Sheet s = sheet(ob.at("twarz_uklad"));
+                    most = std::max(most, e.perMetre(place(ob.at("glowa"), "glowa")(
+                                              {0, s.axis - s.radius, (s.low + s.top) / 2})) *
+                                              std::max(2 * s.angle * s.radius, s.top - s.low));
+                }
+        }
+        return most * float(o.height) / 1080;
+    }
+    // Everything that stands in the set in one frame.
+    Moment moment(int k) {
+        Moment m;
+        const Camera eye = camera(k);
+        const Json &scene = item("sceny", entry("scena", k)), &light = item("swiatla", entry("swiatlo", k));
+        InkPose& ink = *m.ink;
+        ink.styles.resize(size_t(materials()));
+        ink.drawing = entry("chwila", k);
+        ink.lamps.push_back(lamp(light, eye.eye + eye.ahead));
+        ink.lamps[0].shadows = truth(light, "rzucony", true);
+        int index = 0;
+        for (const auto& ob : cast(k)) {
+            Thing t = describe(ob);
+            const Json& own = item("swiatla", ob.at("swiatlo").integer("swiatlo", 0, 1 << 24));
+            const V centre = t.actor ? vec(ob.at("srodek"), "srodek") : place(ob.at("M"), "M").at;
+            std::vector<float> weights(4096, t.actor ? 1.f : real(ob, "kreska", .8f));
+            if (t.actor)
+                for (int i = 0; i < 4096; ++i)
+                    weights[size_t(i)] = t.actor->pairs[size_t(i)] / 255.f;
+            for (int i = 0; i < 64; ++i)
+                weights[size_t(65 * i)] = 0;
+            ink.pairs.push_back(std::move(weights));
+            InkLamp l = lamp(own, centre);
+            l.shadows = ink.lamps[0].shadows && same(own, light);
+            t.lamp = int(ink.lamps.size());
+            ink.lamps.push_back(l);
+            dress(m, t, own, scene, eye, centre);
+            views(ink, t);
+            // The first figure is the one the light is for, and a prop only when nobody is there.
+            const bool hero = t.actor && std::none_of(m.things.begin(), m.things.end(),
+                                                      [](const Thing& q) { return q.actor != nullptr; });
+            if (!index || hero) {
+                m.focus = centre;
+                m.light = color(own.at("swiatlo"), "swiatlo");
+                m.shade = color(own.at("cien"), "cien");
+                const Json& deep = own.at("gleboki");
+                m.deep = deep.type == Json::Null ? m.shade * .66f : color(deep, "gleboki");
+                if (t.actor && t.actor->file.info.has("zastepcza") &&
+                    t.actor->file.info.at("zastepcza").type == Json::Object)
+                    m.focus = place(ob.at("glowa"),
+                                    "glowa")(vec(t.actor->file.info.at("zastepcza").at("srodek"), "srodek"));
+            }
+            if (t.actor)
+                figure(m, t, index, eye, l.key);
+            else
+                prop(m, t, index);
+            m.things.push_back(std::move(t));
+            ++index;
+        }
+        ink.marks = m.build.marks;
+        ink.parts = m.build.parts;
+        ink.line = real(scene, "kreska") * real(scene, "gruba");
+        ink.bloom = real(scene, "poswiata");
+        ink.bloomFrom = real(scene, "prog_poswiaty");
+        ink.grain = real(scene, "ziarno");
+        ink.vignette = real(scene, "winieta");
+        ink.time = float(k) / 24;
+        paintSet(k, eye, ink);
+        return m;
+    }
+
+  private:
+    // The place of one frame, with the lamps, the sky and the air of that very moment.
+    struct Site {
+        const Json *place, *side, *change = nullptr;
+        const Json* at(const Json& own, const char* key) const {
+            const Json& from = change && change->has(key) ? *change : own;
+            const Json* j = from.has(key) ? &from.at(key) : nullptr;
+            return j && j->type != Json::Null ? j : nullptr;
+        }
+        const Json* lamps() const { return at(*side, "lampy"); }
+        const Json* mist() const { return at(*side, "mgla"); }
+        const Json* sky() const { return at(*place, "niebo"); }
+        const Json* moon() const { return at(*place, "ksiezyc"); }
+        const Json* storm() const { return at(*place, "burza"); }
+    };
+    Site site(int k) const {
+        Site s;
+        s.place = &item("miejsca", entry("miejsce", k));
+        s.side = &list(s.place->at("strony"), "strony", 1)[0]; // the first side is the one of the film
+        if (track->has("zmiana")) {
+            const int n = list(track->at("zmiana"), "zmiana").at(size_t(k)).integer("zmiana", -1, 1 << 24);
+            if (n >= 0)
+                s.change = &item("zmiany", n);
+        }
+        return s;
+    }
+    std::vector<int> works(int k) const {
+        std::vector<int> out;
+        for (const auto& n : list(item("listy", entry("prace", k)), "listy"))
+            out.push_back(n.integer("listy", 0, 1 << 24));
+        return out;
+    }
+    InkCard card(const Json& j, V eye) const {
+        InkCard c;
+        c.at = vec(j.at("O"), "O");
+        c.right = vec(j.at("U"), "U");
+        c.up = vec(j.at("V"), "V");
+        if (truth(j, "stoi", false)) { // turns towards the camera around its upright axis
+            const V way{eye.x - c.at.x, eye.y - c.at.y, 0};
+            if (square(way) > 1e-8f)
+                c.right = unit(cross({0, 0, 1}, way));
+        }
+        const auto& box = list(j.at("B"), "B", 4);
+        for (size_t i = 0; i < 4; ++i)
+            c.box[i] = float(number(box[i], "B"));
+        c.tint = vec(j.at("ton"), "ton");
+        c.cover = real(j, "kr");
+        c.slack = real(j, "tol");
+        c.solid = truth(j, "pisz", true);
+        return c;
+    }
+    // Smallest depth of a card inside the frame, or 0 when it is outside.
+    float nearest(const InkCard& c, const Camera& e) const {
+        struct P {
+            float x, y, z;
+        };
+        std::vector<P> p, q;
+        for (const auto& [i, j] : {std::pair{0, 2}, {1, 2}, {1, 3}, {0, 3}}) {
+            const V d = c.at + c.right * c.box[size_t(i)] + c.up * c.box[size_t(j)] - e.eye;
+            p.push_back(
+                {dot(d, e.right) / (e.tangent * o.aspect), dot(d, e.up) / e.tangent, dot(d, e.ahead)});
+        }
+        for (int plane = 0; plane < 5; ++plane) {
+            auto side = [&](const P& a) {
+                return plane == 0   ? a.z - .05f
+                       : plane == 1 ? a.z * 1.02f - a.x
+                       : plane == 2 ? a.z * 1.02f + a.x
+                       : plane == 3 ? a.z * 1.02f - a.y
+                                    : a.z * 1.02f + a.y;
+            };
+            q.clear();
+            for (size_t i = 0; i < p.size(); ++i) {
+                const P &a = p[i], &b = p[(i + 1) % p.size()];
+                const float s = side(a), t = side(b);
+                if (s >= 0)
+                    q.push_back(a);
+                if ((s >= 0) != (t >= 0)) {
+                    const float f = s / (s - t);
+                    q.push_back({a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f, a.z + (b.z - a.z) * f});
+                }
+            }
+            p.swap(q);
+        }
+        if (p.size() < 3)
+            return 0;
+        float z = 1e30f;
+        for (const auto& a : p)
+            z = std::min(z, a.z);
+        return z;
+    }
+    std::map<string, float> wanted; // samples per metre that the asked frames need of a painting
+    std::vector<std::pair<const Json*, InkCard>> shown(int k, const Camera& e) const {
+        std::vector<std::pair<const Json*, InkCard>> out;
+        const Site s = site(k);
+        for (const auto& n : list(s.side->at("kulisy"), "kulisy")) {
+            const Json& j = item("kulisy", n.integer("kulisy", 0, 1 << 24));
+            InkCard c = card(j, e.eye);
+            if (c.cover > .002f && nearest(c, e) > 0)
+                out.emplace_back(&j, c);
+        }
+        return out;
+    }
+    void want(int k) {
+        const Camera e = camera(k);
+        for (const auto& [j, c] : shown(k, e)) {
+            float& w = wanted[j->at("id").text("id")];
+            w = std::max(w, float(o.height) * .5f / e.tangent / nearest(c, e));
+        }
+    }
+    // Lamps can trace only a set that stands still. It is put together from the whole shot: every card that
+    // some frame shows, the way it is in the frame closest to the middle.
+    using Name = std::pair<string, int>; // a painting and which of its cards
+    std::vector<std::pair<Name, const Json*>> settled;
+    std::vector<std::pair<Name, const Json*>> named(int k) const {
+        std::vector<std::pair<Name, const Json*>> out;
+        std::map<string, int> count;
+        for (const auto& n : list(site(k).side->at("kulisy"), "kulisy")) {
+            const Json& j = item("kulisy", n.integer("kulisy", 0, 1 << 24));
+            const string& id = j.at("id").text("id");
+            out.push_back({{id, count[id]++}, &j});
+        }
+        return out;
+    }
+    bool shows(const Json& j, const Camera& e) const {
+        const InkCard c = card(j, e.eye);
+        return c.cover > .002f && nearest(c, e) > 0;
+    }
+    void settle() {
+        for (int i = 0; i < frameCount; ++i) {
+            const int k = frameCount / 2 + (i & 1 ? -(i + 1) / 2 : i / 2);
+            const Camera e = camera(k);
+            size_t at = 0;
+            for (const auto& c : named(k)) {
+                const auto known = std::find_if(settled.begin(), settled.end(),
+                                                [&](const auto& q) { return q.first == c.first; });
+                if (known != settled.end())
+                    at = size_t(known - settled.begin()) + 1;
+                else if (shows(*c.second, e))
+                    settled.insert(settled.begin() + std::ptrdiff_t(at++), c);
+            }
+        }
+    }
+    PicturePtr painting(const string& id, std::array<float, 4>& extent) {
+        if (cards.type == Json::Null)
+            cards = Json::parse(readFile(root / "plotna.json"), 64);
+        const Json& j = cards.at(safe(id));
+        const auto& w = list(j.at("W"), "W", 4);
+        for (size_t i = 0; i < 4; ++i)
+            extent[i] = float(number(w[i], "W"));
+        auto& p = pictures["card:" + id];
+        if (p)
+            return p;
+        fs::path file = root / "plotna" / fs::u8path(id + ".webp");
+        if (!fs::exists(file))
+            file.replace_extension(".png");
+        const string bytes = readFile(file);
+        Picture all = decode({bytes.begin(), bytes.end()}, id);
+        for (size_t i = 0; i < all.rgba.size(); i += 4)
+            for (size_t c = 0; c < 3; ++c)
+                all.rgba[i + c] = u8((all.rgba[i + c] * all.rgba[i + 3] + 127) / 255);
+        // A street of paintings in full size fills the memory of a card. Two samples to a pixel are enough.
+        const auto need = wanted.find(id);
+        const float dense = float(all.width) / std::max(1e-6f, extent[1] - extent[0]);
+        if (need != wanted.end())
+            for (float have = dense; have > 4 * need->second && all.width > 8 && all.height > 8; have /= 2)
+                all = half(all);
+        return p = std::make_shared<Picture>(std::move(all));
+    }
+    static Picture half(const Picture& a) {
+        Picture b;
+        b.width = (a.width + 1) / 2;
+        b.height = (a.height + 1) / 2;
+        b.rgba.resize(size_t(b.width) * size_t(b.height) * 4);
+        for (int y = 0; y < b.height; ++y)
+            for (int x = 0; x < b.width; ++x)
+                for (int c = 0; c < 4; ++c) {
+                    int sum = 2;
+                    for (int i = 0; i < 4; ++i) {
+                        const int u = std::min(a.width - 1, 2 * x + (i & 1)),
+                                  v = std::min(a.height - 1, 2 * y + (i >> 1));
+                        sum += a.rgba[4 * (size_t(v) * size_t(a.width) + size_t(u)) + size_t(c)];
+                    }
+                    b.rgba[4 * (size_t(y) * size_t(b.width) + size_t(x)) + size_t(c)] = u8(sum / 4);
+                }
+        return b;
+    }
+    // Whether the camera sees a floor that stands under water. Rays through the opaque parts of the cards.
+    bool wet(int k) {
+        const Camera e = camera(k);
+        const Json& where = *site(k).place;
+        if (!where.has("poziomy") || real(where, "mokro", 0) <= 0)
+            return false;
+        InkPose ink;
+        paintCards(k, e, ink);
+        for (int y = 0; y < 54; ++y)
+            for (int x = 0; x < 96; ++x) {
+                const V way = e.ahead + e.right * ((float(x) + .5f) / 48 - 1) * (e.tangent * o.aspect) +
+                              e.up * (1 - (float(y) + .5f) / 27) * e.tangent;
+                float best = 1e30f;
+                bool floor = false;
+                for (const auto& c : ink.cards) {
+                    const V n = cross(c.right, c.up);
+                    const float d = dot(way, n), t = std::abs(d) > 1e-9f ? dot(c.at - e.eye, n) / d : -1;
+                    if (t < .05f || t >= best)
+                        continue;
+                    const V p = e.eye + way * t;
+                    const float u = dot(p - c.at, c.right), v = dot(p - c.at, c.up);
+                    if (u < c.box[0] || u > c.box[1] || v < c.box[2] || v > c.box[3])
+                        continue;
+                    const Picture& q = *c.picture;
+                    const float across = (u - c.extent[0]) / (c.extent[1] - c.extent[0]),
+                                down = (c.extent[3] - v) / (c.extent[3] - c.extent[2]);
+                    const int i = std::clamp(int(across * float(q.width)), 0, q.width - 1),
+                              j = std::clamp(int(down * float(q.height)), 0, q.height - 1);
+                    if (q.rgba[4 * (size_t(j) * size_t(q.width) + size_t(i)) + 3] < 128)
+                        continue;
+                    best = t;
+                    floor = false;
+                    for (const auto& h : list(where.at("poziomy"), "poziomy"))
+                        floor |= std::abs(p.z - float(number(h, "poziomy"))) < .012f &&
+                                 p.y < real(where, "mokro_do", 99);
+                }
+                if (floor)
+                    return true;
+            }
+        return false;
+    }
+    void survey(const Actor& a, const string& name) {
+        static const std::set<string> known{
+            "id",    "nazwa",      "skala",        "kosci",        "rodzice", "pola", "nazwy_pol", "grupy",
+            "grupa", "wersji_pol", "wyspa_twarzy", "uprosc",       "barwy",   "miny", "rim",       "swieci",
+            "skoki", "blask",      "zastepcza",    "kreski_dloni", "znak_n",  "spis", "malarz"},
+            neck{"zuchwa", "ile", "kula", "dol", "od_przodu"};
+        const Json& info = a.file.info;
+        for (const auto& [key, value] : info.fields)
+            if (!known.count(key) && value.type != Json::Null)
+                unknown(name + "." + key);
+        if (o.drawn && real(info, "uprosc", 0) > 0)
+            unknown(name + ".uprosc: small patches of paint stay");
+        if (!info.has("malarz") || info.at("malarz").type != Json::Object)
+            return;
+        for (const auto& [key, value] : info.at("malarz").fields) {
+            if (key != "szyja" && value.type != Json::Null)
+                unknown(name + ".malarz." + key);
+            else if (value.type == Json::Object)
+                for (const auto& [part, number] : value.fields)
+                    if (!neck.count(part) && number.type != Json::Null)
+                        unknown(name + ".malarz.szyja." + part);
+        }
+    }
+    // Every name in a frame that the reader has to understand.
+    void survey(int k) {
+        static const std::set<string> figures{
+            "typ",     "aktor",  "id",     "odk",        "pola",        "M",         "M8",
+            "glowa",   "srodek", "mina",   "skala",      "stan",        "wlasne_sw", "prog",
+            "blask",   "kosci",  "ukryte", "konce",      "tony",        "twarz",     "rzuca",
+            "swiatlo", "swieci", "brwi",   "twarz_film", "twarz_uklad", "dokladne"},
+            props{"typ",       "id",    "klucz",  "trzyma", "siatka", "M",    "M8",
+                  "wlasne_sw", "rzuca", "kreska", "swieci", "pol",    "tony", "swiatlo"};
+        for (const auto& ob : cast(k)) {
+            const bool figure = ob.at("typ").text("typ") == "postac";
+            for (const auto& [key, value] : ob.fields)
+                if (!(figure ? figures : props).count(key) && value.type != Json::Null &&
+                    !(key == "widoki" && o.drawn))
+                    unknown(ob.at("id").text("id") + "." + key);
+            // Numbers for paint that the recording engine works out from rules of its own.
+            if (figure && ob.has("stan") && ob.at("stan").type == Json::Object)
+                for (const auto& [key, value] : ob.at("stan").fields)
+                    if (value.type != Json::Null && !(value.type == Json::List && value.list.empty()))
+                        unknown(ob.at("id").text("id") + ".stan." + key);
+        }
+        for (const auto& ob : cast(k))
+            if (ob.at("typ").text("typ") == "postac")
+                survey(actor(safe(ob.at("aktor").text("aktor"))), ob.at("aktor").text("aktor"));
+        for (int n : works(k)) {
+            const Json& j = item("prace", n);
+            const string op = j.at("op").text("op");
+            if (op == "Plan.do.tlo" || op == "Plan.do.<lambda>" || op == "Plan.do.zaslon" || op == "rozmyj" ||
+                op == "przygas.f" || op == "przycisz_czerwien.f" || (op == "mokry_bruk" && !wet(k)))
+                continue;
+            unknown(j.get("faza", "?") + " " + op);
+        }
+        if (site(k).storm())
+            unknown("burza");
+        // The smoothing of tones and the way strokes cover are part of the shaders. A record that wants
+        // others would come out different.
+        if (o.drawn)
+            for (const auto& [key, built] : {std::pair{"krag", 7.}, {"kryje_kreska", .92}, {"bias", .012}})
+                if (const Json& look = item("sceny", entry("scena", k));
+                    std::abs(real(look, key, built) - built) > 1e-6)
+                    unknown(string("sceny.") + key + "=" + look.at(key).dump());
+        if (!o.drawn)
+            for (const auto& [name, j] : named(k))
+                for (const auto& [known, still] : settled)
+                    if (known == name && j != still)
+                        for (auto key : {"O", "U", "V", "B", "ton", "kr"})
+                            if (j->at(key).dump() != still->at(key).dump()) {
+                                unknown("a set that changes: " + name.first);
+                                break;
+                            }
+    }
+    void paintCards(int k, const Camera& eye, InkPose& ink) {
+        for (auto& [j, c] : shown(k, eye)) {
+            InkCard q = c;
+            q.picture = painting(j->at("id").text("id"), q.extent);
+            ink.cards.push_back(q);
+        }
+    }
+
+  public:
+    // The set of the traced paths, seen from the middle of the shot. Returns that place.
+    V paintStill(InkPose& ink) {
+        const Camera eye = camera(frameCount / 2);
+        paintAir(frameCount / 2, ink);
+        for (const auto& [name, j] : settled) {
+            InkCard c = card(*j, eye.eye);
+            c.picture = painting(name.first, c.extent);
+            ink.cards.push_back(c);
+        }
+        return eye.eye;
+    }
+    void paintSet(int k, const Camera& eye, InkPose& ink) {
+        paintCards(k, eye, ink);
+        paintAir(k, ink);
+    }
+
+  private:
+    void paintAir(int k, InkPose& ink) {
+        const Site s = site(k);
+        if (const Json* j = s.sky()) {
+            const auto& c = list(*j, "niebo", 3);
+            ink.zenith = color(c[0], "niebo");
+            ink.middle = color(c[1], "niebo");
+            ink.horizon = color(c[2], "niebo");
+            ink.clouds = .35f;
+        }
+        if (const Json* j = s.moon()) {
+            ink.moon = vec(j->at("P"), "P");
+            ink.moonRadius = real(*j, "r");
+            ink.moonPhase = real(*j, "faza");
+        }
+        if (const Json* j = s.mist()) {
+            const auto& m = list(*j, "mgla", 3);
+            ink.mist = color(m[0], "mgla");
+            ink.mistDensity = float(number(m[1], "mgla"));
+            ink.mistFrom = float(number(m[2], "mgla"));
+        }
+        if (const Json* j = s.lamps())
+            for (const auto& l : list(*j, "lampy")) {
+                const auto& v = list(l, "lampy", 4);
+                ink.halos.push_back({vec(v[0], "lampy"), color(v[1], "lampy"), float(number(v[2], "lampy")),
+                                     float(number(v[3], "lampy"))});
+            }
+        for (int n : works(k)) {
+            const Json& j = item("prace", n);
+            const string op = j.at("op").text("op");
+            if (op == "rozmyj") {
+                ink.farFrom = real(j.at("param"), "od");
+                ink.farBlur = real(j.at("param"), "sigma");
+            } else if (op == "przygas.f") {
+                const Json& p = j.at("param");
+                InkWash w;
+                w.kind = InkWash::Dim;
+                w.color = color(p.at("barwa"), "barwa");
+                w.amount = real(p, "ile");
+                w.blur = real(p, "rozm");
+                const auto& c = list(p.at("srodek"), "srodek", 2);
+                w.x = float(number(c[0], "srodek"));
+                w.y = float(number(c[1], "srodek"));
+                ink.washes.push_back(w);
+            } else if (op == "przycisz_czerwien.f") {
+                InkWash w;
+                w.kind = InkWash::Calm;
+                w.color = V{43, 15, 36} / 255;
+                w.amount = real(j.at("param"), "ile");
+                w.beyond = {0, 1, 0};
+                w.from = real(j.at("param"), "od_y");
+                ink.washes.push_back(w);
+            }
+        }
+    }
+};
+void aim(Stage& s, const Camera& c, float aspect, float focus, float aperture) {
+    s.rows[0] = {c.eye, 18 / aspect / c.tangent};
+    s.rows[1] = {c.right, focus};
+    s.rows[2] = {c.up, aperture};
+    s.rows[3] = {c.ahead, 0};
+}
+V linear(V c) {
+    auto f = [](float a) { return std::pow(std::clamp(a, 0.f, 1.f), 2.2f); };
+    return {f(c.x), f(c.y), f(c.z)};
+}
+
+// The same scene for the traced paths. Paint becomes material, the light of the drawing becomes lamps, and
+// the cards of the set shine with their own colours, so the picture keeps the palette of the film.
+class Traced {
+    std::shared_ptr<Record> record;
+    RecordOptions o;
+    World& world;
+    std::map<const Picture*, int> faces; // material of a face
+    std::map<int, int> bareSkin;         // material of a table of paint to the one of the skin in it
+    std::set<int> dressed;
+    static constexpr float brightest = 4;
+
+    static int bankOf(int side) {
+        int b = 0;
+        while ((128 << b) < side && b < 5)
+            ++b;
+        return b;
+    }
+    // Share of one of the four texels around a place.
+    static float corner(float x, float y, int k) { return (k & 1 ? x : 1 - x) * (k >> 1 ? y : 1 - y); }
+    float store(int side, std::vector<u8> texels) {
+        const int b = bankOf(side);
+        auto& bank = world.textures[size_t(b)];
+        bank.push_back(std::move(texels));
+        return float(b << 12 | int(bank.size() - 1));
+    }
+    // Any function of a place in 0..1 as a square texture.
+    template <class F> float bake(int side, F color) {
+        side = 128 << bankOf(side);
+        std::vector<u8> t(size_t(side) * size_t(side) * 4);
+        for (int y = 0; y < side; ++y)
+            for (int x = 0; x < side; ++x) {
+                const Row c = color((float(x) + .5f) / float(side), (float(y) + .5f) / float(side));
+                u8* p = &t[4 * (size_t(y) * size_t(side) + size_t(x))];
+                for (int i = 0; i < 3; ++i)
+                    p[i] = u8(std::clamp(c.xyz[i], 0.f, 1.f) * 255 + .5f);
+                p[3] = u8(std::clamp(c.w, 0.f, 1.f) * 255 + .5f);
+            }
+        return store(side, std::move(t));
+    }
+    // Light that the film curve turns back into this display colour, over `brightest` and as a texel.
+    static V glow(V c, float gain) {
+        auto f = [gain](float a) {
+            const double y = std::min(.93, std::pow(double(std::clamp(a, 0.f, 1.f)), 2.2) * double(gain));
+            // (2.51 x + .03) x / ((2.43 x + .59) x + .14) = y
+            const double A = 2.51 - 2.43 * y, B = .03 - .59 * y, C = -.14 * y;
+            const double x = (-B + std::sqrt(B * B - 4 * A * C)) / (2 * A) / .76;
+            return float(std::pow(std::clamp(x / brightest, 0., 1.), 1 / 2.2));
+        };
+        return {f(c.x), f(c.y), f(c.z)};
+    }
+    V paint(const Record::Thing& t, int f) const {
+        if (t.actor) {
+            const Json& colours = t.actor->file.info.at("barwy");
+            string name = t.actor->names[size_t(f)];
+            if (name == "szyja")
+                name = "skora";
+            if (colours.has(name))
+                return color(colours.at(name), "barwy");
+        }
+        return t.tones[size_t(f)][0];
+    }
+    Material material(const Record::Thing& t, int f) const {
+        static const std::set<string> skin{"skora",   "zarost", "usta",  "policzek",
+                                           "powieka", "szyja",  "piegi", "poblask"},
+            metal{"zloto", "guzik", "zelazo"},
+            polished{"pazury", "buty", "podeszwa", "daszek", "pasek", "zeby"},
+            wet{"bialko", "teczowka", "teczowka2", "zrenica", "blik", "jezyk", "lza"};
+        Material m;
+        const V c = linear(paint(t, f));
+        m.base = {c, 0};
+        m.glow = {{}, .62f};
+        const string name = t.actor ? t.actor->names[size_t(f)] : "";
+        if (t.shines[size_t(f)]) {
+            const V light = c * 3.2f;
+            m.glow = {light, .3f};
+        } else if (skin.count(name)) {
+            m.kind = 4;
+            m.glow.w = .5f;
+        } else if (name == "wlosy" || name == "brwi") {
+            m.kind = 11;
+            m.glow.w = .42f;
+        } else if (metal.count(name)) {
+            m.base.w = .85f;
+            m.glow.w = .34f;
+        } else if (polished.count(name))
+            m.glow.w = .36f;
+        else if (wet.count(name))
+            m.glow.w = .14f;
+        else if (t.actor)
+            m.kind = 10;
+        return m;
+    }
+    void dress(const Record::Thing& now) {
+        if (!dressed.insert(now.base).second)
+            return;
+        const Record::Thing t = record->firstOf(now);
+        for (int f = 0; f < fieldsPerFigure; ++f)
+            world.materials[size_t(t.base + f)] = material(t, f);
+        if (!t.actor)
+            return;
+        for (size_t l = 0; l < t.actor->layers.size(); ++l) {
+            const Picture& p = *t.actor->layers[l];
+            Material& m = world.materials[size_t(t.base) + fieldsPerFigure + l];
+            std::array<size_t, 64> count{};
+            for (size_t i = 0; i < p.rgba.size(); i += 4 * 101)
+                ++count[p.rgba[i] - 1];
+            count[0] = 0;
+            m = material(t, int(std::max_element(count.begin(), count.end()) - count.begin()));
+            m.base = {{1, 1, 1}, 0};
+            m.maps[0] = names(p, t, std::max(p.width, p.height), false);
+            // Skin next to cloth in the same table: the same paint, but it takes light like skin.
+            if (const int skin = t.actor->field("skora"); skin >= 0 && count[size_t(skin)]) {
+                Material bare = material(t, skin);
+                bare.base = m.base;
+                bare.maps = m.maps;
+                world.materials.push_back(bare);
+                bareSkin[t.base + fieldsPerFigure + int(l)] = int(world.materials.size()) - 1;
+            }
+        }
+    }
+    // A picture of field names as a picture of paint, or of the light the shining fields give.
+    float names(const Picture& p, const Record::Thing& t, int side, bool shining) {
+        std::array<V, 65> paints{};
+        for (int f = 0; f < 64; ++f)
+            paints[size_t(f + 1)] = shining ? (t.shines[size_t(f)] ? paint(t, f) : V{}) : paint(t, f);
+        paints[0] = shining ? V{} : paint(t, std::max(0, t.actor->field("skora")));
+        const V stroke = times(paints[0], {.42f, .3f, .32f});
+        return bake(side, [&](float u, float v) {
+            const float x = u * float(p.width) - .5f, y = v * float(p.height) - .5f;
+            const int i = int(std::floor(x)), j = int(std::floor(y));
+            Row sum;
+            for (int k = 0; k < 4; ++k) {
+                const int a = std::clamp(i + (k & 1), 0, p.width - 1),
+                          b = std::clamp(j + (k >> 1), 0, p.height - 1);
+                const float w = corner(x - float(i), y - float(j), k);
+                const u8* c = &p.rgba[4 * (size_t(b) * size_t(p.width) + size_t(a))];
+                V paintOf = paints[std::min<size_t>(c[0] & 127, 64)];
+                if (!shining)
+                    paintOf = blend(paintOf, stroke, .85f * float(c[2]) / 255);
+                sum.xyz = sum.xyz + paintOf * w;
+            }
+            sum.w = 1;
+            return sum;
+        });
+    }
+    void quad(V at, V right, V up, float half, int material) {
+        const u32 base = u32(world.fixed.vertices.size());
+        const V n = unit(cross(right, up));
+        for (const auto& [x, y] : {std::pair{-1.f, -1.f}, {1.f, -1.f}, {1.f, 1.f}, {-1.f, 1.f}})
+            world.fixed.vertices.push_back(
+                {at + right * (x * half) + up * (y * half), n, .5f + .5f * x, .5f - .5f * y});
+        world.fixed.faces.push_back({base, base + 1, base + 2, u32(material)});
+        world.fixed.faces.push_back({base, base + 2, base + 3, u32(material)});
+    }
+    int shiny(float texture, bool solid, float gain = 1) {
+        Material m;
+        m.base = {{}, 0};
+        m.glow = {{}, 1};
+        m.maps = {solid ? texture : -1.f, -1, -1, texture};
+        m.kind = solid ? 1.f : 9.f;
+        m.cutoff = solid ? .5f : 0;
+        m.lightScale = brightest * gain;
+        world.materials.push_back(m);
+        return int(world.materials.size()) - 1;
+    }
+    void card(const InkCard& c, int index, V eye, const InkPose& ink) {
+        const Picture& p = *c.picture;
+        const float w = c.box[1] - c.box[0], h = c.box[3] - c.box[2], tall = c.extent[3] - c.extent[2],
+                    wide = c.extent[1] - c.extent[0];
+        if (w <= 0 || h <= 0 || wide <= 0 || tall <= 0)
+            return;
+        const int side = std::min(2048, int(std::max(float(p.width) * w / wide, float(p.height) * h / tall)));
+        const V n = unit(cross(c.right, c.up)), toEye = dot(n, eye - c.at) > 0 ? n : -n;
+        auto sample = [&](float u, float v) { // premultiplied, u and v over the box
+            const float x = (c.box[0] + u * w - c.extent[0]) / wide * float(p.width) - .5f,
+                        y = (c.extent[3] - c.box[3] + v * h) / tall * float(p.height) - .5f;
+            const int i = int(std::floor(x)), j = int(std::floor(y));
+            Row sum;
+            for (int k = 0; k < 4; ++k) {
+                const int a = i + (k & 1), b = j + (k >> 1);
+                if (a < 0 || b < 0 || a >= p.width || b >= p.height)
+                    continue;
+                const float q = corner(x - float(i), y - float(j), k) / 255;
+                const u8* t = &p.rgba[4 * (size_t(b) * size_t(p.width) + size_t(a))];
+                sum.xyz = sum.xyz + V{float(t[0]), float(t[1]), float(t[2])} * q;
+                sum.w += float(t[3]) * q;
+            }
+            return sum;
+        };
+        float most = 0;
+        for (size_t i = 3; i < p.rgba.size(); i += 4 * 13)
+            most = std::max(most, float(p.rgba[i]) / 255 * c.cover);
+        const bool solid = most > .5f;
+        float gain = 1;
+        V calm{};
+        float red = 0;
+        for (const auto& q : ink.washes)
+            if (q.kind == InkWash::Dim)
+                gain *= 1 - q.amount * (1 - (q.color.x + q.color.y + q.color.z) / 3);
+            else if (dot(c.at, q.beyond) > q.from) {
+                red = q.amount;
+                calm = q.color;
+            }
+        const float away = std::abs(dot(c.at - eye, unit(cross(c.right, c.up)))),
+                    fog = 1 - std::exp(-ink.mistDensity * std::max(0.f, away - ink.mistFrom));
+        const float texture = bake(side, [&](float u, float v) {
+            Row s = sample(u, v);
+            V paintOf = times(solid && s.w > .004f ? s.xyz / s.w : s.xyz, c.tint);
+            const float m = std::clamp((paintOf.x - 1.6f * paintOf.y) / .2f, 0.f, 1.f) * red;
+            paintOf = blend(paintOf * (1 - m) + calm * (m * .42f), ink.mist * (solid ? 1.f : s.w), fog);
+            return Row{glow(paintOf * (solid ? 1.f : c.cover), gain),
+                       solid ? std::min(1.f, s.w * c.cover) : 1.f};
+        });
+        const int material = shiny(texture, solid);
+        // Only the cells with paint in them. A ray that walks through a stack of empty cards would run out
+        // of steps before it reaches the wall behind them.
+        const int cells = 40, across = std::clamp(int(cells * std::min(1.f, w / h)), 2, cells),
+                  down = std::clamp(int(cells * std::min(1.f, h / w)), 2, cells);
+        // Cards of one plane keep their order by a hair.
+        const V lift = toEye * (.0005f * float(index));
+        for (int y = 0; y < down; ++y)
+            for (int x = 0; x < across; ++x) {
+                bool any = false;
+                for (int k = 0; k < 49 && !any; ++k) {
+                    const float u = (float(x) + float(k % 7) / 6) / float(across),
+                                v = (float(y) + float(k / 7) / 6) / float(down);
+                    any = sample(u, v).w * c.cover > (solid ? .3f : .01f);
+                }
+                if (!any)
+                    continue;
+                const u32 base = u32(world.fixed.vertices.size());
+                for (const auto& [i, j] : {std::pair{0, 0}, {1, 0}, {1, 1}, {0, 1}}) {
+                    const float u = float(x + i) / float(across), v = float(y + j) / float(down);
+                    const V p = c.at + c.right * (c.box[0] + u * w) + c.up * (c.box[3] - v * h);
+                    world.fixed.vertices.push_back({p + lift, toEye, u, v});
+                }
+                world.fixed.faces.push_back({base, base + 1, base + 2, u32(material)});
+                world.fixed.faces.push_back({base, base + 2, base + 3, u32(material)});
+            }
+    }
+    void set() {
+        InkPose ink;
+        const V eye = record->paintStill(ink);
+        int index = 0;
+        for (const auto& c : ink.cards)
+            card(c, index++, eye, ink);
+        if (ink.moonRadius > 0) {
+            const V way = unit(ink.moon - eye), right = unit(cross(way, {0, 0, 1})), up = cross(right, way);
+            const float turn = std::cos(tau * ink.moonPhase);
+            const V pale{.953f, .925f, .824f};
+            auto disc = [&](float u, float v) {
+                const float x = 2 * u - 1, y = 1 - 2 * v, e = turn * std::sqrt(std::max(0.f, 1 - y * y));
+                const bool lit = x * x + y * y < 1 && (ink.moonPhase < .5f ? x > e : -x > e);
+                return Row{glow(pale, .8f), lit ? 1.f : 0.f};
+            };
+            auto halo = [&](float u, float v) {
+                const float r = 9 * std::sqrt(square_(u - .5f) + square_(v - .5f));
+                const float fall = std::exp(-1.15f * std::pow(std::max(r - 1, 0.f), 1.1f));
+                return Row{glow(pale * (.30f * fall * (1 - smooth(3.4f, 4.5f, r))), 1), 1};
+            };
+            const int face = shiny(bake(256, disc), true), air = shiny(bake(256, halo), false);
+            quad(ink.moon, right, up, ink.moonRadius, face);
+            quad(ink.moon - way * .05f, right, up, 4.5f * ink.moonRadius, air);
+        }
+    }
+
+  public:
+    Traced(std::shared_ptr<Record> r, const RecordOptions& options, World& w)
+        : record(std::move(r)), o(options), world(w) {
+        world.materials.resize(size_t(record->materials()));
+        set();
+        std::set<const Json*> seen;
+        std::map<int, int> sides; // of the faces of one thing
+        for (int k = o.start; k < o.start + o.frames; ++k)
+            for (const auto& ob : record->cast(k)) {
+                if (!seen.insert(&ob).second)
+                    continue;
+                const Record::Thing t = record->describe(ob);
+                dress(t);
+                if (!t.face || faces.count(t.face.get()))
+                    continue;
+                int& side = sides[t.base];
+                if (!side)
+                    for (side = 512; side < 2048 && float(side) < 1.5f * record->pixels(t);)
+                        side *= 2;
+                const Record::Thing first = record->firstOf(t);
+                Material f = material(first, std::max(0, t.actor->field("skora")));
+                f.base = {{1, 1, 1}, 0};
+                f.maps[0] = names(*t.face, first, side, false);
+                f.maps[3] = names(*t.face, first, side / 2, true);
+                f.lightScale = 3.2f;
+                world.materials.push_back(f);
+                faces[t.face.get()] = int(world.materials.size()) - 1;
+            }
+        if (world.materials.size() > 8192)
+            throw runtime_error("This shot has more things than Forge has materials");
+    }
+    void pose(Pose& pose, double seconds) {
+        const int k = record->frame(seconds);
+        auto m = record->moment(k);
+        const Camera c = record->camera(k);
+        Mesh& mesh = pose.moving;
+        mesh = std::move(m.build.mesh);
+        // The face comes from the picture of this moment, the rest from what is under it.
+        std::vector<u32> copy(mesh.vertices.size(), ~0u);
+        for (auto& f : mesh.faces) {
+            const Record::Thing* t = nullptr;
+            for (const auto& q : m.things)
+                if (int(f.m) >= q.base && int(f.m) < q.base + block)
+                    t = &q;
+            if (const auto bare = bareSkin.find(int(f.m)); t && bare != bareSkin.end()) {
+                const Picture& p = *t->actor->layers[size_t(bare->first - t->base - fieldsPerFigure)];
+                const Vertex &a = mesh.vertices[f.a], &b = mesh.vertices[f.b], &d = mesh.vertices[f.c];
+                if (paintAt(p, (a.u + b.u + d.u) / 3, (a.v + b.v + d.v) / 3) == t->actor->field("skora"))
+                    f.m = u32(bare->second);
+            }
+            const u32 over[3] = {m.build.marks[f.a].over, m.build.marks[f.b].over, m.build.marks[f.c].over};
+            if (!t || !t->face || !over[0] || !over[1] || !over[2])
+                continue;
+            const auto found = faces.find(t->face.get());
+            if (found == faces.end())
+                throw runtime_error("Ask for the frames of a record before they are drawn");
+            float u = 0, v = 0;
+            for (u32 q : over) {
+                u += float(q & 65535) / 65535 / 3;
+                v += float(q >> 16) / 65535 / 3;
+            }
+            const Picture& p = *t->face;
+            const size_t x = std::min(size_t(u * float(p.width)), size_t(p.width - 1)),
+                         y = std::min(size_t(v * float(p.height)), size_t(p.height - 1));
+            if (!(p.rgba[4 * (y * size_t(p.width) + x)] & 127))
+                continue;
+            u32* id[3] = {&f.a, &f.b, &f.c};
+            for (int i = 0; i < 3; ++i) {
+                u32& to = copy[*id[i]];
+                if (to == ~0u) {
+                    Vertex q = mesh.vertices[*id[i]];
+                    q.u = float(over[i] & 65535) / 65535;
+                    q.v = float(over[i] >> 16) / 65535;
+                    to = u32(mesh.vertices.size());
+                    mesh.vertices.push_back(q);
+                }
+                *id[i] = to;
+            }
+            f.m = u32(found->second);
+        }
+        const InkPose& ink = *m.ink;
+        const V subject = m.things.empty() ? c.eye + c.ahead * 3 : m.focus;
+        const float focus = std::max(.2f, dot(subject - c.eye, c.ahead));
+        // A disc of confusion two sigma wide at the horizon looks like the blur of the painted distance.
+        const float focal = 540 / c.tangent,
+                    aperture = ink.farBlur > 0 ? 2 * ink.farBlur * focus / focal : .0004f * focus;
+        Stage& s = pose.stage;
+        aim(s, c, o.aspect, focus, aperture);
+        const InkLamp& lamp = ink.lamps[m.things.empty() ? 0 : size_t(m.things[0].lamp)];
+        const V shade = linear(m.shade), deep = linear(m.deep), light = linear(m.light);
+        s.environment(linear(ink.zenith) * .6f, linear(ink.horizon) * .8f, linear(ink.mist), 0, 1, .10f,
+                      shade * .30f, deep * .16f);
+        s.rows[8] = {{float(seconds), 1, 0}, 0};
+        const float near = std::min(1.5f, focus * .6f);
+        s.softbox(subject + lamp.key * near, subject, light, 4.4f * near * near, .5f, .5f);
+        if (lamp.rimWidth > 0)
+            s.softbox(subject + lamp.rim * near, subject, linear(lamp.rimColor), 7.f * near * near, .45f,
+                      .9f);
+        // A weak light from the side of the camera, in the colour of the shade: a glint in the eyes.
+        s.softbox(c.eye + c.up * .35f + c.right * .2f, subject, shade, .55f * focus * focus, .4f, .4f);
+        int count = 0;
+        for (const auto& l : ink.halos)
+            if (length(l.at - subject) < 9 && count++ < 6)
+                s.light(l.at, linear(l.color), 5 * l.strength * l.radius, .08f);
+    }
+};
+} // namespace
+
+World readRecord(const fs::path& shot, const RecordOptions& options) {
+    auto record = std::make_shared<Record>(shot, options);
+    World world;
+    world.drawn = options.drawn;
+    if (!options.drawn) {
+        auto traced = std::make_shared<Traced>(record, options, world);
+        world.animate = [traced](Pose& pose, double seconds) { traced->pose(pose, seconds); };
+        return world;
+    }
+    world.materials.resize(size_t(record->materials()));
+    world.animate = [record, options](Pose& pose, double seconds) {
+        const int k = record->frame(seconds);
+        auto m = record->moment(k);
+        const Camera c = record->camera(k);
+        aim(pose.stage, c, options.aspect, std::max(.2f, dot(m.focus - c.eye, c.ahead)), 0);
+        pose.stage.rows[8] = {{float(seconds), 1, 0}, 0};
+        pose.moving = std::move(m.build.mesh);
+        pose.ink = m.ink;
+    };
+    return world;
+}
+} // namespace forge

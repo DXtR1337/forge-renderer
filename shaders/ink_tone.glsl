@@ -18,7 +18,7 @@ bool gather(ivec2 p, ivec2 extent, uint field, float sigma, int stride, out vec2
         if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, extent)))
             continue;
         uvec2 v = texelFetch(source, q, 0).rg;
-        if ((v.y & 65535u) != field) {
+        if (leadOf(v.y & 65535u) != field) {
             cut = true;
             continue;
         }
@@ -33,13 +33,17 @@ void main() {
     if (any(greaterThanEqual(p, extent)))
         return;
     uvec2 here = texelFetch(source, p, 0).rg;
-    uint field = here.y & 65535u;
+    uint field = leadOf(here.y & 65535u);
     if (field == 0u) {
         imageStore(dest, p, uvec4(here, 0u, 0u));
         return;
     }
     float scale = unpackHalf2x16(here.y >> 16).x / size.w;
-    float sigma = max(.8, key.w * clamp(scale / 900., .22, 1.));
+    float sigma = key.w * clamp(scale / 900., .22, 1.);
+#ifdef PAINTED
+    sigma *= trait[here.y & 65535u].feel.x;
+#endif
+    sigma = max(.8, sigma);
     // Taps closer than sigma / 2.5 add cost and no smoothness inside a field. Next to its border they
     // do: every other pixel would lose the same tap, and the border of the tone would turn into a comb.
     int stride = max(1, int(sigma / 2.5));

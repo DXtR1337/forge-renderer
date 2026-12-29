@@ -9,30 +9,53 @@ layout(std430, binding = 3) readonly buffer Inks { Ink ink[]; };
 layout(binding = 0) uniform sampler2D seen;
 layout(binding = 1) uniform sampler2D nearMap;
 layout(binding = 2) uniform sampler2D farMap;
+#ifdef PAINTED
+layout(std430, binding = 4) readonly buffer Lamps { Lamp lamp[]; };
+layout(std430, binding = 5) readonly buffer Marks { Mark mark[]; };
+layout(binding = 3) uniform usampler2D painted;
+layout(binding = 4) uniform usampler2D nearBody;
+layout(binding = 5) uniform usampler2D farBody;
+uint own = 0u; // a surface takes no shadow from its own body
+bool lit(sampler2D map, usampler2D bodies, vec2 at, ivec2 o, float depth) {
+    ivec2 p = clamp(ivec2(floor(at)) + o, ivec2(0), textureSize(map, 0) - 1);
+    return texelFetch(map, p, 0).r <= depth || (own > 0u && texelFetch(bodies, p, 0).r == own);
+}
+#define LIT(o) lit(map, bodies, at, o, depth)
+#define BODIES usampler2D bodies,
+#define NEAR nearMap, nearBody
+#define FAR farMap, farBody
+#else
+#define LIT(o) lit(map, at, o, depth)
+#define BODIES
+#define NEAR nearMap
+#define FAR farMap
+#endif
 layout(rgba16ui, binding = 0) writeonly uniform uimage2D fields; // bit 15: a step in depth
 layout(rg32ui, binding = 1) writeonly uniform uimage2D tones;    // tone and rim, field and scale
 
 bool lit(sampler2D map, vec2 at, ivec2 o, float depth) {
     return texelFetch(map, clamp(ivec2(floor(at)) + o, ivec2(0), textureSize(map, 0) - 1), 0).r <= depth;
 }
-float shadowIn(sampler2D map, vec4 box, vec3 p, vec3 n) {
+float shadowIn(sampler2D map, BODIES vec4 box, vec3 p, vec3 n) {
     float texel = 2. * box.w / sunX.w;
     vec3 q = p + n * texel * 1.6 + key.xyz * texel * 1.2, d = q - box.xyz;
     vec2 at = (vec2(dot(d, sunX.xyz), dot(d, sunY.xyz)) / box.w * .5 + .5) * sunX.w - .5, f = fract(at);
     float depth = (dot(q, key.xyz) - mapSpan.x) / (mapSpan.y - mapSpan.x);
-    return mix(mix(float(lit(map, at, ivec2(0), depth)), float(lit(map, at, ivec2(1, 0), depth)), f.x),
-               mix(float(lit(map, at, ivec2(0, 1), depth)), float(lit(map, at, ivec2(1), depth)), f.x), f.y);
+    return mix(mix(float(LIT(ivec2(0))), float(LIT(ivec2(1, 0))), f.x),
+               mix(float(LIT(ivec2(0, 1))), float(LIT(ivec2(1))), f.x), f.y);
 }
 float light(vec3 p, vec3 n) {
     vec3 d = p - mapNear.xyz;
     if (max(abs(dot(d, sunX.xyz)), abs(dot(d, sunY.xyz))) < mapNear.w * .985)
-        return shadowIn(nearMap, mapNear, p, n);
+        return shadowIn(NEAR, mapNear, p, n);
     d = p - mapFar.xyz;
     if (max(abs(dot(d, sunX.xyz)), abs(dot(d, sunY.xyz))) < mapFar.w * .985)
-        return shadowIn(farMap, mapFar, p, n);
+        return shadowIn(FAR, mapFar, p, n);
     return 1.;
 }
+#ifndef PAINTED
 uint fieldAt(vec2 s) { return s.x > 0. ? face[int(s.x) - 1].w : 0u; }
+#endif
 // Depth of the plane of a triangle at any sample.
 float planeAt(float id, ivec2 sample_) {
     uvec4 f = face[int(id) - 1];
@@ -42,6 +65,39 @@ float planeAt(float id, ivec2 sample_) {
     float q = a.q + ((b.q - a.q) * (r.x * v.y - v.x * r.y) + (d.q - a.q) * (u.x * r.y - r.x * u.y)) / area;
     return 1. / max(q, 1e-6);
 }
+#ifdef PAINTED
+vec3 restAt(float id, ivec2 sample_) {
+    uvec4 f = face[int(id) - 1];
+    Point a = point[f.x], b = point[f.y], d = point[f.z];
+    vec2 u = vec2(b.at - a.at) / UNIT, v = vec2(d.at - a.at) / UNIT, r = vec2(sampleAt(sample_) - a.at) / UNIT;
+    float area = u.x * v.y - v.x * u.y;
+    vec2 w = vec2(r.x * v.y - v.x * r.y, u.x * r.y - r.x * u.y) / area;
+    return mark[f.x].rest * (1. - w.x - w.y) + mark[f.y].rest * w.x + mark[f.z].rest * w.y;
+}
+// The same step as below, with what a record adds: places without strokes, reliefs that ask for a deeper
+// step, and hands. Fingers that touch lie in one plane, and only the body at rest tells them apart.
+bool stepTo(ivec2 p, ivec2 o, vec2 s, uint look) {
+    vec2 t = texelFetch(seen, p + o, 0).rg;
+    uint other = texelFetch(painted, p + o, 0).r;
+    if (t.x <= 0. || t.x == s.x || ((look ^ other) & 32767u) != 0u || ((look | other) & 32768u) != 0u)
+        return false;
+    uint part = face[int(s.x) - 1].w >> 16, beside = face[int(t.x) - 1].w >> 16;
+    float z = 1. / s.y, far = 1. / t.y, wide = 3.5 * z / (2. * eye.w);
+    vec3 rest = restAt(s.x, p);
+    if (part > 0u && beside > 0u && max(part, beside) < 15u) {
+        bool palm = part == beside || (part & 7u) == 1u || (beside & 7u) == 1u;
+        if (distance(rest, restAt(t.x, p + o)) > max(palm ? .013 : .0045, wide))
+            return true;
+    }
+    Trait own_ = trait[look & 32767u];
+    float least = max(sunY.w * max(1., .2 * z), z * .0002);
+    if (rest.z > own_.span.x && rest.z < own_.span.y)
+        least *= own_.feel.z;
+    if (abs(far - z) < least)
+        return false;
+    return abs(planeAt(s.x, p + o) - far) > least && abs(planeAt(t.x, p) - z) > least;
+}
+#else
 bool stepTo(ivec2 p, ivec2 o, vec2 s, uint field) {
     vec2 t = texelFetch(seen, p + o, 0).rg;
     if (t.x <= 0. || t.x == s.x)
@@ -53,6 +109,7 @@ bool stepTo(ivec2 p, ivec2 o, vec2 s, uint field) {
     // A steep surface also changes depth fast. There, one of the two planes foretells the other sample.
     return abs(planeAt(s.x, p + o) - far) > least && abs(planeAt(t.x, p) - z) > least;
 }
+#endif
 void main() {
     ivec2 p = ivec2(gl_GlobalInvocationID.xy), extent = ivec2(size.xy);
     if (any(greaterThanEqual(p, extent)))
@@ -67,7 +124,17 @@ void main() {
         if (s.x <= 0.)
             continue;
         uvec4 f = face[int(s.x) - 1];
+#ifdef PAINTED
+        uint look = texelFetch(painted, c, 0).r;
+        found[i] = look & 32767u;
+        Trait trait_ = trait[found[i]];
+        Lamp lamp_ = lamp[trait_.kin.y];
+        vec3 toKey = lamp_.key.xyz, toRim = lamp_.rim.xyz;
+#else
+        uint look = f.w;
         found[i] = f.w;
+        vec3 toKey = key.xyz, toRim = rim.xyz;
+#endif
         Point a = point[f.x], b = point[f.y], d = point[f.z];
         vec2 u = vec2(b.at - a.at) / UNIT, v = vec2(d.at - a.at) / UNIT;
         vec2 r = vec2(sampleAt(c) - a.at) / UNIT;
@@ -89,12 +156,22 @@ void main() {
         n *= inversesqrt(dot(n, n) + 1e-24);
         if (dot(plane, eye.xyz - at) * dot(plane, n) < 0.)
             n = -n;
-        float tone = dot(n, key.xyz);
+        float tone = dot(n, toKey);
+#ifdef PAINTED
+        own = f.w >> 16 > 15u ? f.w >> 16 : 0u;
+        if (rimColor.w * lamp_.key.w > 0. && tone > -.35 && ink[found[i]].more.y < .5)
+            tone = mix(-.35, tone, light(at, n));
+        if ((look >> 16 & 255u) > 0u)
+            tone = (float(look >> 16 & 255u) - 1.) / 126.5 - 1.; // the hand of the painter knows better
+        else if (trait_.feel.w > -5.)
+            tone = trait_.feel.w;
+#else
         if (rimColor.w > 0. && tone > -.35 && ink[f.w].more.y < .5)
             tone = mix(-.35, tone, light(at, n));
-        value[i] = vec3(tone, dot(n, rim.xyz), eye.w * s.y);
+#endif
+        value[i] = vec3(tone, dot(n, toRim), eye.w * s.y);
         if (all(greaterThan(c, ivec2(1))) && all(lessThan(c, 2 * extent - 3)) &&
-            (stepTo(c, ivec2(1, 0), s, f.w) || stepTo(c, ivec2(0, 1), s, f.w)))
+            (stepTo(c, ivec2(1, 0), s, look) || stepTo(c, ivec2(0, 1), s, look)))
             jumps |= 1u << i;
     }
     int best = 0, most = 0;

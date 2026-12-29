@@ -122,12 +122,13 @@ struct Json {
         }
         return s + (type == List ? ']' : '}');
     }
-    static Json parse(const std::string&);
+    // `room` multiplies the limits of a document, for files that a program wrote.
+    static Json parse(const std::string&, size_t room = 1);
 };
 
 class JsonReader {
     const std::string& s;
-    size_t i = 0, nodes = 0;
+    size_t i = 0, nodes = 0, room = 1;
     [[noreturn]] void error(const std::string& why) const {
         throw std::runtime_error("JSON byte " + std::to_string(i) + ": " + why);
     }
@@ -233,7 +234,7 @@ class JsonReader {
         return b;
     }
     Json value(int depth) {
-        if (++nodes > 65536 || depth > 32)
+        if (++nodes > 65536 * room || depth > 32)
             error("Document too complex");
         space();
         if (peek() == '"')
@@ -294,10 +295,10 @@ class JsonReader {
     }
 
   public:
-    explicit JsonReader(const std::string& input) : s(input) {}
+    explicit JsonReader(const std::string& input, size_t room_ = 1) : s(input), room(room_) {}
     Json read() {
-        if (s.size() > 1048576)
-            error("JSON exceeds 1 MiB");
+        if (s.size() > 1048576 * room)
+            error("JSON exceeds " + std::to_string(room) + " MiB");
         if (s.compare(0, 3, "\xef\xbb\xbf") == 0)
             i = 3;
         auto out = value(0);
@@ -307,7 +308,7 @@ class JsonReader {
         return out;
     }
 };
-inline Json Json::parse(const std::string& s) {
-    return JsonReader(s).read();
+inline Json Json::parse(const std::string& s, size_t room) {
+    return JsonReader(s, room).read();
 }
 } // namespace forge::film

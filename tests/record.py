@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Check that --record draws and traces the shot of examples/record.py, and says no to what it cannot read."""
+import json
+import shutil
+import subprocess as sp
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+EXE = Path(sys.argv[1]).resolve()
+sys.path.insert(0, str(ROOT / "examples"))
+import record  # noqa: E402
+
+W, H = 640, 360
+
+
+class Record(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.temporary = tempfile.TemporaryDirectory(prefix="tmp-forge-record-")
+        cls.addClassCleanup(cls.temporary.cleanup)
+        cls.root = Path(cls.temporary.name)
+        cls.shot = record.write(cls.root / "night")
+        cls.drawn = cls.render(cls.shot, 40)
+
+    @classmethod
+    def run_forge(cls, *args):
+        return sp.run([EXE, *map(str, args)], capture_output=True, timeout=600)
+
+    @classmethod
+    def render(cls, shot, frame, *args, path="ink", size=(W, H), status=0):
+        p = cls.run_forge("render", "--record", shot, "--path", path, "--start", frame, "--width", size[0], "--height",
+                          size[1], "--out", "-", *args)
+        assert p.returncode == status, p.stderr.decode(errors="replace")[-1500:]
+        return p.stderr.decode(errors="replace") if status else p.stdout
+
+    def variant(self, name, change):
+        """The same shot with its description changed. The numbers stay as they are."""
+        folder = self.root / name
+        shutil.copytree(self.root / "night", folder)
+        shot = folder / "ujecia" / "lamplighter.json"
+        info = json.loads(shot.read_text("utf-8"))
+        change(info)
+        shot.write_text(json.dumps(info), "utf-8")
+        return shot
+
+    def pixel(self, picture, x, y, size=(W, H)):
+        at = 4 * (int(y * size[1]) * size[0] + int(x * size[0]))
+        return tuple(picture[at:at + 3])
+
+    def project(self, point, frame=40):
+        """Where the camera of the record sees a point, in 0..1 from the top left."""
+        info = json.loads(self.shot.read_text("utf-8"))
+        at = info["spis"]["camera"][0]
+        c = record.struct.unpack_from("<15f", self.shot.with_suffix(".bin").read_bytes(), at + 60 * frame)
+        way = record.add(point, c[:3], -1)
+        x, y, z = (record.dot(way, c[i:i + 3]) for i in (3, 6, 9))
+        half = record.math.tan(record.math.radians(c[12]) / 2) * z
+        return .5 + x / half / 2 * H / W, .5 - y / half / 2
+
+    def held(self):
+        info = json.loads(self.shot.read_text("utf-8"))
+        return next(o for o in info["chwile"][20]["ob"] if o["id"] == "lantern")["M"]
+
+    def test_things_stand_where_the_record_says(self):
+        m = self.held()
+        glass = self.pixel(self.drawn, *self.project((m[3] + m[2] * -.17, m[7] - .05, m[11] - .17)))
+        self.assertGreater(min(glass[:2]), 180, "the glass of the lantern shines")
+        self.assertGreater(glass[0], glass[2] + 40)
+        coat = self.pixel(self.drawn, *self.project((.06, -.13, .78)))
+        self.assertGreater(coat[2], coat[0] + 15, "the coat is blue")
+        # Light behind her moves into her face when the lantern is up, and the drawing has flat tones.
+        colours = {}
+        for i in range(0, len(self.drawn), 4):
+            c = tuple(v >> 3 for v in self.drawn[i:i + 3])
+            colours[c] = colours.get(c, 0) + 1
+        self.assertGreater(max(colours.values()), .02 * W * H)
+
+    def test_bones_shapes_and_face_move(self):
+        def change(a, b, box):
+            x0, x1, y0, y1 = (int(v * s) for v, s in zip(box, (W, W, H, H)))
+            return sum(max(abs(a[4 * (y * W + x) + c] - b[4 * (y * W + x) + c]) for c in range(3)) > 24
+                       for y in range(y0, y1) for x in range(x0, x1)) / ((x1 - x0) * (y1 - y0))
+        first, plain = self.render(self.shot, 0), ("--ink", "grain=0,boil=0")
+        self.assertGreater(change(first, self.drawn, (.1, .6, .1, .9)), .10, "the arm lifts the lantern")
+        # Shapes on top of the bones: without their factors the hair hangs still.
+        still = self.variant("still", lambda j: j["spis"].update({
+            "lamplighter.wsp_ksztalt": j["spis"]["lamplighter.wsp_normalne"][:2] + [[24, 2]]}))
+        self.assertIn("unexpected shape", self.render(still, 40, status=1))
+        # The face is a map: with the eyes closed the iris is gone.
+        x, y = self.project((-.066, -.17, 1.243), 14)
+        box = (x - .05, x + .10, y - .09, y + .06)
+        self.assertGreater(change(self.render(self.shot, 14, *plain), self.render(self.shot, 20, *plain), box), .03)
+
+    def test_a_drawing_is_held_and_repeats(self):
+        plain = ("--ink", "grain=0,boil=0")
+        self.assertEqual(self.render(self.shot, 40, *plain), self.render(self.shot, 40, *plain))
+        # Two frames of one drawing under a moving camera differ, but only a little.
+        video = self.render(self.shot, 40, "--frames", 2, *plain)
+        a, b = video[:4 * W * H], video[4 * W * H:]
+        self.assertNotEqual(a, b)
+        self.assertLess(sum(abs(p - q) > 40 for p, q in zip(a[::4], b[::4])), .03 * W * H)
+        self.assertEqual(a, self.render(self.shot, 40, *plain), "a frame does not depend on the one before it")
+
+    def test_a_frame_does_not_depend_on_the_piece(self):
+        # Several computers share a film. Frame 41 is the second one of a held drawing, so a piece that starts there
+        # has never seen its first frame. The pen and the paper stay on: they too have to come out the same.
+        moments = json.loads(self.shot.read_text("utf-8"))["tory"]["h"]["chwila"]
+        self.assertEqual(moments[40], moments[41], "both frames show one drawing")
+        for path, flags in (("ink", ()), ("packed", ("--spp", 2))):
+            size = 4 * W * H
+            alone = self.render(self.shot, 41, *flags, path=path)
+            for start, count in ((40, 2), (37, 5), (41, 3)):
+                with self.subTest(path=path, start=start, count=count):
+                    piece = self.render(self.shot, start, "--frames", count, *flags, path=path)
+                    self.assertEqual(len(piece), count * size)
+                    self.assertTrue(piece[(41 - start) * size:(42 - start) * size] == alone)
+
+    def test_the_same_shot_is_traced(self):
+        traced = self.render(self.shot, 40, "--spp", 8, path="packed")
+        self.assertEqual(len(traced), 4 * W * H)
+        m = self.held()
+        glass = self.pixel(traced, *self.project((m[3] + m[2] * -.17, m[7] - .05, m[11] - .17)))
+        self.assertGreater(min(glass[:2]), 150)
+        # Both ways show the same figure in the same place: their coarse pictures go together.
+        def coarse(picture):
+            out = []
+            for y in range(0, H, 20):
+                for x in range(0, W, 20):
+                    out.append(sum(picture[4 * ((y + j) * W + x + i) + 1]
+                                   for j in range(0, 20, 4) for i in range(0, 20, 4)) / 25)
+            return out
+        a, b = coarse(self.drawn), coarse(traced)
+        ma, mb = sum(a) / len(a), sum(b) / len(b)
+        both = sum((x - ma) * (y - mb) for x, y in zip(a, b))
+        self.assertGreater(both / (sum((x - ma) ** 2 for x in a) * sum((y - mb) ** 2 for y in b)) ** .5, .75)
+
+    def test_what_is_not_known_has_a_name(self):
+        def add(j):
+            j["prace"].append(dict(faza="napost", op="rainbow.f", param={}))
+            j["listy"][0].append(2)
+        strange = self.variant("strange", add)
+        said = self.render(strange, 40, status=1)
+        self.assertIn("napost rainbow.f", said)
+        self.assertIn("--partial", said)
+        p = self.run_forge("render", "--record", strange, "--path", "ink", "--start", 40, "--width", W, "--height", H,
+                           "--out", "-", "--partial")
+        self.assertEqual(p.returncode, 0)
+        self.assertIn("napost rainbow.f", p.stderr.decode())
+        self.assertEqual(p.stdout, self.drawn)
+
+    def test_damaged_records_are_refused(self):
+        for name, change, words in (
+                ("version", lambda j: j.update(wersja=9), "version 2"),
+                ("outside", lambda j: j["spis"]["camera"].__setitem__(0, 1 << 28), "outside"),
+                ("kind", lambda j: j["spis"]["camera"].__setitem__(1, "int8"), "float32"),
+                ("path", lambda j: j["chwile"][20]["ob"][0].update(aktor="../lamplighter"), "file name"),
+                ("moment", lambda j: j["tory"]["h"]["chwila"].__setitem__(40, 99), "no entry 99")):
+            with self.subTest(name=name):
+                self.assertIn(words, self.render(self.variant(name, change), 40, status=1))
+        self.assertIn("frames 0 to 47", self.render(self.shot, 48, status=1))
+        self.assertIn("no track v", self.render(self.shot, 0, "--track", "v", status=1))
+        p = self.run_forge("render", "--record", self.shot, "--scene", "kite", "--out", "-")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("scene source", p.stderr.decode())
+
+
+if __name__ == "__main__":
+    unittest.main(argv=sys.argv[:1] + sys.argv[2:], verbosity=2)

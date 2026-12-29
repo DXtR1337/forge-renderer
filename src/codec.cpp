@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "film.hpp"
+#include <algorithm>
 #include <fstream>
 #include <cstdlib>
 #ifdef _WIN32
@@ -81,13 +82,14 @@ fs::path ffmpeg() {
 // timestamps and copies them into one MP4, optionally adding the soundtrack.
 struct Encoder::Impl {
 #ifdef _WIN32
-    Handle child, sink;
+    Handle child, sink, answer;
 #else
     pid_t pid = -1;
-    int sink = -1;
+    int sink = -1, answer = -1;
 #endif
     bool running = false;
-    explicit Impl(const std::vector<string>& args) {
+    // With `listen` the output of the child comes back through receive().
+    explicit Impl(const std::vector<string>& args, bool listen = false) {
 #ifdef _WIN32
         auto exe = ffmpeg();
         auto command = quote(exe.wstring());
@@ -102,11 +104,16 @@ struct Encoder::Impl {
         if (!DuplicateHandle(self, GetStdHandle(STD_ERROR_HANDLE), self, &err.value, 0, TRUE,
                              DUPLICATE_SAME_ACCESS))
             err.value = CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, nullptr);
+        Handle out;
+        if (listen && (!CreatePipe(&answer.value, &out.value, &sa, 0) ||
+                       !SetHandleInformation(answer.value, HANDLE_FLAG_INHERIT, 0)))
+            throw runtime_error("Cannot initialize the FFmpeg pipe");
         STARTUPINFOW startup{};
         startup.cb = sizeof(startup);
         startup.dwFlags = STARTF_USESTDHANDLES;
         startup.hStdInput = source.value;
-        startup.hStdError = startup.hStdOutput = err.value;
+        startup.hStdError = err.value;
+        startup.hStdOutput = listen ? out.value : err.value;
         PROCESS_INFORMATION proc{};
         if (!CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr,
                             nullptr, &startup, &proc))
@@ -119,9 +126,14 @@ struct Encoder::Impl {
         for (const auto& a : args)
             argv.push_back(const_cast<char*>(a.c_str()));
         argv.push_back(nullptr);
-        int ends[2];
+        int ends[2], back[2]{-1, -1};
         if (pipe(ends))
             throw runtime_error("Cannot initialize the FFmpeg pipe");
+        if (listen && pipe(back)) {
+            ::close(ends[0]);
+            ::close(ends[1]);
+            throw runtime_error("Cannot initialize the FFmpeg pipe");
+        }
         posix_spawn_file_actions_t actions;
         int ec = posix_spawn_file_actions_init(&actions);
         if (!ec) {
@@ -130,19 +142,59 @@ struct Encoder::Impl {
                 ec = posix_spawn_file_actions_addclose(&actions, ends[0]);
             if (!ec)
                 ec = posix_spawn_file_actions_addclose(&actions, ends[1]);
+            if (!ec && listen) {
+                ec = posix_spawn_file_actions_adddup2(&actions, back[1], STDOUT_FILENO);
+                for (int end : back)
+                    if (!ec && end != STDOUT_FILENO)
+                        ec = posix_spawn_file_actions_addclose(&actions, end);
+            }
             if (!ec)
                 ec = posix_spawn(&pid, exe.c_str(), &actions, nullptr, argv.data(), environ);
             posix_spawn_file_actions_destroy(&actions);
         }
         ::close(ends[0]);
+        if (listen)
+            ::close(back[1]);
         if (ec) {
             ::close(ends[1]);
+            if (listen)
+                ::close(back[0]);
             throw runtime_error("Could not start FFmpeg");
         }
         std::signal(SIGPIPE, SIG_IGN);
         sink = ends[1];
+        answer = back[0];
 #endif
         running = true;
+    }
+    // Close the input and take everything the child has to say.
+    Bytes receive() {
+        Bytes all;
+#ifdef _WIN32
+        sink.reset();
+        for (DWORD n = 0;;) {
+            const size_t size = all.size();
+            all.resize(size + (1 << 20));
+            if (!ReadFile(answer.value, all.data() + size, 1 << 20, &n, nullptr))
+                n = 0;
+            all.resize(size + n);
+            if (!n)
+                return all;
+        }
+#else
+        ::close(sink);
+        sink = -1;
+        for (;;) {
+            const size_t size = all.size();
+            all.resize(size + (1 << 20));
+            const auto n = ::read(answer, all.data() + size, 1 << 20);
+            all.resize(size + size_t(std::max<decltype(n + 0)>(n, 0)));
+            if (n < 0 && errno == EINTR)
+                continue;
+            if (n <= 0)
+                return all;
+        }
+#endif
     }
     int finish() {
         if (!running)
@@ -150,13 +202,17 @@ struct Encoder::Impl {
         running = false;
 #ifdef _WIN32
         sink.reset();
+        answer.reset();
         DWORD result = 1;
         if (WaitForSingleObject(child.value, INFINITE) == WAIT_OBJECT_0)
             GetExitCodeProcess(child.value, &result);
         child.reset();
         return int(result);
 #else
-        ::close(sink);
+        if (sink >= 0)
+            ::close(sink);
+        if (answer >= 0)
+            ::close(answer);
         int result = 0;
         pid_t ended;
         do {
@@ -208,6 +264,43 @@ void Encoder::decodeMark(const Bytes& png, const fs::path& rgba) {
                                                            fs::absolute(rgba).u8string()});
     picture.push(png);
     picture.close();
+}
+
+Picture decodePicture(const Bytes& file) {
+    // Only bytes reach the child: no names, no filters. It answers with a PAM image, which says its size.
+    Encoder picture;
+    picture.p = std::make_unique<Encoder::Impl>(
+        std::vector<string>{"-hide_banner", "-loglevel", "error",      "-xerror",  "-protocol_whitelist",
+                            "pipe",         "-f",        "image2pipe", "-threads", "1",
+                            "-i",           "pipe:0",    "-map",       "0:v:0",    "-an",
+                            "-frames:v",    "1",         "-threads",   "1",        "-pix_fmt",
+                            "rgba",         "-c:v",      "pam",        "-f",       "image2pipe",
+                            "pipe:1"},
+        true);
+    picture.push(file);
+    const Bytes pam = picture.p->receive();
+    picture.close();
+    Picture p;
+    const char mark[] = "ENDHDR\n";
+    const auto end = std::search(pam.begin(), pam.end(), mark, mark + 7);
+    std::istringstream head(string(pam.begin(), end));
+    string word;
+    int depth = 0, most = 0;
+    for (head >> word; head >> word;) {
+        if (word == "WIDTH")
+            head >> p.width;
+        else if (word == "HEIGHT")
+            head >> p.height;
+        else if (word == "DEPTH")
+            head >> depth;
+        else if (word == "MAXVAL")
+            head >> most;
+    }
+    if (end == pam.end() || p.width < 1 || p.height < 1 || p.width > 32768 || p.height > 32768 ||
+        depth != 4 || most != 255 || size_t(pam.end() - end) != 7 + size_t(p.width) * size_t(p.height) * 4)
+        throw runtime_error("FFmpeg could not decode a picture");
+    p.rgba.assign(end + 7, pam.end());
+    return p;
 }
 
 Encoder::Encoder(const fs::path& out, int w, int h, int fps, const fs::path& audio, int start, int frames,

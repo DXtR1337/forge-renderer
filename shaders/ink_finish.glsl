@@ -6,6 +6,7 @@ layout(binding = 1) uniform sampler2D glow;
 #ifdef GLOW
 layout(rgba16f, binding = 0) writeonly uniform image2D dest;
 layout(location = 0) uniform int step_; // 0 pick bright paint, 1 rows, 2 columns
+layout(location = 1) uniform float bright; // where the glow starts
 void main() {
     ivec2 p = ivec2(gl_GlobalInvocationID.xy), extent = imageSize(dest);
     if (any(greaterThanEqual(p, extent)))
@@ -16,7 +17,7 @@ void main() {
         for (int y = 0; y < 4; ++y)
             for (int x = 0; x < 4; ++x) {
                 vec3 c = clamp(texelFetch(drawn, min(4 * p + ivec2(x, y), last), 0).rgb, 0., 1.);
-                sum += c * clamp((max(c.r, max(c.g, c.b)) - .82) / .181, 0., 1.);
+                sum += c * clamp((max(c.r, max(c.g, c.b)) - bright) / .181, 0., 1.);
             }
         imageStore(dest, p, vec4(sum / 16., 1.));
         return;

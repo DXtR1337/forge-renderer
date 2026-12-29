@@ -49,7 +49,7 @@ void main() {
         for (int x = 0; x < w; ++x) {
             int at = i * w + x;
             uvec2 v = texelFetch(source, ivec2(x, i), 0).rg;
-            uint field = v.y & 65535u, mark = field * 2u;
+            uint field = leadOf(v.y & 65535u), mark = field * 2u;
             float s = unpackSnorm2x16(v.x).x;
             if (kind == 1)
                 mark |= uint(s > ink[field].shade.w);
@@ -76,7 +76,7 @@ void main() {
         int up = i - w;
         if (up < 0 || (i != a && up != start[up]))
             return;
-        uint f = texelFetch(source, p, 0).g & 65535u, g = texelFetch(source, p - ivec2(0, 1), 0).g & 65535u;
+        uint f = leadOf(texelFetch(source, p, 0).g & 65535u), g = leadOf(texelFetch(source, p - ivec2(0, 1), 0).g & 65535u);
         uint bit = kind == 0 ? 0u : uint(kind);
         if (f == g && f != 0u && (side[i] & bit) == (side[up] & bit))
             join(a, start[up]);
@@ -95,11 +95,14 @@ void main() {
         }
         uvec2 v = texelFetch(source, p, 0).rg;
         float scale = unpackHalf2x16(v.y >> 16).x, edge = mapSpan.w * scale;
-        if ((v.y & 65535u) != 0u && mapSpan.w > 0. && float(area) < max(20. * size.w * size.w, edge * edge) && 5 * whole[i] >= 7 * area)
+#ifdef PAINTED
+        edge *= trait[v.y & 65535u].feel.y;
+#endif
+        if ((v.y & 65535u) != 0u && edge > 0. && float(area) < max(20. * size.w * size.w, edge * edge) && 5 * whole[i] >= 7 * area)
             side[i] |= 4u << kind; // decided now, applied when nobody reads the old side any more
     } else {
         uvec2 v = texelFetch(source, p, 0).rg;
-        uint field = v.y & 65535u, bits = side[i];
+        uint field = leadOf(v.y & 65535u), bits = side[i];
         vec2 s = vec2(unpackSnorm2x16(v.x).x);
         s = vec2(toneSign(s.x, ink[field].shade.w), toneSign(s.y, ink[field].deep.w));
         if ((bits & 8u) != 0u)

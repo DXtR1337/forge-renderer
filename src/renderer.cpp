@@ -254,9 +254,10 @@ struct InkField {
     float InkLook::* field;
 };
 constexpr InkField inkFields[] = {
-    {"line", &InkLook::line},     {"boil", &InkLook::boil},   {"tone", &InkLook::tone},   {"patch", &InkLook::patch},
-    {"gap", &InkLook::gap},       {"rim", &InkLook::rim},     {"shadow", &InkLook::shadow}, {"mist", &InkLook::mist},
-    {"bloom", &InkLook::bloom},   {"grain", &InkLook::grain}, {"vignette", &InkLook::vignette}, {"hold", &InkLook::hold},
+    {"line", &InkLook::line},     {"boil", &InkLook::boil},         {"tone", &InkLook::tone},
+    {"patch", &InkLook::patch},   {"gap", &InkLook::gap},           {"rim", &InkLook::rim},
+    {"shadow", &InkLook::shadow}, {"mist", &InkLook::mist},         {"bloom", &InkLook::bloom},
+    {"grain", &InkLook::grain},   {"vignette", &InkLook::vignette}, {"hold", &InkLook::hold},
 };
 } // namespace
 void parseLook(const std::string& text, FilmLook& look) {
@@ -348,8 +349,11 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
         throw std::runtime_error("Negative output requires path tracing");
     validateAssets(world);
     if (o.path == Path::Ink) {
-        if (retainHdr || o.capture || o.shutter != 1 || o.effect != Effect::None || o.motionWindow || o.poseAhead)
-            throw std::runtime_error("Ink draws one display frame, without phases, effects or HDR output");
+        if (retainHdr || o.capture || o.shutter != 1 || o.effect != Effect::None || o.motionWindow ||
+            o.poseAhead)
+            throw std::runtime_error(
+                "Ink draws one moment per frame. This scene asks for shutter phases, a screen "
+                "effect, HDR output or work ahead of the frame, which only the other paths have");
         return renderInk(world, o, submit);
     }
     Context context;

@@ -81,10 +81,12 @@ void main() {
         Vertex A = vertex[f.x], B = vertex[f.y], D = vertex[f.z];
         vec3 at = A.a.xyz * w.x + B.a.xyz * w.y + D.a.xyz * w.z;
         vec3 n = vec3(A.a.w, A.b.xy) * w.x + vec3(B.a.w, B.b.xy) * w.y + vec3(D.a.w, D.b.xy) * w.z;
-        n *= inversesqrt(dot(n, n) + 1e-12);
         // Seen from behind, a leaf or a scarf shows its other side. The plane of the triangle decides,
         // since a smooth normal leans away from the eye along every outline.
         vec3 plane = cross(B.a.xyz - A.a.xyz, D.a.xyz - A.a.xyz);
+        if (dot(n, n) < 1e-10)
+            n = plane; // a mesh without normals
+        n *= inversesqrt(dot(n, n) + 1e-24);
         if (dot(plane, eye.xyz - at) * dot(plane, n) < 0.)
             n = -n;
         float tone = dot(n, key.xyz);

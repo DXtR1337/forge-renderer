@@ -322,7 +322,8 @@ Command parse(const std::vector<string>& args) {
         return c;
     if (int(!c.input.empty()) + int(!c.obj.empty()) + int(c.sceneFlag) > 1)
         throw runtime_error("Choose only one scene source");
-    if (c.scene != "meridian" && c.scene != "eclipse" && c.scene != "chronometer" && c.scene != "keeper" && c.scene != "kite")
+    if (c.scene != "meridian" && c.scene != "eclipse" && c.scene != "chronometer" && c.scene != "keeper" &&
+        c.scene != "kite")
         throw runtime_error("Unknown scene " + c.scene);
     if (c.up != "y" && c.up != "z")
         throw runtime_error("Expected y or z for --up");
@@ -357,11 +358,15 @@ Command parse(const std::vector<string>& args) {
             throw runtime_error(string(key) + " requires --path film");
     if (c.mode == "ink") {
         o.path = Path::Ink;
-        for (auto key : {"--spp", "--shutter", "--exposure", "--filter", "--sequence", "--no-detail", "--quick-edges",
-                         "--refit", "--batch", "--rows", "--upload", "--builder", "--flush", "--effect", "--pfm",
-                         "--sums", "--audit", "--count-rays", "--negative", "--motion-window", "--pose-ahead"})
+        for (auto key : {"--spp",        "--shutter",     "--exposure",   "--filter",   "--sequence",
+                         "--no-detail",  "--quick-edges", "--refit",      "--batch",    "--rows",
+                         "--upload",     "--builder",     "--flush",      "--effect",   "--pfm",
+                         "--sums",       "--audit",       "--count-rays", "--negative", "--motion-window",
+                         "--pose-ahead", "--local-stack"})
             if (seen.count(key))
                 throw runtime_error(string(key) + " has no meaning with --path ink");
+        o.spp = 1; // what the reports say
+        c.filter = "off";
     } else
         for (auto key : {"--ink", "--ink-style"})
             if (seen.count(key))
@@ -439,7 +444,7 @@ void checkDestination(const fs::path& path, const Command& c) {
         if (!fs::is_regular_file(path) || !c.force)
             throw runtime_error("Refusing to overwrite " + path.u8string() +
                                 " (use --force for existing files)");
-        for (auto& input : {c.obj, c.input, c.o.oidn})
+        for (auto& input : {c.obj, c.input, c.o.oidn, c.inkStyle})
             if (!input.empty() && input != "-" && fs::equivalent(path, input))
                 throw runtime_error("Output is also an input");
     }

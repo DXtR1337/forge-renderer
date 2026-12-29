@@ -95,7 +95,7 @@ void main() {
         }
         uvec2 v = texelFetch(source, p, 0).rg;
         float scale = unpackHalf2x16(v.y >> 16).x, edge = mapSpan.w * scale;
-        if ((v.y & 65535u) != 0u && float(area) < max(20. * size.w * size.w, edge * edge) && 5 * whole[i] >= 7 * area)
+        if ((v.y & 65535u) != 0u && mapSpan.w > 0. && float(area) < max(20. * size.w * size.w, edge * edge) && 5 * whole[i] >= 7 * area)
             side[i] |= 4u << kind; // decided now, applied when nobody reads the old side any more
     } else {
         uvec2 v = texelFetch(source, p, 0).rg;

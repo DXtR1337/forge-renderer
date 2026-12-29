@@ -77,7 +77,7 @@ vec3 paint(uint field, vec2 p, vec2 pixel, float noise, Near n) {
     if (field == 0u)
         return sky(pixel);
     Ink c = ink[field];
-    vec3 color = c.light.rgb;
+    vec3 color = c.light.rgb * mix(vec3(1.), keyColor.rgb, c.more.w);
     float depth = eye.w / max(n.scale, 1e-3);
     if (c.more.y < .5) {
         vec2 cover = step(0., n.side);

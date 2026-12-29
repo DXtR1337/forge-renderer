@@ -37,7 +37,7 @@ V display(V c) {
 // Mirrors of the records in ink_frame.glsl.
 struct Frame {
     Row size, eye, right, up, ahead, key, rim, rimColor, sunX, sunY, mapNear, mapFar, mapSpan, zenith,
-        horizon, mist, finish;
+        horizon, mist, finish, keyColor;
 };
 struct Point {
     std::int32_t x, y;
@@ -46,7 +46,7 @@ struct Point {
 struct Ink {
     Row light, shade, deep, line, more;
 };
-static_assert(sizeof(Frame) == 272 && sizeof(Point) == 16 && sizeof(Ink) == 80);
+static_assert(sizeof(Frame) == 288 && sizeof(Point) == 16 && sizeof(Ink) == 80);
 
 struct Extent {
     V low{1e30f, 1e30f, 1e30f}, high{-1e30f, -1e30f, -1e30f};
@@ -65,7 +65,8 @@ class Drawing {
     struct Eye {
         double p[3], x[3], y[3], z[3], focal, w, h;
     };
-    static constexpr double nearest = .05, guard = 30000, unit = 16384;
+    // The guard lies outside the largest map, 32768 samples. Twice the guard in units still fits an int.
+    static constexpr double nearest = .05, guard = 40000, unit = 16384;
     std::unordered_map<u32, u32> known;
     size_t fixedVertices = 0, fixedFaces = 0, resident = 0, residentFaces = 0;
     Buffer pointBuffer, faceBuffer, vertexBuffer, inkBuffer;
@@ -86,22 +87,30 @@ class Drawing {
             return it->second = 0;
         if (inks.size() > 32767)
             throw runtime_error("Ink takes at most 32767 combinations of material and mesh");
-        InkStyle s = world.inks.empty() ? inkStyle(m, average(world, m), tint) : world.inks.at(id);
+        InkStyle s = world.inks.empty()
+                         ? inkStyle(m, average(world, m.maps[0], false), average(world, m.maps[3], true))
+                         : world.inks.at(id);
+        for (const auto& [index, change] : world.inkEdits)
+            if (index == id)
+                change(s);
         inks.push_back({{s.light, s.weight},
                         {s.shade, s.edge},
                         {s.deep, s.deepEdge},
                         {s.line, moving ? 1.f : 0.f},
-                        {{s.rim, s.flat ? 1.f : 0.f, s.fine}, 0}});
+                        {{s.rim, s.flat ? 1.f : 0.f, s.fine}, s.tint}});
         return it->second;
     }
-    static V average(const World& world, const Material& m) {
-        if (m.maps[0] < 0)
-            return {1, 1, 1};
-        const int key = int(m.maps[0] + .5f);
+    // Linear mean of a map. A colour counts where it is opaque, light where it shines: a flame is drawn
+    // on black, and black is not its colour.
+    static V average(const World& world, float map_, bool emission) {
+        if (map_ < 0)
+            return emission ? V{} : V{1, 1, 1};
+        const int key = int(map_ + .5f);
         const auto& map = world.textures.at(size_t(key >> 12)).at(size_t(key & 4095));
         double sum[4]{};
         for (size_t i = 0; i + 3 < map.size(); i += 4 * 7) {
-            const double a = map[i + 3] / 255.;
+            const double a =
+                (emission ? std::max(map[i], std::max(map[i + 1], map[i + 2])) : map[i + 3]) / 255.;
             for (int c = 0; c < 3; ++c)
                 sum[c] += a * std::pow(map[i + c] / 255., 2.2);
             sum[3] += a;
@@ -123,7 +132,7 @@ class Drawing {
     }
     static bool project(const Eye& e, const double* c, Point& out) {
         out = {0, 0, -1, 0};
-        if (c[2] < nearest)
+        if (c[2] < nearest * .999999) // a point cut at the plane may round to just below it
             return false;
         const double x = e.w + 2 * e.focal * c[0] / c[2], y = e.h - 2 * e.focal * c[1] / c[2];
         if (std::abs(x) > guard + 1 || std::abs(y) > guard + 1)
@@ -202,7 +211,6 @@ class Drawing {
     std::vector<Ink> inks{Ink{}}; // field 0 is the sky
     size_t casters = 0;
     Extent set, cast, body; // body: the moving mesh without its far ends
-    V tint{1, 1, 1};
 
     void fix(World& world) {
         append(world, world.fixed, false);
@@ -334,11 +342,12 @@ struct Target : Unique {
     }
 };
 
-// The strongest lamp at the subject paints the light. The strongest one behind it draws the rim.
+// The strongest lamp at the subject paints the light. The strongest one behind it draws the rim. A lamp
+// inside the subject shines on it from all sides, so it loses weight as it gets closer than `size`.
 struct Lights {
     V key{}, tint{1, 1, 1}, rim{}, rimTint{};
 };
-Lights choose(const Stage& s, V subject) {
+Lights choose(const Stage& s, V subject, float size) {
     Lights r;
     const V right = s.rows[1].xyz, up = s.rows[2].xyz, ahead = s.rows[3].xyz;
     float best = 0, back = 0;
@@ -346,8 +355,8 @@ Lights choose(const Stage& s, V subject) {
     for (int i = 0; i < count; ++i) {
         const Row &at = s.rows[size_t(16 + 4 * i)], &flux = s.rows[size_t(17 + 4 * i)];
         V d = at.w < 0 ? at.xyz : at.xyz - subject;
-        const float range = at.w < 0 ? 1.f : std::max(square(d), 1e-4f),
-                    power = luma(flux.xyz) * flux.w / range;
+        const float away = square(d), soft = away + size * size,
+                    power = luma(flux.xyz) * flux.w * (at.w < 0 ? 1.f : away / std::max(soft * soft, 1e-12f));
         if (!(power > 0) || !(square(d) > 1e-12f))
             continue;
         d = unit(d);
@@ -392,12 +401,37 @@ V hexColor(const std::string& s, const std::string& key) {
     const unsigned n = unsigned(std::stoul(s.substr(1), nullptr, 16));
     return {float(n >> 16) / 255, float(n >> 8 & 255) / 255, float(n & 255) / 255};
 }
+// Apply one entry of a style file.
+void restyle(const film::Json& j, InkStyle& s) {
+    for (auto [key, color] :
+         {std::pair{"light", &s.light}, {"shade", &s.shade}, {"deep", &s.deep}, {"line", &s.line}})
+        if (j.has(key))
+            *color = hexColor(j.at(key).text(key), key);
+    if (j.has("light"))
+        s.tint = 0; // a colour somebody chose stays as it is
+    if (j.has("edge"))
+        s.edge = float(j.at("edge").real("edge", -1, 1));
+    if (j.has("deep_edge"))
+        s.deepEdge = float(j.at("deep_edge").real("deep_edge", -2, 1));
+    if (j.has("weight"))
+        s.weight = float(j.at("weight").real("weight", -1, 4));
+    if (j.has("rim"))
+        s.rim = float(j.at("rim").real("rim", 0, 4));
+    if (j.has("fine"))
+        s.fine = float(j.at("fine").real("fine", 0, 8));
+    if (j.has("flat")) {
+        if (j.at("flat").type != film::Json::Bool)
+            throw runtime_error("flat must be true or false");
+        s.flat = j.at("flat").str == "true";
+    }
+}
 } // namespace
 
-InkStyle inkStyle(const Material& m, V average, V tint) {
+InkStyle inkStyle(const Material& m, V average, V emission) {
     InkStyle s;
-    if (m.kind == 1 || m.kind == 5 || m.kind == 8) {
-        const V glow = m.glow.xyz;
+    const V paint = times(m.base.xyz, average), glow = m.glow.xyz + emission * std::max(.001f, m.lightScale);
+    // What shines more than it reflects looks the same from every side.
+    if (m.kind == 1 || m.kind == 5 || m.kind == 8 || luma(glow) > luma(paint)) {
         const float peak = std::max(1.f, std::max(glow.x, std::max(glow.y, glow.z)));
         s.light = s.shade = s.deep = display(glow / peak);
         s.line = s.light * .3f;
@@ -405,8 +439,9 @@ InkStyle inkStyle(const Material& m, V average, V tint) {
         s.flat = true;
         return s;
     }
-    const V base = display(times(m.base.xyz, average));
-    s.light = times(base, mix({1, 1, 1}, display(tint), .45f));
+    const V base = display(paint + glow);
+    s.light = base;
+    s.tint = .45f;
     // Shade is a colour of its own, cooler and not merely darker.
     s.shade = times(base, {.63f, .60f, .75f}) + V{.015f, .012f, .035f};
     s.deep = times(s.shade, {.68f, .66f, .76f});
@@ -420,32 +455,17 @@ void readInkStyles(const std::filesystem::path& path, World& world) {
     const std::string text{std::istreambuf_iterator<char>(in), {}};
     const film::Json root = film::Json::parse(text);
     root.only("ink styles", {"materials"});
-    if (world.inks.empty())
-        for (const auto& m : world.materials)
-            world.inks.push_back(inkStyle(m, {1, 1, 1}, {1, 1, 1}));
-    for (const auto& j : root.at("materials").list) {
+    const film::Json& materials = root.at("materials");
+    if (materials.type != film::Json::List)
+        throw runtime_error("materials must be a list");
+    for (const auto& j : materials.list) {
         j.only("material", {"index", "light", "shade", "deep", "line", "edge", "deep_edge", "weight", "rim",
                             "fine", "flat"});
-        auto& s = world.inks.at(size_t(j.at("index").integer("index", 0, int(world.materials.size()) - 1)));
-        for (auto [key, color] :
-             {std::pair{"light", &s.light}, {"shade", &s.shade}, {"deep", &s.deep}, {"line", &s.line}})
-            if (j.has(key))
-                *color = hexColor(j.at(key).text(key), key);
-        if (j.has("edge"))
-            s.edge = float(j.at("edge").real("edge", -1, 1));
-        if (j.has("deep_edge"))
-            s.deepEdge = float(j.at("deep_edge").real("deep_edge", -2, 1));
-        if (j.has("weight"))
-            s.weight = float(j.at("weight").real("weight", -1, 4));
-        if (j.has("rim"))
-            s.rim = float(j.at("rim").real("rim", 0, 4));
-        if (j.has("fine"))
-            s.fine = float(j.at("fine").real("fine", 0, 8));
-        if (j.has("flat")) {
-            if (j.at("flat").type != film::Json::Bool)
-                throw runtime_error("flat must be true or false");
-            s.flat = j.at("flat").str == "true";
-        }
+        const u32 index = u32(j.at("index").integer("index", 0, int(world.materials.size()) - 1));
+        const auto change = [j](InkStyle& s) { restyle(j, s); };
+        InkStyle trial;
+        change(trial); // a wrong value has to fail here, before anything is drawn
+        world.inkEdits.emplace_back(index, change);
     }
 }
 void checkInkShaders(const std::filesystem::path& dir) {
@@ -466,6 +486,7 @@ void renderInk(World& world, const Options& o, const Submit& submit) {
     const int hold = std::max(1, int(look.hold));
     if (!world.inks.empty() && world.inks.size() != world.materials.size())
         throw runtime_error("Expected one ink style per material");
+    validateMesh(world.fixed, world.materials.size());
     Context context;
     context.initialize();
     GLint viewport[2]{}, vertexBlocks = 0;
@@ -555,10 +576,6 @@ void renderInk(World& world, const Options& o, const Submit& submit) {
         const bool fresh = drawingIndex != held || n == 0;
         if (fresh) {
             if (n == 0) {
-                Extent subject;
-                for (const auto& v : pose.moving.vertices)
-                    subject.add(v.p);
-                drawing.tint = choose(pose.stage, subject.empty() ? V{} : subject.centre()).tint;
                 drawing.fix(world);
                 if (o.consumeAssets)
                     world.fixed = Mesh{};
@@ -570,17 +587,21 @@ void renderInk(World& world, const Options& o, const Submit& submit) {
             held = drawingIndex;
         }
         const Stage& s = pose.stage;
-        // Time and exposure do not reach the drawing, only the camera, the lamps and the air do.
+        // Time and exposure do not reach the drawing. The camera, the lamps, their number and the air do.
         const bool still = painted && !fresh && !std::memcmp(&s, &last, 8 * sizeof(Row)) &&
+                           s.rows[8].xyz.z == last.rows[8].xyz.z &&
                            !std::memcmp(&s.rows[11], &last.rows[11], sizeof(Stage) - 11 * sizeof(Row));
         if (!still)
             drawing.look(s, w, h);
+        // The map stores the number of a triangle as a float.
+        if (drawing.faces.size() >= size_t(1) << 24)
+            throw runtime_error("Ink takes at most 16777215 triangles in a frame");
         r.cpuMs = elapsed(t);
 
         Frame f;
         const V subject = drawing.cast.empty() ? s.rows[0].xyz + s.rows[3].xyz * std::max(.1f, s.rows[1].w)
                                                : drawing.body.centre();
-        const Lights lamps = choose(s, subject);
+        const Lights lamps = choose(s, subject, drawing.body.empty() ? 0.f : drawing.body.radius());
         f.size = {{float(w), float(h), .05f}, unitLine};
         f.eye = {s.rows[0].xyz, s.rows[0].w * float(w) / 36.f};
         f.right = {s.rows[1].xyz, .8f * unitLine * look.line};
@@ -606,15 +627,18 @@ void renderInk(World& world, const Options& o, const Submit& submit) {
             all.add(drawing.cast.low);
             all.add(drawing.cast.high);
         }
-        f.mapNear = box(drawing.cast.empty() ? all : drawing.body, .05f);
         // A set that ends at the horizon would leave a few texels for the ground in front of the lens.
-        Extent wide = all;
-        const float view = 9.f * length(subject - s.rows[0].xyz), corner = view / std::sqrt(3.f);
-        if (!all.empty() && all.radius() > view) {
-            wide.low = subject - V{corner, corner, corner};
-            wide.high = subject + V{corner, corner, corner};
-        }
-        f.mapFar = box(wide, .05f);
+        auto around = [&](float radius) {
+            const float corner = radius / std::sqrt(3.f);
+            return all.empty() || all.radius() <= radius
+                       ? all
+                       : Extent{subject - V{corner, corner, corner}, subject + V{corner, corner, corner}};
+        };
+        const float away = length(subject - s.rows[0].xyz);
+        // Without a cast the fine map covers what the frame shows at the distance of the subject.
+        const float frame = away * 20.f / s.rows[0].w * std::hypot(1.f, float(h) / float(w));
+        f.mapNear = box(drawing.cast.empty() ? around(frame) : drawing.body, .05f);
+        f.mapFar = box(around(9.f * away), .05f);
         f.sunX = {side, float(mapSide)};
         f.sunY = {top, .02f * look.gap};
         const float middle = dot(all.empty() ? subject : all.centre(), lamps.key),
@@ -624,6 +648,7 @@ void renderInk(World& world, const Options& o, const Submit& submit) {
         f.horizon = {display(s.rows[5].xyz), 0};
         f.mist = {display(s.rows[6].xyz), s.rows[4].w * look.mist};
         f.finish = {{.45f * look.bloom, .020f * look.grain, .35f * look.vignette}, float(r.index)};
+        f.keyColor = {display(lamps.tint), 0};
         frameBuffer.put(0, &f, sizeof f, true, GL_UNIFORM_BUFFER);
 
         const auto upload = Clock::now();
@@ -695,7 +720,7 @@ void renderInk(World& world, const Options& o, const Submit& submit) {
                 dispatch(w, h);
             };
             blur(0, 1, 2);
-            // tones[2] keeps the smooth light and rim, tones[1] ends up with the two signed sides.
+            // tones[2] keeps the smooth light and rim, tones[0] ends up with the two signed sides.
             p.islands.use();
             for (int i = 0; i < 5; ++i)
                 glBindBufferBase(GL_SHADER_STORAGE_BUFFER, i, forest[i].id);

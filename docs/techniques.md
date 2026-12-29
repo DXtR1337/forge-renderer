@@ -27,7 +27,7 @@ Phase and sample patterns depend on the pixel and the absolute frame number only
 
 ## The ink path
 
-`--path ink` shares the geometry and the camera with the others and nothing else. The outline comes from blurred coverage, so it is a curve and not a row of samples: two fields meet where their coverage is equal. Each pixel carries four fields at most, whatever the number of materials. Vertices stay exact to 1/16384 of a sample, because a line that stands on a rounded edge trembles in a slow pan. [The six passes and their limits](ink.md)
+`--path ink` shares the geometry, the camera, the lamps and the air with the others, but none of their light transport. The outline comes from blurred coverage, so it is a curve and not a row of samples: two fields meet where their coverage is equal. Each pixel carries four fields at most, whatever the number of materials. Vertices stay exact to 1/16384 of a sample, because a line that stands on a rounded edge trembles in a slow pan. [The six passes and their limits](ink.md)
 
 ## Traversal choices
 

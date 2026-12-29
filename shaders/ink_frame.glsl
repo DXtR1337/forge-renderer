@@ -17,6 +17,7 @@ layout(std140, binding = 0) uniform Frame {
     vec4 zenith, horizon;
     vec4 mist;     // display colour, density per metre
     vec4 finish;   // bloom, grain, vignette, frame number
+    vec4 keyColor; // display colour of the key light
 };
 // Positions on the doubled map in 1/16384 of a sample. A float would leave 1/2000 of a sample at the
 // right edge of a wide frame, and an outline would tremble when the camera creeps.
@@ -27,7 +28,7 @@ struct Ink {
     vec4 shade; // colour, tone where light ends
     vec4 deep;  // colour, tone where deep shade begins
     vec4 line;  // colour, 1 for the moving mesh
-    vec4 more;  // rim, 1 when unlit, how firmly a thin shape holds
+    vec4 more;  // rim, 1 when unlit, how firmly a thin shape holds, how much of the key colour it takes
 };
 const float UNIT = 16384.;
 // Where a sample of the doubled map looks. In a plain grid the four samples of a pixel stand in two

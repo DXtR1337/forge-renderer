@@ -36,7 +36,9 @@ void main() {
     const float sigma = up.w, fine = max(1.05, .8 * size.w);
     const int r = int(ceil(3. * max(sigma, fine)));
     float total = 0., line = 0., lineTotal = 0.;
-    for (int j = -r; j <= r; ++j) {
+    // From the middle outwards: when the list is full, the field of this very pixel is in it.
+    for (int i = 0; i <= 2 * r; ++i) {
+        int j = (i & 1) == 1 ? (i + 1) / 2 : -i / 2;
         float g = exp(-.5 * float(j * j) / (sigma * sigma)), h = exp(-.5 * float(j * j) / (fine * fine));
         total += g;
         lineTotal += h;

@@ -1,6 +1,6 @@
 # Ink
 
-`--path ink` draws a scene the way an animated film does: an outline, two flat tones with a painted border between them, and a thin rim of light. Nothing is traced. The geometry is the same as on every other path, so a scene can be rendered both ways.
+`--path ink` draws a scene the way an animated film does: an outline, flat tones with a painted border between them, and a thin rim of light. Light and shade are the two that matter. A third, deeper tone fills what faces furthest away from the lamp. Nothing is traced. The geometry is the same as on every other path, so a scene can be rendered both ways.
 
 ```sh
 ./build/forge render --scene kite --path ink --width 1920 --height 1080 --out kite.png
@@ -49,7 +49,7 @@ A scene in C++ gives every material an `InkStyle` (`src/scene.hpp`). From outsid
 | `edge` | .05 | Cosine to the key light where light turns into shade. Raise it to shade more. |
 | `deep_edge` | -.55 | The same for the deep tone. |
 | `weight` | 1 | Width of the stroke. `0` draws none of its own, so clouds and grass meet as plain colour, but a figure in front of them keeps its outline. Below `0` nothing is drawn on either side: eyes and a blush on a face, a string in front of a coat. |
-| `rim` | 1 | Width of the rim light on this material. |
+| `rim` | 1 | Width of the rim light on this material. Only the moving mesh has one. |
 | `fine` | 0 | Keeps thin shapes. The smoothing that makes a border calm also swallows a string or the tip of a leaf. Try 1 for hair and grass, 5 for a line half a pixel wide. |
 | `flat` | false | Takes no light at all. Eyes, printed letters, a distant sea. |
 
@@ -75,9 +75,10 @@ The formulas for the width of a stroke, the turn of a tone and the rim are in `s
 
 ## Limits
 
-- One key light: the strongest lamp, taken as a direction. The second strongest gives the rim.
+- One key light: the strongest lamp at the moving mesh, taken as a direction. The strongest one behind it gives the rim. A lamp inside the moving mesh shines from all sides and counts less the deeper it sits.
 - Glass and glowing layers (kinds 3, 7 and 9) are left out. There is no reflection.
-- Textures are reduced to their average colour. Paint details as separate materials, like the face in `src/kite.cpp`.
+- Cut-outs (alpha tests) are drawn solid, and a face that takes the colour of its wall takes the colour of its material.
+- Textures are reduced to their average colour, and a frame holds at most 16777215 triangles. Paint details as separate materials, like the face in `src/kite.cpp`.
 - No motion blur. `--shutter`, `--spp` and the filters belong to the other paths, and the program says so.
 - Two borders closer than about two pixels merge. Draw thin things with `fine`.
 - With `--input` a held drawing uses the mesh of its first frame. A stream that starts in the middle of a drawing holds from where it starts.

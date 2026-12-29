@@ -93,12 +93,15 @@ struct InkStyle {
     float rim = 1;
     float fine = 0;    // holds thin shapes against the smoothing of borders: strings, tips of grass
     bool flat = false; // takes no light at all
+    float tint = 0;    // how far `light` takes the colour of the key light
 };
 struct World {
     std::array<std::vector<std::vector<u8>>, 6> textures;
     std::vector<Material> materials;
     Mesh fixed;
     std::vector<InkStyle> inks; // empty, or one per material
+    // Changes from outside, applied to the style above or to the one made from the material.
+    std::vector<std::pair<u32, std::function<void(InkStyle&)>>> inkEdits;
     std::function<void(Pose&, double)> animate;
     u32 material(V color, float metal = 0, float rough = .44f, int type = 0, V emission = {});
     u32 emitter(V color) { return material({}, 0, .35f, 1, color); }

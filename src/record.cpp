@@ -421,7 +421,12 @@ class Record {
     Picture decode(const std::vector<u8>& bytes, const string& name) const {
         if (!o.decode)
             throw runtime_error("No decoder for the pictures of a record");
-        Picture p = o.decode(bytes);
+        Picture p;
+        try {
+            p = o.decode(bytes);
+        } catch (const std::exception& e) {
+            throw runtime_error("Cannot decode " + name + ". " + e.what());
+        }
         if (p.width < 1 || p.height < 1 || p.rgba.size() != size_t(p.width) * size_t(p.height) * 4)
             throw runtime_error("Cannot decode " + name);
         return p;
@@ -1841,6 +1846,9 @@ class Traced {
             string name = t.actor->names[size_t(f)];
             if (name == "szyja")
                 name = "skora";
+            // One colour, or the three it takes in light, in shade and in deep shade.
+            if (colours.has(name) && colours.at(name).type == Json::List)
+                return color(list(colours.at(name), "barwy", 3)[0], "barwy");
             if (colours.has(name))
                 return color(colours.at(name), "barwy");
         }

@@ -255,6 +255,9 @@ class Record(unittest.TestCase):
                 ("moment", lambda j: j["tory"]["h"]["chwila"].__setitem__(40, 99), "no entry 99")):
             with self.subTest(name=name):
                 self.assertIn(words, self.render(self.variant(name, change), 40, status=1))
+        torn = self.variant("torn", lambda j: None)
+        torn.parents[1].joinpath("plotna", "hills.png").write_bytes(b"\x89PNG and nothing else")
+        self.assertIn("Cannot decode hills", self.render(torn, 40, status=1))
         self.assertIn("frames 0 to 47", self.render(self.shot, 48, status=1))
         self.assertIn("no track v", self.render(self.shot, 0, "--track", "v", status=1))
         p = self.run_forge("render", "--record", self.shot, "--scene", "kite", "--out", "-")

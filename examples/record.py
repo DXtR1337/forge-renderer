@@ -569,8 +569,9 @@ def write(folder, frames=FRAMES):
     chin = FACE["dol"]
     actor.save(folder / "aktorzy" / "lamplighter.json", dict(
         id="lamplighter", nazwa="Lamplighter", skala=1, kosci=BONES, rodzice=PARENTS, pola=NAMES, grupy=GROUPS,
-        grupa=[GROUPS.index(FIELDS[x][0]) if x else 0 for x in NAMES], barwy={x: FIELDS[x][1] for x in FIELDS},
-        swieci=[], rim=[FIELDS[x][2] if x else 0 for x in NAMES], skoki=[[0, 0, 0]] * 64, blask=None, wyspa_twarzy=.3,
+        grupa=[GROUPS.index(FIELDS[x][0]) if x else 0 for x in NAMES],
+        # A field may name its light, shade and deep shade instead of one colour.
+        barwy={x: [f[1], "#5c3a3c", "#2c1c2c"] if x == "guzik" else f[1] for x, f in FIELDS.items()}, swieci=[], rim=[FIELDS[x][2] if x else 0 for x in NAMES], skoki=[[0, 0, 0]] * 64, blask=None, wyspa_twarzy=.3,
         uprosc=0, zastepcza=dict(srodek=SKULL, promien=RADII, ile=.85, dol=chin),
         malarz=dict(szyja=dict(zuchwa=[chin + .10 * (1 - i / 31) ** 2 + .004 for i in range(32)]))))
 

@@ -108,11 +108,37 @@ void PaintedSet::swap() {
     glMemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT | GL_TEXTURE_UPDATE_BARRIER_BIT |
                     GL_FRAMEBUFFER_BARRIER_BIT);
 }
-void PaintedSet::blurred(size_t number, const Texture& drawn_, float sigma) {
+Texture& PaintedSet::kept(size_t number) {
     while (soft_.size() <= number) {
         soft_.push_back(std::make_unique<Texture>());
         soft_.back()->make(15, w, h, GL_RGBA16F);
     }
+    return *soft_[number];
+}
+void PaintedSet::keep(size_t number, const Texture& drawn_) {
+    glMemoryBarrier(GL_TEXTURE_UPDATE_BARRIER_BIT);
+    glCopyImageSubData(drawn_.id, GL_TEXTURE_2D, 0, 0, 0, 0, kept(number).id, GL_TEXTURE_2D, 0, 0, 0, 0, w, h,
+                       1);
+    glMemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT | GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
+}
+void PaintedSet::mirrored(const InkReflection& m, size_t number) {
+    texture(m.cover, true).unit(2);
+    wash.use();
+    glUniform1i(0, 9);
+    place(1, m.tint, m.share);
+    glUniform4f(2, m.box[0], m.box[1], m.box[2], m.box[3]);
+    place(3, m.at, m.slack);
+    place(4, m.along);
+    place(5, m.out, 0);
+    behind.unit(0);
+    depth.unit(1);
+    kept(number).unit(3);
+    spare.image(0);
+    dispatch(w, h);
+    swap();
+}
+void PaintedSet::blurred(size_t number, const Texture& drawn_, float sigma) {
+    const Texture& to = kept(number);
     layer.use();
     glUniform1f(1, std::max(.01f, sigma));
     glUniform1i(0, 0);
@@ -121,7 +147,7 @@ void PaintedSet::blurred(size_t number, const Texture& drawn_, float sigma) {
     dispatch(w, h);
     glUniform1i(0, 1);
     spare.unit(1);
-    soft_[number]->image(0);
+    to.image(0);
     dispatch(w, h);
 }
 // The tiles of a sheet into its two textures. Those of the last sheet become clear again.
@@ -389,7 +415,7 @@ void PaintedSet::throwOn(const std::shared_ptr<const InkCast>& c) {
     place(7, c->up, c->middle[1]);
     place(8, c->ahead, c->reach);
     glUniform4f(9, c->corner[0], c->corner[1], c->whole[0], c->whole[1]);
-    glUniform4f(10, c->grows, c->nearest, c->fades, 0);
+    glUniform4f(10, c->grows, c->nearest, c->fades, c->level);
 }
 // One card into the bound target. Layers as `mode` in ink_set.glsl.
 void PaintedSet::hang(const InkCard& c, const InkPose& pose, int layer) {
@@ -663,11 +689,12 @@ void PaintedSet::reflect(const InkPose& pose, const Stage& stage, float unit, co
     check("reflections of a set");
 }
 void PaintedSet::draw(const InkPose& pose, const Stage& stage, const Texture& seen, float unit,
-                      const Buffer& frame, const Buffer& half) {
+                      const Buffer& frame, const Buffer& half, bool again) {
     const V eye = stage.rows[0].xyz, ahead = stage.rows[3].xyz;
     // The set of the last frames stays, because a film may go back and forth between a few places. Beyond
     // a limit whatever was not seen for the longest time leaves.
-    ++drawn;
+    if (!again)
+        ++drawn;
     size_t all = 0;
     std::vector<const std::vector<InkCard>*> lists{&pose.cards, &pose.wet.cards};
     for (const auto& m : pose.mirrors)
@@ -873,7 +900,9 @@ void PaintedSet::draw(const InkPose& pose, const Stage& stage, const Texture& se
         swap();
     }
     for (size_t i = 0; i < pose.layers.size(); ++i)
-        if (!pose.layers[i].front)
+        if (pose.layers[i].mirror)
+            mirrored(*pose.layers[i].mirror, i);
+        else if (!pose.layers[i].front)
             over(behind, pose.layers[i], i);
     if (std::any_of(pose.cards.begin(), pose.cards.end(), [](const InkCard& c) { return c.late; })) {
         glViewport(0, 0, w, h);

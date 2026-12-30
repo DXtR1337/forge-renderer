@@ -431,6 +431,59 @@ class Record(unittest.TestCase):
         slide = table("slide", "rzutnik", ciemno=[.2] * 3, jasno=[1] * 3, zasieg=0, gasnie=0)
         self.assertLess(slide[0], .5 * bare[0])
         self.assertEqual(slide[1], bare[1])
+        floor = dict(ciemno=[1] * 3, jasno=[.2] * 3, zasieg=0, gasnie=0)
+        there, elsewhere = table("there", "rzutnik", na=.8, **floor), table("elsewhere", "rzutnik", na=.4, **floor)
+        self.assertLess(there[1], .5 * bare[1])
+        self.assertLess(abs(there[0] - bare[0]), .05 * bare[0])  # bright paint on this floor is held back a little
+        self.assertEqual(elsewhere, bare, "this light lies only on a floor of another height")
+
+    def test_a_mirror_shows_the_other_side(self):
+        plain, wall = ("--ink", "grain=0,boil=0,bloom=0,vignette=0"), 1.1
+
+        def high(j):  # the wall behind her, as high as the glass
+            j["kulisy"].append(dict(next(c for c in j["kulisy"] if c["id"] == "wall"), O=[0, wall, .5]))
+            j["miejsca"][0]["strony"][0]["kulisy"].append(len(j["kulisy"]) - 1)
+
+        def hall(name, cover, frame=0, nested=False):
+            def change(j):
+                place = json.loads(json.dumps(j["miejsca"][0]))
+                side = place["strony"][0]
+                side["kulisy"] = [n for n in side["kulisy"] if j["kulisy"][n]["id"] == "snow"]  # no wall in the way
+                j["miejsca"].append(place)
+                high(j)
+                j["prace"].append(dict(faza="napost", op="lustro", param=dict(
+                    tor="h.glass", klatka=frame, P=[0, wall, 0], n=[0, -1, 0], U=[1, 0, 0], B=[-2, 2, 0, 2.5],
+                    maska="cover", barwa=[1, 1, 1], ile=1, luz=.03)))
+                j["listy"].append([*j["listy"][0], len(j["prace"]) - 1])
+                h, frames = j["tory"]["h"], len(j["tory"]["h"]["klatki"])
+                j["tory"]["h.glass"] = dict(h, klatki=[40], chwila=[h["chwila"][40]], kamera="behind", scena=[0],
+                                            swiatlo=[0], miejsce=[len(j["miejsca"]) - 1], prace=[int(nested)])
+                h["prace"] = [1] * frames
+            shot = self.room(name, ("box", "light"))
+            info = json.loads(shot.read_text("utf-8"))
+            change(info)
+            shot.write_text(json.dumps(info), "utf-8")
+            at = info["spis"]["camera"][0] + 60 * 40
+            c = record.struct.unpack_from("<15f", shot.with_suffix(".bin").read_bytes(), at)
+            behind = (c[0], 2 * wall - c[1], c[2], -c[3], c[4], -c[5], c[6], -c[7], c[8], c[9], -c[10], c[11], *c[12:])
+            self.numbers(shot, behind=("float32", [1, 15], record.struct.pack("<15f", *behind)),
+                         cover=("uint8", [4, 4], bytes([cover] * 16)))
+            return shot
+
+        shot = self.room("hall", ("box", "light"))
+        info = json.loads(shot.read_text("utf-8"))
+        high(info)
+        shot.write_text(json.dumps(info), "utf-8")
+        bare = self.render(shot, 40, *plain)
+        self.assertEqual(self.render(hall("covered", 0), 40, *plain), bare, "a glass without a cover is a wall")
+        seen = self.render(hall("glass", 255), 40, *plain)
+        back = self.project((.50, 2 * wall + .38, .86))
+        red = [p[0] - max(p[1:]) for p in (self.pixel(seen, *back), self.pixel(bare, *back))]
+        self.assertGreater(red[0], red[1] + 40, "the back of the box shows in the glass")
+        front = self.project((.50, -.50, .86))
+        self.assertEqual(self.pixel(seen, *front), self.pixel(bare, *front), "what stands before the glass stays")
+        self.assertIn("klatka", self.render(hall("glass-late", 255, 1), 40, status=1))
+        self.assertIn("a mirror in a mirror", self.render(hall("glass-nested", 255, nested=True), 40, status=1))
 
     def test_a_near_lamp_shines_from_its_place(self):
         plain = ("--ink", "grain=0,boil=0,bloom=0,vignette=0")

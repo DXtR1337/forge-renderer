@@ -83,7 +83,6 @@ class Drawing {
     size_t inksSent = 0;
     std::vector<Trait> traits;
     std::vector<InkMark> marks;
-    std::unordered_map<std::uint64_t, std::vector<Point>> earlier; // vertices of each thing by their numbers
 
     struct Corner {
         double c[3];
@@ -376,8 +375,9 @@ class Drawing {
             glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 7, traitBuffer.id);
         }
     }
+    using Earlier = std::unordered_map<std::uint64_t, std::vector<Point>>; // vertices of each thing by their numbers
     // Where every vertex stood in the drawing that is remembered, in the order of this one. 0 for a new one.
-    void recall(int slot, const InkPose& ink) {
+    void recall(int slot, const InkPose& ink, const Earlier& earlier) {
         std::vector<Point> was(points.size());
         for (const auto& b : ink.blocks) {
             const auto it = earlier.find(b.name);
@@ -389,7 +389,7 @@ class Drawing {
         }
         pastBuffer.upload(slot, was, true);
     }
-    void remember(const InkPose& ink) {
+    void remember(const InkPose& ink, Earlier& earlier) const {
         earlier.clear();
         for (const auto& b : ink.blocks) {
             auto& to = earlier[b.name];
@@ -785,12 +785,15 @@ void renderInk(World& world, const Options& o, const Submit& submit) {
     Stage last{};
     int held = -1;
     bool painted = false, based = false;
-    // What the last frame of a steady shot showed: paint, presence of light, of deep shade and of strokes.
-    struct {
+    // What the last frame of a steady shot showed: paint, presence of light, of deep shade and of strokes. One
+    // for the picture and one for each mirror.
+    struct Memory {
+        Drawing::Earlier earlier;
         Texture shown[2], was, pressed;
         std::uint64_t shot = 0;
         int frame = -9, last = 0; // which of the two textures holds that frame
-    } memory;
+    };
+    std::array<Memory, 4> memories;
     auto ask = [&](int frame) {
         Pose pose;
         world.animate(pose, double(frame) / o.fps);
@@ -804,23 +807,28 @@ void renderInk(World& world, const Options& o, const Submit& submit) {
         // The cast is drawn on every second frame and held, the camera moves on each. A stream only goes
         // forward, so there a drawing starts with the first pose of its group that has arrived.
         const Pose whole = ask(r.index);
-        const Stage& s = whole.stage;
-        validateStage(s);
+        validateStage(whole.stage);
         const InkPose* ink = world.drawn ? whole.ink.get() : nullptr;
         if (world.drawn && !ink)
             throw runtime_error("A recorded drawing is missing in a pose");
         bool still = false;
-        // Figures out of focus are drawings of their own and come first, the last one is the picture.
+        // Figures out of focus and what a mirror shows are drawings of their own and come first, the last one is
+        // the picture.
         const size_t layers = ink ? ink->layers.size() : 0;
+        bool set = false;
         for (size_t part = 0; part <= layers; ++part) {
         if (part < layers && !ink->layers[part].pose)
             continue;
-        const bool cutout = part < layers;
-        const Pose& pose = cutout ? *ink->layers[part].pose : whole;
+        const bool mirror = part < layers && ink->layers[part].mirror, cutout = part < layers && !mirror;
+        const Pose& pose = part < layers ? *ink->layers[part].pose : whole;
+        const Stage& s = mirror ? pose.stage : whole.stage;
+        validateStage(s);
+        Memory& memory = memories[mirror ? std::min(part + 1, memories.size() - 1) : 0];
         const InkPose* const film = ink;
         const InkPose* ink = film ? pose.ink.get() : nullptr;
-        if (cutout) {
-            if (!ink || !ink->layers.empty())
+        if (cutout || mirror) {
+            if (!ink || std::any_of(ink->layers.begin(), ink->layers.end(),
+                                    [&](const InkLayer& l) { return cutout || l.pose; }))
                 throw runtime_error("A layer of a recorded drawing is broken");
             validateMesh(pose.moving, ink->styles.size());
         }
@@ -905,7 +913,7 @@ void renderInk(World& world, const Options& o, const Submit& submit) {
                     reach = (all.empty() ? 1.f : all.radius()) * 1.05f + .1f;
         f.mapSpan = {{middle - reach, middle + reach, .30f * look.boil}, .016f * look.patch};
         // 0 every frame decides for itself, 1 the first frame of a shot, 2 a drawing that is held, 3 a new one
-        const bool steady = ink && ink->steady && !cutout;
+        const bool steady = ink && ink->steady && !cutout && (!mirror || part + 1 < memories.size());
         const int since = steady && memory.shot == ink->shot ? ink->frame - memory.frame : -1;
         f.zenith = {display(s.rows[4].xyz), !steady                                    ? 0.f
                                             : since < 0 || since > 1                   ? 1.f
@@ -966,7 +974,7 @@ void renderInk(World& world, const Options& o, const Submit& submit) {
             glMemoryBarrier(GL_FRAMEBUFFER_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT);
             if (ink) {
                 if (!cutout)
-                    painter->set.draw(*ink, s, seen, unitLine, frameBuffer, halfFrame);
+                    painter->set.draw(*ink, s, seen, unitLine, frameBuffer, halfFrame, std::exchange(set, true));
                 glDisable(GL_DEPTH_TEST);
                 glEnable(GL_BLEND);
                 glBlendEquation(GL_MAX);
@@ -1003,9 +1011,10 @@ void renderInk(World& world, const Options& o, const Submit& submit) {
                     for (auto* t : {&memory.shown[0], &memory.shown[1], &memory.was})
                         t->make(15, w, h, GL_R32UI);
                     memory.pressed.make(15, w, h, GL_R8);
-                    tally.put(8, nullptr, pixels * 12, true);
+                    if (!tally.id)
+                        tally.put(8, nullptr, pixels * 12, true);
                 }
-                drawing.recall(8, *ink);
+                drawing.recall(8, *ink, memory.earlier);
                 drawing.bind();
                 memory.shown[memory.last].unit(6);
                 memory.was.image(2);
@@ -1105,7 +1114,7 @@ void renderInk(World& world, const Options& o, const Submit& submit) {
                 memory.last = 1 - memory.last;
                 memory.shot = ink->shot;
                 memory.frame = ink->frame;
-                drawing.remember(*ink);
+                drawing.remember(*ink, memory.earlier);
             }
             glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT |
                             GL_BUFFER_UPDATE_BARRIER_BIT);
@@ -1165,11 +1174,13 @@ void renderInk(World& world, const Options& o, const Submit& submit) {
             }
             if (cutout)
                 painter->set.blurred(part, drawn, film->layers[part].blur * unitLine);
-            for (size_t i = 0; !cutout && i < layers; ++i)
-                if (const auto& l = film->layers[i]; l.glass)
+            for (size_t i = 0; ink && !cutout && i < ink->layers.size(); ++i)
+                if (const auto& l = ink->layers[i]; l.glass)
                     painter->set.look(drawn, *l.glass, s, seen, unitLine);
-                else if (l.front)
+                else if (l.front && !l.mirror)
                     painter->set.over(drawn, l, i);
+            if (mirror)
+                painter->set.keep(part, drawn);
         } else
             for (int i = 1; i < 6; ++i)
                 times.stamp(i);
@@ -1243,7 +1254,7 @@ void renderInk(World& world, const Options& o, const Submit& submit) {
         check("ink frame");
         r.readMs = elapsed(read);
         r.deliveryBytes = video ? output.size() : r.rgba.size();
-        last = s;
+        last = whole.stage;
         painted = true;
         if (o.finishPixels)
             o.finishPixels(video ? output : r.rgba);

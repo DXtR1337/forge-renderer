@@ -601,10 +601,24 @@ class Record {
         // asked for alone, in a piece of the shot or in all of it.
         for (int k = 0; k < frameCount; ++k)
             want(k);
+        for (int k = 0; k < frameCount; ++k)
+            for (const auto& m : mirrors(k)) {
+                const Through other(*this, m.track);
+                want(m.frame);
+            }
         if (!o.drawn)
             settle();
-        for (int k = o.start; k < o.start + o.frames; ++k)
+        for (int k = o.start; k < o.start + o.frames; ++k) {
             survey(k);
+            for (const auto& m : mirrors(k)) {
+                const Through other(*this, m.track);
+                survey(m.frame);
+                if (!soft(m.frame).empty())
+                    unknown("a figure out of focus in a mirror");
+                if (!mirrors(m.frame).empty())
+                    unknown("a mirror in a mirror");
+            }
+        }
         if (o.unknown) {
             o.unknown->insert(missing.begin(), missing.end());
             return;
@@ -626,6 +640,66 @@ class Record {
     }
 
   public:
+    // What a mirror shows is a track of its own in the same shot: a camera behind the glass, the set and the
+    // figures as they are seen from there.
+    struct Mirror {
+        string track;
+        int frame;
+        std::shared_ptr<const InkReflection> glass;
+    };
+    std::vector<Mirror> mirrors(int k) const {
+        std::vector<Mirror> out;
+        for (int n : works(k)) {
+            const Json& j = item("prace", n);
+            if (!o.drawn || j.at("op").text("op") != "lustro")
+                continue;
+            const Json& p = j.at("param");
+            auto g = std::make_shared<InkReflection>();
+            g->at = vec(p.at("P"), "P");
+            g->out = unit(vec(p.at("n"), "n"));
+            g->along = unit(vec(p.at("U"), "U"));
+            g->box = four(p.at("B"), "B");
+            g->tint = vec(p.at("barwa"), "barwa");
+            g->share = real(p, "ile");
+            g->slack = real(p, "luz");
+            const auto cover = shot.get<u8>(p.at("maska").text("maska"), {-1, -1});
+            if (cover.shape[0] < 2 || cover.shape[1] < 2 || cover.shape[0] > 4096 || cover.shape[1] > 4096 ||
+                !(g->box[1] > g->box[0] && g->box[3] > g->box[2]))
+                throw runtime_error("A mirror has no size");
+            Picture c;
+            c.width = int(cover.shape[1]);
+            c.height = int(cover.shape[0]);
+            c.rgba.resize(4 * cover.count, 255);
+            for (size_t i = 0; i < cover.count; ++i)
+                c.rgba[4 * i] = cover.data[i];
+            c.passing = true;
+            g->cover = std::make_shared<Picture>(std::move(c));
+            const string name = p.at("tor").text("tor");
+            if (!shot.info.at("tory").has(name))
+                throw runtime_error("This shot has no track " + name);
+            const int frames = int(list(shot.info.at("tory").at(name).at("chwila"), "chwila", 1).size());
+            out.push_back({name, p.at("klatka").integer("klatka", 0, frames - 1), g});
+        }
+        return out;
+    }
+    // While it lives, frames are those of another track.
+    class Through {
+        Record& r;
+        const Json* track;
+        string name;
+
+      public:
+        Through(Record& record, const string& other) : r(record), track(record.track), name(record.o.track) {
+            r.track = &r.shot.info.at("tory").at(other);
+            r.o.track = other;
+        }
+        Through(const Through&) = delete;
+        Through& operator=(const Through&) = delete;
+        ~Through() {
+            r.track = track;
+            r.o.track = name;
+        }
+    };
     int materials() const { return std::max(1, materialCount); }
     int frame(double seconds) const { return std::clamp(int(std::lround(seconds * 24)), 0, frameCount - 1); }
 
@@ -1966,7 +2040,8 @@ class Record {
     static bool known(const Json& work) {
         const string op = work.at("op").text("op");
         if (op == "bryly" || op == "swiatla" || op == "lampa" || op == "snop_w" || op == "nakladka" ||
-            op == "odbicie" || op == "swieci_karty" || op == "blask" || op == "niebo" || op == "szyba")
+            op == "odbicie" || op == "swieci_karty" || op == "blask" || op == "niebo" || op == "szyba" ||
+            op == "lustro")
             return true;
         const Json& p = work.at("param");
         if (op == "cienie" || op == "rzutnik") // with the map of what the lamp sees
@@ -2276,6 +2351,7 @@ class Record {
             c->light = vec(p.at("jasno"), "jasno");
             c->nearest = real(p, "zasieg");
             c->fades = real(p, "gasnie");
+            c->level = real(p, "na", 0);
         }
         return c;
     }
@@ -3107,6 +3183,23 @@ class Reel {
             l.pose = drawing;
             l.blur = s.first;
             l.front = s.second;
+            layers.push_back(l);
+        }
+        m.ink->layers.insert(m.ink->layers.begin(), layers.begin(), layers.end());
+        layers.clear();
+        for (const auto& q : record.mirrors(k)) {
+            const Record::Through other(record, q.track);
+            auto seen = record.moment(q.frame);
+            const Camera from = record.camera(q.frame);
+            auto drawing = std::make_shared<Pose>();
+            aim(drawing->stage, from, aspect, std::max(.2f, dot(seen.focus - from.eye, from.ahead)), 0);
+            drawing->stage.rows[8] = pose.stage.rows[8];
+            drawing->moving = std::move(seen.build.mesh);
+            drawing->ink = seen.ink;
+            InkLayer l;
+            l.pose = drawing;
+            l.mirror = q.glass;
+            l.front = false;
             layers.push_back(l);
         }
         m.ink->layers.insert(m.ink->layers.begin(), layers.begin(), layers.end());

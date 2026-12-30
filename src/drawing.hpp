@@ -53,6 +53,7 @@ struct InkCast {
     V eye{}, right{}, up{}, ahead{};
     float scale = 1, middle[2]{}, corner[2]{}, whole[2]{}; // in pixels of the map; the part that is kept
     float reach = 0, grows = 0, nearest = 0, fades = 0;
+    float level = 0; // above 0: the light lies only on a floor of this height, and bright paint keeps its hue
     V dark{1, 1, 1}, light{1, 1, 1}; // factors where the cover is 0 and 1
 };
 struct InkWash {
@@ -205,8 +206,18 @@ struct InkGlass {
     };
     std::vector<Finger> fingers;
 };
+// A mirror that hangs in the set. The drawing of its layer has a camera and a set of its own: it is what the
+// camera sees from behind the glass, turned around.
+struct InkReflection {
+    V at{}, out{}, along{};     // a point of the glass, where it faces, and the way of its width
+    std::array<float, 4> box{}; // the map of its cover: along the width, and in height, both from that point
+    PicturePtr cover;           // red, the first row on top
+    V tint{1, 1, 1};
+    float share = 1, slack = .035f; // what lies this close to the glass is the glass
+};
 struct InkLayer {
     std::shared_ptr<const Pose> pose;
+    std::shared_ptr<const InkReflection> mirror;
     PicturePtr picture;
     std::shared_ptr<const InkGlass> glass;
     std::shared_ptr<const InkSheet> sheet; // instead of a picture: it may also dim each colour by itself

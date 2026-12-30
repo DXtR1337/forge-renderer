@@ -5,12 +5,12 @@ layout(binding = 0) uniform sampler2D source;
 layout(binding = 1) uniform sampler2D depth;
 layout(rgba16f, binding = 0) writeonly uniform image2D dest;
 layout(location = 0) uniform int kind;  // 0 blur rows, 1 blur columns, 2 dim, 3 calm the reds, 4 a spot of light or dark, 5 a beam in the air,
-                                       // 6 a shadow, 7 light through a picture, 8 a lamp
+                                       // 6 a shadow, 7 light through a picture, 8 a lamp, 9 a mirror
 layout(location = 1) uniform vec4 tint; // colour, amount
 layout(location = 2) uniform vec4 at;   // sigma in pixels, the centre in frame widths, or that and a radius in pixels
 layout(location = 3) uniform vec4 plane; // only what lies beyond it, or where a beam starts
 layout(location = 4) uniform vec3 end;   // where it ends; `at` has its radii in metres
-layout(location = 5) uniform vec4 lens[6]; // see InkCast: eye and scale; right, up, ahead with middle and reach; corner, whole; grows, nearest, fades
+layout(location = 5) uniform vec4 lens[6]; // see InkCast: eye and scale; right, up, ahead with middle and reach; corner, whole; grows, nearest, fades, level
 layout(binding = 2) uniform sampler2D cover;
 layout(binding = 3) uniform sampler2D far_;
 vec3 placeOf(ivec2 p, float d) {
@@ -84,9 +84,20 @@ void main() {
                 share = away < .05 || stands <= 0. || away < stands + .04 ? 0. : mix(m[n], m[n + 1], l - float(n));
             } else if (lens[5].z > 0.)
                 share *= clamp((lens[5].z - away) / (.25 * lens[5].z), 0., 1.);
-            if (away >= lens[5].y)
+            if (away >= lens[5].y && (lens[5].w <= 0. || abs(dot(w, vec3(0., 0., 1.)) + lens[0].z - lens[5].w) < .02)) {
                 c *= mix(end, tint.rgb, share);
+                float top = max(c.r, max(c.g, c.b));
+                if (lens[5].w > 0. && top > .78)
+                    c *= (.78 + .22 * (1. - exp((.78 - top) / .22))) / top;
+            }
         }
+    } else if (kind == 9) { // `far_` is what the camera behind the glass saw, `lens` where the glass faces
+        float d = texelFetch(depth, p, 0).r;
+        vec3 w = placeOf(p, max(d, 1e-9)) - plane.xyz;
+        vec2 q = vec2(dot(w, end) - at.x, at.w - w.z) / vec2(at.y - at.x, at.w - at.z);
+        if (d > 0. && abs(dot(w, lens[0].xyz)) < plane.w && all(greaterThan(q, vec2(0.))) && all(lessThan(q, vec2(1.))))
+            c = mix(c, texelFetch(far_, ivec2(extent.x - 1 - p.x, p.y), 0).rgb * tint.rgb,
+                    textureLod(cover, q, 0.).r * tint.w);
     } else if (kind == 8) {
         float d = texelFetch(depth, p, 0).r, m = 0.;
         if (d > 0.) {

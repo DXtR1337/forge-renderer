@@ -54,6 +54,8 @@ class PaintedSet {
     void soak(const InkPose& pose, const Stage& stage, float unit);
     void hang(const InkCard& c, const InkPose& pose, int layer);
     void glow(const InkHalo& l);
+    gl::Texture& kept(size_t number);
+    void mirrored(const InkReflection& m, size_t number);
 
   public:
     gl::Texture behind, before;
@@ -62,12 +64,14 @@ class PaintedSet {
     // Layers are kept by their number. blurred() takes a picture out of `drawn`, over() lays one on `target`.
     void blurred(size_t number, const gl::Texture& drawn, float sigma);
     void over(gl::Texture& target, const InkLayer& l, size_t number);
+    void keep(size_t number, const gl::Texture& drawn); // as it is
     // `seen` is the doubled map of the figures: who stands closer than the glass stays clear.
     void look(gl::Texture& target, const InkGlass& g, const Stage& stage, const gl::Texture& seen,
               float unit);
-    // `frame` is the block of the shaders, `half` the same for a picture of half the size.
+    // `frame` is the block of the shaders, `half` the same for a picture of half the size. `again`: another
+    // set of the same frame came before this one.
     void draw(const InkPose& pose, const Stage& stage, const gl::Texture& seen, float unit,
-              const gl::Buffer& frame, const gl::Buffer& half);
+              const gl::Buffer& frame, const gl::Buffer& half, bool again = false);
     ~PaintedSet();
 };
 } // namespace forge

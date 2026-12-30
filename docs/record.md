@@ -37,7 +37,8 @@ A set may be more than paintings. These works stand in the list of a frame, in t
 | `lampa`, `snop_w`, `blask` | A halo in the mist, a beam, and the glow around bodies that shine. |
 | `odbicie` | A floor, or the top of a table, that shows the lit set upside down. A map in `mapy` says where it is wet, a layer says how strong the picture is and how far it is drawn out. Figures are not in it. |
 | `niebo` | A finished sky, instead of three colours and clouds. |
-| `cienie`, `rzutnik`, `oswietl` | Light on the finished set: the shadow of what stands before a lamp, light through a picture, and a lamp that brightens what is near it. The first two bring a map of what the lamp sees: a silhouette from sharp to soft, and how far away it stands. |
+| `cienie`, `rzutnik`, `oswietl` | Light on the finished set: the shadow of what stands before a lamp, light through a picture, and a lamp that brightens what is near it. The first two bring a map of what the lamp sees: a silhouette from sharp to soft, and how far away it stands. A `rzutnik` with `na` lights only a floor of that height, such as light through a gap in a curtain. |
+| `lustro` | A mirror on a wall. What it shows is a track of its own in the same shot, `tor` and `klatka`: a camera behind the glass, and the set, the light and the figures as they are seen from there. Forge draws that picture first, with its strokes, eyes and lips, and hangs it on the glass the other way round, through the map `maska` in the box `B` around the point `P`. What stands before the glass stays before it. A mirror in a mirror, or a figure out of focus in one, has no picture. |
 | `nakladka` | Paint over the finished frame, as tiles that add and multiply, or a plain picture with its cover, such as rain. With `tyl` it lies behind the figures. |
 | `szyba` | A pane of glass in the set. The record says where its drops, trails, breath and fingers are; Forge paints the mist and the small world upside down in each drop. What stands before the glass stays clean. |
 
@@ -59,7 +60,7 @@ A piece is `FRP1`, the length of its JSON (u32), the length of its block (u64), 
 
 Strokes and patches of tone are dropped below a smallest size, `min_kreska` and `wyspa`. A shape near that size blinks: it passes in one drawing and fails in the next. `spokoj: 1` in a scene makes a shot steady. What is there leaves at 0.6 of the limit, what is not comes at 1.4 of it, and both take three drawings; a patch grows and shrinks instead of appearing. The noise of the pen no longer takes a stroke down to nothing either: `kreska_min`, a share of its width, is then at least 0.55. Without `spokoj` every frame decides for itself and `kreska_min` works alone.
 
-A steady shot remembers its last drawing, so its frames have to come in order, from any number of pieces. If a render starts in the middle of a shot, the first three drawings may differ a little from those of the whole shot: give a computer whole shots, or let it start six frames early and drop them.
+A steady shot remembers its last drawing, so its frames have to come in order, from any number of pieces. If a render starts in the middle of a shot, a shape between the two limits may be there or not, unlike in the whole shot: give every computer whole shots.
 
 A record may ask for something Forge does not know. It then stops and lists the names. `--partial` draws the rest and prints the same list. `--unknown` only prints it, one name in a line after the number of the piece, and draws nothing. That is quick enough to ask before a long render.
 

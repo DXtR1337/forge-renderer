@@ -413,7 +413,7 @@ class Drawing {
 
 struct Programs {
     Program raster, shadow, surface, across, down, tone, islands, line, glow, finish, video, paint, pen, eye,
-        brief;
+        blush, brief;
     void compile(const Options& o, bool painted) {
         auto& d = o.shaders;
         const std::string extra = painted ? "#define PAINTED 1\n" : "";
@@ -432,6 +432,7 @@ struct Programs {
             paint.compile(d, {"ink_frame.glsl", "ink_traits.glsl", "ink_paint.glsl"}, extra);
             pen.compile(d, {"ink_frame.glsl", "ink_mark.glsl"}, "", true);
             eye.compile(d, {"ink_frame.glsl", "ink_mark.glsl"}, "#define EYE 1\n", true);
+            blush.compile(d, {"ink_frame.glsl", "ink_mark.glsl"}, "#define EYE 1\n#define BLUSH 1\n", true);
         }
         glow.compile(d, {"ink.glsl", "ink_frame.glsl", "ink_finish.glsl"}, extra + "#define GLOW 1\n");
         finish.compile(d, {"ink.glsl", "ink_frame.glsl", "ink_finish.glsl"},
@@ -1165,23 +1166,29 @@ void renderInk(World& world, const Options& o, const Submit& submit) {
                     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 6, painter->press.id);
                 }
                 dispatch(w, h);
-                if (ink && !cutout && !ink->eyes.empty()) {
+                if (ink && !(ink->blushes.empty() && (cutout || ink->eyes.empty()))) {
                     glMemoryBarrier(GL_FRAMEBUFFER_BARRIER_BIT);
                     glDisable(GL_DEPTH_TEST);
                     glEnable(GL_BLEND);
-                    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_COLOR);
                     glBindFramebuffer(GL_FRAMEBUFFER, painter->eyeTarget.fbo);
                     glViewport(0, 0, w, h);
-                    p.eye.use();
                     painter->painted.unit(1);
-                    for (const auto& e : ink->eyes) {
-                        glUniform4f(0, e.at.x, e.at.y, e.at.z, e.radius);
-                        glUniform4f(1, e.color.x, e.color.y, e.color.z, e.strength);
-                        glUniform1f(2, e.open);
-                        for (int i = 0; i < 5; ++i)
-                            glUniform1i(3 + i, e.materials[size_t(i)] + 1);
-                        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-                    }
+                    const auto lay = [](const Program& with, const std::vector<InkEye>& all) {
+                        with.use();
+                        for (const auto& e : all) {
+                            glUniform4f(0, e.at.x, e.at.y, e.at.z, e.radius);
+                            glUniform4f(1, e.color.x, e.color.y, e.color.z, e.strength);
+                            glUniform1f(2, e.open);
+                            for (size_t i = 0; i < e.materials.size(); ++i)
+                                glUniform1i(3 + int(i), e.materials[i] + 1);
+                            glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+                        }
+                    };
+                    glBlendFunc(GL_ZERO, GL_ONE_MINUS_SRC_COLOR);
+                    lay(p.blush, ink->blushes);
+                    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_COLOR);
+                    if (!cutout)
+                        lay(p.eye, ink->eyes);
                     glBindFramebuffer(GL_FRAMEBUFFER, 0);
                     glDisable(GL_BLEND);
                     glEnable(GL_DEPTH_TEST);

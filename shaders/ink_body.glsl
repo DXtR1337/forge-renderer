@@ -39,8 +39,10 @@ void main() {
     brush = unpackHalf2x16(data[base + 13]);
     vec3 d = m * p[corner] + vec3(rowX.w, rowY.w, rowZ.w) - eye.xyz;
     way = -d;
-    gl_Position = vec4(dot(d, right.xyz) * 2. * eye.w / size.x, -dot(d, up.xyz) * 2. * eye.w / size.y, size.z,
-                       dot(d, ahead.xyz));
+    // Two sheets back to back in one plane: the one that looks at the lens hides the other.
+    float hair = dot(face, way) < 0. ? 1. - 2e-5 : 1.;
+    gl_Position = vec4(dot(d, right.xyz) * 2. * eye.w / size.x, -dot(d, up.xyz) * 2. * eye.w / size.y,
+                       size.z * hair, dot(d, ahead.xyz));
     gl_Position.xy += (aim.xy * 2. / size.xy - 1.) * gl_Position.w;
 }
 #else

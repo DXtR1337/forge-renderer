@@ -70,7 +70,7 @@ A record may ask for something Forge does not know. It then stops and lists the 
 ## Limits
 
 - Cast shadows between figures use one light. A figure with a light of its own takes none.
-- Paint that the recording engine adds by rules of its own is in the picture only if the record or its `.widoki` file stores it: `widoki`, the paint as single cameras saw it, or numbers under `malarz`. `widoki` are drawn, not traced.
+- Paint that the recording engine adds by rules of its own is in the picture only if the record or its `.widoki` file stores it: `widoki`, the paint as single cameras saw it, or numbers under `malarz`. `widoki` are drawn, not traced. Next to such a view, `oczy` are places on the head that glow and `rumien` places that blush: x, y, z, a radius and a strength. The glow comes out only where the camera sees the eye or paint named in `swieci`; a blush keeps to the skin.
 - Not read yet: sunlit halves of a figure (`drugie`) and storms. Drawn, small patches of paint (`uprosc`) stay.
 - A camera has 15 numbers. The last two move the picture to the right and up, in heights of it. Only a drawing can have such a frame.
 - The traced set stands as it does in the middle of the shot.

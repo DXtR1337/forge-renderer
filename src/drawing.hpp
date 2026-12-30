@@ -131,7 +131,7 @@ struct InkPen {
 struct InkEye {
     V at{}, color{};
     float radius = .01f, strength = 1, open = 1;
-    std::array<int, 5> materials{{-1, -1, -1, -1, -1}};
+    std::array<int, 12> materials{{-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1}};
 };
 struct InkMark {
     V rest{};     // place of the vertex on the body at rest
@@ -275,6 +275,7 @@ struct InkPose {
     std::vector<std::uint16_t> parts;
     std::vector<InkPen> pens;
     std::vector<InkEye> eyes;
+    std::vector<InkEye> blushes; // soft colour on skin: `color` is what it takes away, `materials` the skin
     PicturePtr sky; // the whole sky behind the frame, as square roots of its colours. None: the three below
     V zenith{}, middle{}, horizon{};
     float clouds = 0, time = 0;

@@ -64,6 +64,7 @@ using GLsync = struct SyncHandle*;
 #define GL_GREATER 0x0204
 #define GL_GEQUAL 0x0206
 #define GL_BLEND 0x0BE2
+#define GL_ZERO 0
 #define GL_ONE 1
 #define GL_ONE_MINUS_SRC_COLOR 0x0301
 #define GL_ONE_MINUS_SRC_ALPHA 0x0303

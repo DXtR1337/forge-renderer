@@ -1,15 +1,12 @@
 // SPDX-License-Identifier: MIT
-// Two things that hang on a body: strokes that were drawn on the skin, and the light around an eye.
+// Two things that hang on a body: strokes that were drawn on the skin, and the light around an eye
+// or around anything else that shines by itself, such as a lens.
 layout(binding = 0) uniform sampler2D seen;
 #ifdef EYE
 layout(location = 0) uniform vec4 iris;  // place, radius in metres
 layout(location = 1) uniform vec4 tint;  // colour, strength
 layout(location = 2) uniform float wide; // how open the eye is
-layout(location = 3) uniform int field0;
-layout(location = 4) uniform int field1;
-layout(location = 5) uniform int field2;
-layout(location = 6) uniform int field3;
-layout(location = 7) uniform int field4;
+layout(location = 3) uniform int fields[12]; // paint that lets this light out
 layout(binding = 1) uniform usampler2D painted;
 #ifdef VERTEX_PASS
 layout(location = 0) out vec2 at;
@@ -18,13 +15,22 @@ void main() {
     vec3 d = iris.xyz - eye.xyz;
     float z = dot(d, ahead.xyz), radius = iris.w / max(z, 1e-3) * eye.w;
     vec2 middle = vec2(dot(d, right.xyz), -dot(d, up.xyz)) / max(z, 1e-3) * eye.w;
+#ifdef BLUSH
+    strength = radius;
+    at = (vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2. - 1.) * 2.4;
+    gl_Position = z < .05 ? vec4(2., 2., 0., 1.) : vec4((aim.xy + middle + at * radius) * 2. / size.xy - 1., 0., 1.);
+    return;
+#endif
     int shown = 0;
     for (int i = 0; i < 49; ++i) {
         ivec2 p = ivec2(2. * (middle + (vec2(i % 7, i / 7) - 3.) * .33 * radius + aim.xy));
         if (any(lessThan(p, ivec2(0))) || any(greaterThanEqual(p, 2 * ivec2(size.xy))))
             continue;
         int f = int(texelFetch(painted, p, 0).r & 32767u);
-        shown += int(f > 0 && (f == field0 || f == field1 || f == field2 || f == field3 || f == field4));
+        bool lit = false;
+        for (int j = 0; j < 12; ++j)
+            lit = lit || f == fields[j];
+        shown += int(f > 0 && lit);
     }
     // The square holds a circle, and lids always hide a part of the iris.
     float part = float(shown) / 49. * 1.27 / (.3 * clamp(wide, .35, 1.));
@@ -38,7 +44,26 @@ void main() {
 layout(location = 0) in vec2 at;
 layout(location = 1) flat in float strength;
 layout(location = 0) out vec4 color;
+#ifdef BLUSH
+// Only skin takes it, with a soft border towards hair and lips. Here `strength` is the radius in pixels.
+void main() {
+    int skin = 0;
+    float apart = max(1., .0234 * strength);
+    for (int i = 0; i < 36; ++i) {
+        ivec2 p = ivec2(floor(2. * gl_FragCoord.xy + (vec2(i % 6, i / 6) - 2.5) * apart));
+        if (any(lessThan(p, ivec2(0))) || any(greaterThanEqual(p, 2 * ivec2(size.xy))))
+            continue;
+        int f = int(texelFetch(painted, p, 0).r & 32767u);
+        bool lit = false;
+        for (int j = 0; j < 4; ++j)
+            lit = lit || f == fields[j];
+        skin += int(f > 0 && lit);
+    }
+    color = vec4(tint.rgb * tint.w * exp(-at.x * at.x - at.y * at.y / .5184) * float(skin) / 36., 0.);
+}
+#else
 void main() { color = vec4(tint.rgb * strength * exp(-1.6 * dot(at, at)) * smoothstep(2.6, 2., length(at)), 0.); }
+#endif
 #endif
 #else
 struct Pen { vec4 a, b, more; }; // place and half width at both ends, then cover and slack

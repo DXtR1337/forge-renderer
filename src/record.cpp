@@ -1370,6 +1370,20 @@ class Record {
                     if (j.at("nazwa").text("nazwa") == "film")
                         looks.push_back(&j);
         for (const Json* look : looks) {
+            if (look->has("rumien"))
+                for (const auto& e : list(look->at("rumien"), "rumien")) {
+                    const auto& v = list(e, "rumien", 5);
+                    InkEye g;
+                    g.at = head(vec(e, "rumien"));
+                    g.radius = float(number(v[3], "rumien"));
+                    g.strength = float(number(v[4], "rumien"));
+                    g.color = {-.02f, .34f, .36f};
+                    size_t n = 0;
+                    for (auto name : {"skora", "zarost", "poblask", "piegi"})
+                        if (a.field(name) >= 0)
+                            g.materials[n++] = t.base + a.field(name);
+                    ink.blushes.push_back(g);
+                }
             if (look->has("oczy") && info.has("blask") && info.at("blask").type != Json::Null)
                 for (const auto& e : list(look->at("oczy"), "oczy")) {
                     const auto& v = list(e, "oczy", 5);
@@ -1379,9 +1393,17 @@ class Record {
                     g.open = float(number(v[4], "oczy"));
                     g.color = color(info.at("blask"), "blask");
                     g.strength = real(ob, "blask", 1);
-                    int n = 0;
+                    size_t n = 0;
+                    const auto lets = [&](const string& name) {
+                        const int f = a.field(name) < 0 ? -1 : t.base + a.field(name);
+                        if (f >= 0 && n < g.materials.size() &&
+                            std::find(g.materials.begin(), g.materials.end(), f) == g.materials.end())
+                            g.materials[n++] = f;
+                    };
                     for (auto name : {"teczowka", "teczowka2", "zrenica", "blik", "bialko"})
-                        g.materials[size_t(n++)] = a.field(name) < 0 ? -1 : t.base + a.field(name);
+                        lets(name);
+                    for (const auto& name : list(info.at("swieci"), "swieci"))
+                        lets(name.text("swieci"));
                     ink.eyes.push_back(g);
                 }
         }

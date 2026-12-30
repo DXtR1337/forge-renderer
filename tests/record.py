@@ -213,6 +213,25 @@ class Record(unittest.TestCase):
         save(dict(digest, json="0" * 64))
         self.assertIn("another recording", self.render(shot, 41, status=1))
 
+    def test_a_blush_lies_on_skin(self):
+        cheek = (.05, -.15, 1.19)
+
+        def shot(name, *places):
+            def change(j):
+                ob = next(o for o in j["chwile"][20]["ob"] if o["id"] == "lamplighter")
+                self.head = ob["glowa"]
+                ob["twarz"][ob["twarz_film"]]["rumien"] = places
+            return self.render(self.variant(name, change), 40)
+        pale, warm = shot("pale"), shot("warm", [*cheek, .03, .9])
+        h = self.head
+        spot = self.project([record.dot(cheek, h[4 * i:4 * i + 3]) + h[4 * i + 3] for i in range(3)])
+        (r, g, b), (r1, g1, b1) = self.pixel(pale, *spot), self.pixel(warm, *spot)
+        self.assertLess(g1, .9 * g)
+        self.assertLess(b1, .9 * b)
+        self.assertLess(abs(r1 - r), 9)
+        coat = self.project((.06, -.13, .78))
+        self.assertEqual(self.pixel(warm, *coat), self.pixel(pale, *coat))
+
     def test_short_strokes_are_dropped(self):
         def least(value):
             return lambda j: [scene.update(min_kreska=value) for scene in j["sceny"]]
@@ -448,6 +467,20 @@ class Record(unittest.TestCase):
         record.struct.pack_into("<f", block, at + 4 * 21, 3)
         shot.with_suffix(".bin").write_bytes(block)
         self.assertIn("shades that are not there", self.render(shot, 40, status=1))
+
+    def test_a_sheet_that_looks_away_loses_a_tie(self):
+        plain = ("--ink", "grain=0,boil=0,bloom=0,vignette=0")
+        shot = self.room("back to back", ("box", "light"))
+        info, block = json.loads(shot.read_text("utf-8")), shot.with_suffix(".bin").read_bytes()
+        at, _, (count, words) = info["spis"]["box"]
+        one = [block[at + 4 * words * i:at + 4 * words * (i + 1)] for i in range(count)]
+        # The same box once more, green and turned inside out, drawn after the red one and then before it.
+        green = [t[:12] + t[24:36] + t[12:24] + t[36:48] + bytes((24, 200, 40, 0)) + t[52:] for t in one]
+        for order, faces in (("after", one + green), ("before", green + one)):
+            both = self.room("back to back " + order, ("box", "light"))
+            self.numbers(both, box=("uint32", [2 * count, words], b"".join(faces)))
+            seen = self.pixel(self.render(both, 40, *plain), *self.project((.50, -.50, .86)))
+            self.assertGreater(seen[0], 2 * max(seen[1:]), "the red side looks at the lens, " + order)
 
     def test_a_lamp_above_the_table(self):
         plain = ("--ink", "grain=0,boil=0,bloom=0,vignette=0")

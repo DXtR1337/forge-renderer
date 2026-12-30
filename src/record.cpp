@@ -2041,7 +2041,7 @@ class Record {
         const string op = work.at("op").text("op");
         if (op == "bryly" || op == "swiatla" || op == "lampa" || op == "snop_w" || op == "nakladka" ||
             op == "odbicie" || op == "swieci_karty" || op == "blask" || op == "niebo" || op == "szyba" ||
-            op == "lustro")
+            op == "lustro" || op == "pas")
             return true;
         const Json& p = work.at("param");
         if (op == "cienie" || op == "rzutnik") // with the map of what the lamp sees
@@ -2402,6 +2402,15 @@ class Record {
             for (size_t i = 0; i < 6; ++i)
                 room.walls[i] = float(number(list(p.at("wnetrze"), "wnetrze", 6)[i], "wnetrze"));
         }
+        if (p.has("ulica") && p.at("ulica").type == Json::List) {
+            const auto& u = list(p.at("ulica"), "ulica", 6);
+            room.alley = true;
+            for (size_t i = 0; i < 3; ++i)
+                room.open[i] = float(number(u[i], "ulica"));
+            if (room.open[1] - room.open[0] < 1e-3f)
+                throw runtime_error("An alley has to end before its street starts");
+            room.street = triple(p.at("ulica"), "ulica", 3);
+        }
         if (p.has("mgla") && p.at("mgla").type == Json::List) {
             const auto& m = list(p.at("mgla"), "mgla", 5);
             room.mist = {float(number(m[0], "mgla")), float(number(m[1], "mgla")),
@@ -2477,6 +2486,20 @@ class Record {
                 w.blur = real(p, "r");
                 w.color = vec(p.at("jasno"), "jasno");
                 w.end = vec(p.at("ciemno"), "ciemno");
+                ink.washes.push_back(w);
+            } else if (op == "pas" && o.drawn) {
+                const Json& p = j.at("param");
+                InkWash w;
+                w.kind = InkWash::Band;
+                w.early = true;
+                w.beyond = unit(vec(p.at("n"), "n"));
+                w.from = dot(w.beyond, vec(p.at("P"), "P"));
+                w.color = vec(p.at("jasno"), "jasno");
+                w.end = vec(p.at("ciemno"), "ciemno");
+                w.blur = std::max(1e-4f, real(p, "miek"));
+                w.amount = real(p, "ramie");
+                for (size_t i = 0; i < 6; ++i)
+                    w.box[i] = float(number(list(p.at("gdzie"), "gdzie", 6)[i], "gdzie"));
                 ink.washes.push_back(w);
             } else if (op == "bryly" && o.drawn) {
                 bodiesOf(j.at("param"), ink);

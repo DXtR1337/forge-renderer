@@ -205,6 +205,8 @@ layout(location = 5) uniform vec4 glows;    // from this brightness and height o
 layout(location = 6) uniform vec4 veil;     // colour and metres of the fog on bodies alone
 layout(location = 7) uniform vec4 more;     // metres without that fog, grain, how much of a ghost shows
 layout(location = 8) uniform vec2 turned;   // 1 when the set stands upside down below this height
+layout(location = 9) uniform vec4 open_;    // see InkRoom::open, 1 for an alley
+layout(location = 10) uniform vec3 street;
 // Back from the reflection to the place itself.
 vec3 upright(vec3 w) { return turned.y > 0. ? vec3(w.xy, 2. * turned.x - w.z) : w; }
 vec3 bend(vec3 c, float from) {
@@ -281,8 +283,13 @@ bool indoors(vec3 w) {
 vec3 lit(vec3 paint, vec3 w, vec3 light_, float own, float away) {
     vec3 c = paint;
     if (glows.w > .5) {
+        light_ = mix(light_, max(light_, vec3(1.)), own);
+        if (open_.w > .5) {
+            float near_ = w.x > open_.z ? clamp((open_.y - w.x) / (open_.y - open_.x), 0., 1.) : 0.;
+            light_ = mix(mix(street, vec3(1.), near_), light_, near_);
+        }
         if (indoors(w))
-            c *= mix(light_, max(light_, vec3(1.)), own);
+            c *= light_;
         c = bend(c, wallHigh.w);
     }
     if (fog.w > 0.)
@@ -370,7 +377,8 @@ void main() {
         vec3 w = upright(placeAt(vec2(p) + .5, far_)), c = card.rgb / max(card.a, 1e-4);
         float own = glows.x > 0. && abs(w.z) > glows.y ? clamp((max(c.r, max(c.g, c.b)) - glows.x) / .12, 0., 1.) : 0.;
         back = lit(c, w, light(w, vec3(0., 0., 1.), unused), own, size.z / far_) * card.a;
-    }
+    } else if (more.z == 0. && glows.w > .5)
+        back = bend(back, wallHigh.w); // the sky
     vec3 sum = vec3(0.);
     float count = 0., near_ = 0.;
     if (pen.w > .5) {

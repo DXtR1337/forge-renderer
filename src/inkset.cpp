@@ -429,7 +429,7 @@ void PaintedSet::hang(const InkCard& c, const InkPose& pose, int layer) {
     place(5, c.tint, c.cover);
     glUniform1f(6, c.slack);
     glUniform1i(7, layer);
-    place(8, pose.mist, pose.mistDensity);
+    place(8, pose.mist, c.late ? 0.f : pose.mistDensity); // the air is painted before the cards on top
     glUniform1f(9, pose.mistFrom);
     glDepthMask(0);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
@@ -616,6 +616,24 @@ void PaintedSet::reflect(const InkPose& pose, const Stage& stage, float unit, co
             hang(c, pose, 12);
         glDisable(GL_DEPTH_TEST);
         ready();
+        // On lacquer the glow of a lamp is paint like the rest: the light falls on it, and an empty sky has
+        // none.
+        const bool lacquer = !q.sheens.empty() && q.sheens[0].varnish;
+        auto shine = [&] {
+            glBindFramebuffer(GL_FRAMEBUFFER, targets[4]);
+            glViewport(0, 0, mirror.w, mirror.h);
+            glEnable(GL_BLEND);
+            glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_COLOR);
+            halo.use();
+            glUniform1f(2, lacquer ? 1.f : 0.f);
+            mirrorDepth.unit(0);
+            for (const auto& l : q.halos)
+                glow(l);
+            glUniform1f(2, 0);
+            ready();
+        };
+        if (lacquer)
+            shine();
         InkBodies below;
         for (const auto& b : pose.bodies)
             if (q.bodies && b.ghost <= 0) {
@@ -630,16 +648,8 @@ void PaintedSet::reflect(const InkPose& pose, const Stage& stage, float unit, co
         bodies.draw(q.room, own, targets[3], mirror, mirrorDepth, streak, &q.level);
         if (own && q.glow > 0)
             radiate(mirror, streak, 4, q.glow, unit);
-        if (!q.halos.empty()) {
-            glBindFramebuffer(GL_FRAMEBUFFER, targets[4]);
-            glViewport(0, 0, mirror.w, mirror.h);
-            glEnable(GL_BLEND);
-            glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_COLOR);
-            halo.use();
-            mirrorDepth.unit(0);
-            for (const auto& l : q.halos)
-                glow(l);
-        }
+        if (!lacquer)
+            shine();
         glDisable(GL_BLEND);
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         glBindBufferBase(GL_UNIFORM_BUFFER, 0, frame.id);
@@ -687,6 +697,57 @@ void PaintedSet::reflect(const InkPose& pose, const Stage& stage, float unit, co
         }
     }
     check("reflections of a set");
+}
+void PaintedSet::change(const InkPose& pose, const Stage& stage, float unit, bool early) {
+    const V eye = stage.rows[0].xyz, ahead = stage.rows[3].xyz;
+    for (const auto& c : pose.washes) {
+        if (c.early != early)
+            continue;
+        if (c.kind == InkWash::Dim)
+            blur(c.blur * unit);
+        InkWash at = c;
+        if (c.kind == InkWash::Spot) {
+            const V d = c.beyond - eye;
+            const float z = dot(d, ahead), focal = stage.rows[0].w * float(w) / 36.f;
+            if (z < .05f)
+                continue;
+            at.x = float(w) / 2 + dot(d, stage.rows[1].xyz) / z * focal;
+            at.y = float(h) / 2 - dot(d, stage.rows[2].xyz) / z * focal;
+            at.blur = c.blur * focal / z;
+        }
+        if (c.kind == InkWash::Beam) {
+            const V a = c.beyond - eye, b = c.end - eye;
+            if (std::min(dot(a, ahead), dot(b, ahead)) < .4f)
+                continue;
+        }
+        wash.use();
+        if (c.kind == InkWash::Cast) {
+            throwOn(c.cast);
+            cast[0].unit(2);
+            cast[1].unit(3);
+        }
+        glUniform1i(0, c.kind == InkWash::Dim    ? 2
+                       : c.kind == InkWash::Calm ? 3
+                       : c.kind == InkWash::Spot ? 4
+                       : c.kind == InkWash::Beam ? 5
+                       : c.kind == InkWash::Lamp ? 8
+                       : c.kind == InkWash::Band ? 10
+                       : c.cast->away.empty()    ? 7
+                                                 : 6);
+        if (c.kind == InkWash::Band) {
+            place(5, {c.box[0], c.box[2], c.box[4]}, 0);
+            place(6, {c.box[1], c.box[3], c.box[5]}, 0);
+        }
+        place(4, c.end);
+        place(1, c.color, c.amount);
+        glUniform4f(2, at.x, at.y, at.blur, 0);
+        place(3, c.beyond, c.from);
+        behind.unit(0);
+        depth.unit(1);
+        spare.image(0);
+        dispatch(w, h);
+        swap();
+    }
 }
 void PaintedSet::draw(const InkPose& pose, const Stage& stage, const Texture& seen, float unit,
                       const Buffer& frame, const Buffer& half, bool again) {
@@ -836,6 +897,7 @@ void PaintedSet::draw(const InkPose& pose, const Stage& stage, const Texture& se
             bodies.trace(*own, stage, depth);
         bodies.draw(pose.room, own, targets[0], behind, depth, spare);
         bodies.before(0, before, behind, depth, seen, figures[0]);
+        change(pose, stage, unit, true);
         if (!pose.mirrors.empty()) {
             reflect(pose, stage, unit, frame, half);
             bodies.begin(0, pose.room, !pose.bodies.empty());
@@ -858,47 +920,7 @@ void PaintedSet::draw(const InkPose& pose, const Stage& stage, const Texture& se
     glMemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT | GL_FRAMEBUFFER_BARRIER_BIT);
     if (!pose.wet.floors.empty())
         soak(pose, stage, unit);
-    for (const auto& c : pose.washes) {
-        if (c.kind == InkWash::Dim)
-            blur(c.blur * unit);
-        InkWash at = c;
-        if (c.kind == InkWash::Spot) {
-            const V d = c.beyond - eye;
-            const float z = dot(d, ahead), focal = stage.rows[0].w * float(w) / 36.f;
-            if (z < .05f)
-                continue;
-            at.x = float(w) / 2 + dot(d, stage.rows[1].xyz) / z * focal;
-            at.y = float(h) / 2 - dot(d, stage.rows[2].xyz) / z * focal;
-            at.blur = c.blur * focal / z;
-        }
-        if (c.kind == InkWash::Beam) {
-            const V a = c.beyond - eye, b = c.end - eye;
-            if (std::min(dot(a, ahead), dot(b, ahead)) < .4f)
-                continue;
-        }
-        wash.use();
-        if (c.kind == InkWash::Cast) {
-            throwOn(c.cast);
-            cast[0].unit(2);
-            cast[1].unit(3);
-        }
-        glUniform1i(0, c.kind == InkWash::Dim    ? 2
-                       : c.kind == InkWash::Calm ? 3
-                       : c.kind == InkWash::Spot ? 4
-                       : c.kind == InkWash::Beam ? 5
-                       : c.kind == InkWash::Lamp ? 8
-                       : c.cast->away.empty()    ? 7
-                                                 : 6);
-        place(4, c.end);
-        place(1, c.color, c.amount);
-        glUniform4f(2, at.x, at.y, at.blur, 0);
-        place(3, c.beyond, c.from);
-        behind.unit(0);
-        depth.unit(1);
-        spare.image(0);
-        dispatch(w, h);
-        swap();
-    }
+    change(pose, stage, unit, false);
     for (size_t i = 0; i < pose.layers.size(); ++i)
         if (pose.layers[i].mirror)
             mirrored(*pose.layers[i].mirror, i);

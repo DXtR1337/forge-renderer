@@ -59,6 +59,7 @@ void main() {
 #elif defined(HALO)
 layout(location = 0) uniform vec4 lamp; // place, radius in metres
 layout(location = 1) uniform vec4 tint; // colour, strength
+layout(location = 2) uniform float solid; // 1 when only what stands there can glow
 layout(binding = 0) uniform sampler2D depth;
 #ifdef VERTEX_PASS
 layout(location = 0) out vec2 at;
@@ -85,7 +86,7 @@ layout(location = 1) flat in float open;
 layout(location = 0) out vec4 color;
 void main() {
     float d = dot(at, at);
-    if (d > 2.56)
+    if (d > 2.56 || (solid > .5 && texelFetch(depth, ivec2(gl_FragCoord.xy), 0).r <= 0.))
         discard;
     color = vec4(tint.rgb * open * (exp(-d * 2.2) * .62 + exp(-d * 14.) * .38) * min(1., (2.56 - d) * .8), 0.);
 }

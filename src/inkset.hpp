@@ -52,6 +52,7 @@ class PaintedSet {
     void blur(float sigma);
     void swap();
     void soak(const InkPose& pose, const Stage& stage, float unit);
+    void change(const InkPose& pose, const Stage& stage, float unit, bool early); // the washes
     void hang(const InkCard& c, const InkPose& pose, int layer);
     void glow(const InkHalo& l);
     gl::Texture& kept(size_t number);

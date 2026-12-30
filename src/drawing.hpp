@@ -57,7 +57,7 @@ struct InkCast {
     V dark{1, 1, 1}, light{1, 1, 1}; // factors where the cover is 0 and 1
 };
 struct InkWash {
-    enum Kind { Dim, Calm, Spot, Beam, Cast, Lamp } kind = Dim;
+    enum Kind { Dim, Calm, Spot, Beam, Cast, Lamp, Band } kind = Dim;
     V color{1, 1, 1};
     float amount = 0, blur = 0, x = .5f, y = .5f; // blur in pixels at 1080 lines, x and y in frame widths
     V beyond{};                                   // Calm: only where dot(place, beyond) > from
@@ -65,6 +65,10 @@ struct InkWash {
     float from = -1;
     V end{}; // Beam: light in the air from `beyond` to here, x and y are its radii in metres
              // Lamp: `end` far away and `color` close to `beyond`, `blur` metres wide
+             // Band: factors `color` where dot(place, beyond) > from and `end` elsewhere, `blur` metres of
+             // passage, only inside of `box`; paint brighter than `amount` bends towards white everywhere
+    std::array<float, 6> box{};
+    bool early = false; // before a floor shows the set
     std::shared_ptr<const InkCast> cast;
 };
 // A body of the set. Fourteen numbers of four bytes for each triangle: three places, three normals folded
@@ -103,7 +107,12 @@ struct InkRoom {
     std::vector<std::array<float, 4>> shades;
     V ambient{};
     bool lit = false, walled = false;
-    std::array<float, 6> walls{};        // what lies outside keeps its own light
+    std::array<float, 6> walls{}; // what lies outside keeps its own light
+    // An alley along x that opens to a street: up to the first of these the lamps reach everything, from the
+    // second on, and before the third, the paint only takes the factor `street`.
+    bool alley = false;
+    std::array<float, 3> open{};
+    V street{1, 1, 1};
     float shoulder = .72f;               // from this brightness on paint bends towards white
     float shineFrom = 0, shineAbove = 0; // cards brighter than this and higher than that shine by themselves
     V mist{};

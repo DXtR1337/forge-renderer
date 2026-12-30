@@ -394,6 +394,31 @@ class Record(unittest.TestCase):
         self.assertGreater(red[2][0], red[0][0] + 60)
         self.assertLess(abs(red[2][1] - red[0][1]), 6, "outside of the map the table is dry")
 
+    def test_an_alley_opens_to_a_street(self):
+        plain = ("--ink", "grain=0,boil=0,bloom=0,vignette=0")
+
+        def seen(name, street=None, *bands):
+            shot = self.room(name, ("light",))
+            info = json.loads(shot.read_text("utf-8"))
+            if street:
+                next(w for w in info["prace"] if w["op"] == "swiatla")["param"]["ulica"] = street
+            for band in bands:
+                info["prace"].append(dict(faza="tlo", op="pas", param=band))
+                info["listy"][0].append(len(info["prace"]) - 1)
+            shot.write_text(json.dumps(info), "utf-8")
+            picture = self.render(shot, 40, *plain)
+            return [self.pixel(picture, *self.project((x, -.45, .8))) for x in (-.5, .7)]
+        near, far = seen("lamplight")
+        alley, street = seen("street", [.0, .4, -5, .1, .1, .9])
+        self.assertEqual(near, alley, "the lamps keep the alley")
+        self.assertGreater(street[2], 3 * max(street[:2]), "and the street has a colour of its own")
+        band = dict(P=[.1, 0, 0], n=[1, 0, 0], jasno=[1, 1, 1], ciemno=[.2, .2, .2], miek=.01, ramie=.99,
+                    gdzie=[-5, 5, -5, 5, .7, .9])
+        left, right = seen("band", None, band)
+        self.assertLess(max(left), .6 * max(near), "a band of light ends here")
+        self.assertLess(max(abs(a - b) for a, b in zip(far, right)), 3)
+        self.assertEqual([near, far], seen("band above", None, dict(band, gdzie=[-5, 5, -5, 5, 2, 3])))
+
     def test_a_lamp_must_not_ask_for_missing_shades(self):
         shot = self.room("shades", ("box", "light"))
         at = json.loads(shot.read_text("utf-8"))["spis"]["lamps"][0]

@@ -5,14 +5,18 @@ layout(binding = 0) uniform sampler2D source;
 layout(binding = 1) uniform sampler2D depth;
 layout(rgba16f, binding = 0) writeonly uniform image2D dest;
 layout(location = 0) uniform int kind;  // 0 blur rows, 1 blur columns, 2 dim, 3 calm the reds, 4 a spot of light or dark, 5 a beam in the air,
-                                       // 6 a shadow, 7 light through a picture, 8 a lamp, 9 a mirror
+                                       // 6 a shadow, 7 light through a picture, 8 a lamp, 9 a mirror, 10 a band of light
 layout(location = 1) uniform vec4 tint; // colour, amount
 layout(location = 2) uniform vec4 at;   // sigma in pixels, the centre in frame widths, or that and a radius in pixels
 layout(location = 3) uniform vec4 plane; // only what lies beyond it, or where a beam starts
 layout(location = 4) uniform vec3 end;   // where it ends; `at` has its radii in metres
-layout(location = 5) uniform vec4 lens[6]; // see InkCast: eye and scale; right, up, ahead with middle and reach; corner, whole; grows, nearest, fades, level
+layout(location = 5) uniform vec4 lens[6]; // two corners of the box of a band; for a map see InkCast: eye and scale; right, up, ahead with middle and reach; corner, whole; grows, nearest, fades, level
 layout(binding = 2) uniform sampler2D cover;
 layout(binding = 3) uniform sampler2D far_;
+vec3 bend(vec3 c, float from) { // bright paint comes close to white and keeps its hue
+    float m = max(c.r, max(c.g, c.b));
+    return m > from ? c * (from + (1. - from) * (1. - exp((from - m) / (1. - from)))) / m : c;
+}
 vec3 placeOf(ivec2 p, float d) {
     vec2 q = (vec2(p) + .5 - .5 * size.xy) / eye.w;
     return eye.xyz + (ahead.xyz + right.xyz * q.x - up.xyz * q.y) * size.z / d;
@@ -41,9 +45,7 @@ void main() {
         float d = dot(q, q), wide = exp(-1.25 * d), near_ = exp(-3.6 * d);
         if (tint.w > 0.) {
             c = 1. - (1. - clamp(c * (1. + 1.7 * tint.w * wide), 0., 1.)) * (1. - tint.rgb * .55 * tint.w * near_);
-            float m = max(c.r, max(c.g, c.b)); // bright paint comes close to white and keeps its hue
-            if (m > .78)
-                c *= (.78 + .22 * (1. - exp((.78 - m) / .22))) / m;
+            c = bend(c, .78);
         } else
             c *= 1. + .8 * max(-1., tint.w) * wide;
     } else if (kind == 5) {
@@ -86,9 +88,8 @@ void main() {
                 share *= clamp((lens[5].z - away) / (.25 * lens[5].z), 0., 1.);
             if (away >= lens[5].y && (lens[5].w <= 0. || abs(dot(w, vec3(0., 0., 1.)) + lens[0].z - lens[5].w) < .02)) {
                 c *= mix(end, tint.rgb, share);
-                float top = max(c.r, max(c.g, c.b));
-                if (lens[5].w > 0. && top > .78)
-                    c *= (.78 + .22 * (1. - exp((.78 - top) / .22))) / top;
+                if (lens[5].w > 0.)
+                    c = bend(c, .78);
             }
         }
     } else if (kind == 9) { // `far_` is what the camera behind the glass saw, `lens` where the glass faces
@@ -106,6 +107,14 @@ void main() {
             m = 1. / (1. + 2.2 * q + 2.8 * q * q);
         }
         c *= mix(end, tint.rgb, m);
+    } else if (kind == 10) {
+        float d = texelFetch(depth, p, 0).r;
+        vec3 w = placeOf(p, max(d, 1e-9));
+        if (d > 0. && all(greaterThan(w, lens[0].xyz)) && all(lessThan(w, lens[1].xyz))) {
+            float m = clamp((dot(w, plane.xyz) - plane.w) / (2. * at.z) + .5, 0., 1.);
+            c *= mix(end, tint.rgb, m * m * (3. - 2. * m));
+        }
+        c = bend(c, tint.w);
     } else {
         vec2 q = (vec2(p) + .5 - .5 * size.xy) / eye.w;
         float d = texelFetch(depth, p, 0).r;

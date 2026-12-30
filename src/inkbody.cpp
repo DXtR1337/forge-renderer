@@ -230,6 +230,8 @@ void SetBodies::draw(const InkRoom& room, const InkBodies* bodies, unsigned fram
         glUniform4f(7, bodies ? bodies->mistFrom : 0, bodies ? bodies->grain : 0, bodies ? bodies->ghost : 0,
                     0);
         glUniform2f(8, level ? *level : 0, level ? 1.f : 0.f);
+        place(9, {room.open[0], room.open[1], room.open[2]}, room.alley ? 1.f : 0.f);
+        glUniform3f(10, room.street.x, room.street.y, room.street.z);
         glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 11, lamps_.id);
         glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 12, shades_.id);
     };

@@ -33,7 +33,8 @@ A set may be more than paintings. These works stand in the list of a frame, in t
 | `op` | What it brings |
 |---|---|
 | `bryly` | Bodies: boxes, seats, pipes, people in the last row. Each names a table of triangles that carry their own paint and stroke, and a matrix. They take three calm tones, and with `duch` the set shows through them. |
-| `swiatla` | Lamps that light paintings and bodies alike. A lamp has a place, a reach, a colour, sometimes a cone and a box it does not leave. Posts, an opening in a wall or the windows of a passing train can stand in its way. |
+| `swiatla` | Lamps that light paintings and bodies alike. A lamp has a place, a reach, a colour, sometimes a cone and a box it does not leave. Posts, an opening in a wall or the windows of a passing train can stand in its way. With `ulica` the set is an alley along x: up to the first of these the lamps reach everything, from the second on, and before the third, the paint only takes the colour that follows. |
+| `pas` | The edge of low sunlight: a plane through `P`. What lies on the side of `n` takes the factor `jasno`, the rest `ciemno`, with `miek` metres between them, inside of the box `gdzie`. A wet floor shows it. |
 | `lampa`, `snop_w`, `blask` | A halo in the mist, a beam, and the glow around bodies that shine. |
 | `odbicie` | A floor, or the top of a table, that shows the lit set upside down. A map in `mapy` says where it is wet, a layer says how strong the picture is and how far it is drawn out. Figures are not in it. |
 | `niebo` | A finished sky, instead of three colours and clouds. |

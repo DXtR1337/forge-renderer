@@ -129,7 +129,7 @@ void PaintedSet::mirrored(const InkReflection& m, size_t number) {
     glUniform4f(2, m.box[0], m.box[1], m.box[2], m.box[3]);
     place(3, m.at, m.slack);
     place(4, m.along);
-    place(5, m.out, 0);
+    place(5, m.out, m.dims);
     behind.unit(0);
     depth.unit(1);
     kept(number).unit(3);

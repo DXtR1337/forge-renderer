@@ -663,6 +663,7 @@ class Record {
             g->tint = vec(p.at("barwa"), "barwa");
             g->share = real(p, "ile");
             g->slack = real(p, "luz");
+            g->dims = p.has("szyba") ? std::clamp(real(p, "szyba"), 0.f, 1.f) : -1.f;
             const auto cover = shot.get<u8>(p.at("maska").text("maska"), {-1, -1});
             if (cover.shape[0] < 2 || cover.shape[1] < 2 || cover.shape[0] > 4096 || cover.shape[1] > 4096 ||
                 !(g->box[1] > g->box[0] && g->box[3] > g->box[2]))

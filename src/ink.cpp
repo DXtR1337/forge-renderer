@@ -824,6 +824,8 @@ void renderInk(World& world, const Options& o, const Submit& submit) {
             if (part < layers && !ink->layers[part].pose)
                 continue;
             const bool mirror = part < layers && ink->layers[part].mirror, cutout = part < layers && !mirror;
+            const bool alone =
+                cutout || (mirror && ink->layers[part].mirror->dims >= 0); // figures without a set
             const Pose& pose = part < layers ? *ink->layers[part].pose : whole;
             const Stage& s = mirror ? pose.stage : whole.stage;
             validateStage(s);
@@ -984,7 +986,7 @@ void renderInk(World& world, const Options& o, const Submit& submit) {
                 glBindFramebuffer(GL_FRAMEBUFFER, 0);
                 glMemoryBarrier(GL_FRAMEBUFFER_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT);
                 if (ink) {
-                    if (!cutout)
+                    if (!alone)
                         painter->set.draw(*ink, s, seen, unitLine, frameBuffer, halfFrame,
                                           std::exchange(set, true));
                     glDisable(GL_DEPTH_TEST);
@@ -1152,7 +1154,7 @@ void renderInk(World& world, const Options& o, const Submit& submit) {
                 tones[0].unit(4);
                 drawn.image(0);
                 if (ink) {
-                    glUniform1i(0, cutout);
+                    glUniform1i(0, alone);
                     painter->painted.unit(5);
                     painter->set.behind.unit(6);
                     painter->set.before.unit(7);

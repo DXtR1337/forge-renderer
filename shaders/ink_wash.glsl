@@ -93,12 +93,23 @@ void main() {
             }
         }
     } else if (kind == 9) { // `far_` is what the camera behind the glass saw, `lens` where the glass faces
-        float d = texelFetch(depth, p, 0).r;
-        vec3 w = placeOf(p, max(d, 1e-9)) - plane.xyz;
+        float d = texelFetch(depth, p, 0).r, near_ = d;
+        bool pane = lens[0].w >= 0., here;
+        if (pane) { // the glass itself left no depth, what stands behind it did
+            vec3 way = placeOf(p, size.z) - eye.xyz;
+            float z = dot(plane.xyz - eye.xyz, lens[0].xyz) / dot(way, lens[0].xyz);
+            here = z > size.z && size.z / max(d, 1e-9) > z - plane.w;
+            near_ = size.z / z;
+        }
+        vec3 w = placeOf(p, max(near_, 1e-9)) - plane.xyz;
+        if (!pane)
+            here = d > 0. && abs(dot(w, lens[0].xyz)) < plane.w;
         vec2 q = vec2(dot(w, end) - at.x, at.w - w.z) / vec2(at.y - at.x, at.w - at.z);
-        if (d > 0. && abs(dot(w, lens[0].xyz)) < plane.w && all(greaterThan(q, vec2(0.))) && all(lessThan(q, vec2(1.))))
-            c = mix(c, texelFetch(far_, ivec2(extent.x - 1 - p.x, p.y), 0).rgb * tint.rgb,
-                    textureLod(cover, q, 0.).r * tint.w);
+        if (here && all(greaterThan(q, vec2(0.))) && all(lessThan(q, vec2(1.)))) {
+            vec4 seen_ = texelFetch(far_, ivec2(extent.x - 1 - p.x, p.y), 0);
+            float share = textureLod(cover, q, 0.).r * tint.w;
+            c = c * (1. - share * (pane ? seen_.a * lens[0].w : 1.)) + seen_.rgb * tint.rgb * share;
+        }
     } else if (kind == 8) {
         float d = texelFetch(depth, p, 0).r, m = 0.;
         if (d > 0.) {

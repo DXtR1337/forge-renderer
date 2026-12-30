@@ -223,6 +223,9 @@ struct InkReflection {
     PicturePtr cover;           // red, the first row on top
     V tint{1, 1, 1};
     float share = 1, slack = .035f; // what lies this close to the glass is the glass
+    // From 0 up this is a window: figures alone show in it, over what stands behind the pane, and take this
+    // share of that away.
+    float dims = -1;
 };
 struct InkLayer {
     std::shared_ptr<const Pose> pose;

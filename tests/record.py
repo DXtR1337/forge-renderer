@@ -491,7 +491,7 @@ class Record(unittest.TestCase):
             j["kulisy"].append(dict(next(c for c in j["kulisy"] if c["id"] == "wall"), O=[0, wall, .5]))
             j["miejsca"][0]["strony"][0]["kulisy"].append(len(j["kulisy"]) - 1)
 
-        def hall(name, cover, frame=0, nested=False):
+        def hall(name, cover, frame=0, nested=False, at=wall, **window):
             def change(j):
                 place = json.loads(json.dumps(j["miejsca"][0]))
                 side = place["strony"][0]
@@ -499,8 +499,8 @@ class Record(unittest.TestCase):
                 j["miejsca"].append(place)
                 high(j)
                 j["prace"].append(dict(faza="napost", op="lustro", param=dict(
-                    tor="h.glass", klatka=frame, P=[0, wall, 0], n=[0, -1, 0], U=[1, 0, 0], B=[-2, 2, 0, 2.5],
-                    maska="cover", barwa=[1, 1, 1], ile=1, luz=.03)))
+                    tor="h.glass", klatka=frame, P=[0, at, 0], n=[0, -1, 0], U=[1, 0, 0], B=[-2, 2, 0, 2.5],
+                    maska="cover", barwa=[1, 1, 1], ile=1, luz=.03, **window)))
                 j["listy"].append([*j["listy"][0], len(j["prace"]) - 1])
                 h, frames = j["tory"]["h"], len(j["tory"]["h"]["klatki"])
                 j["tory"]["h.glass"] = dict(h, klatki=[40], chwila=[h["chwila"][40]], kamera="behind", scena=[0],
@@ -510,9 +510,9 @@ class Record(unittest.TestCase):
             info = json.loads(shot.read_text("utf-8"))
             change(info)
             shot.write_text(json.dumps(info), "utf-8")
-            at = info["spis"]["camera"][0] + 60 * 40
-            c = record.struct.unpack_from("<15f", shot.with_suffix(".bin").read_bytes(), at)
-            behind = (c[0], 2 * wall - c[1], c[2], -c[3], c[4], -c[5], c[6], -c[7], c[8], c[9], -c[10], c[11], *c[12:])
+            place = info["spis"]["camera"][0] + 60 * 40
+            c = record.struct.unpack_from("<15f", shot.with_suffix(".bin").read_bytes(), place)
+            behind = (c[0], 2 * at - c[1], c[2], -c[3], c[4], -c[5], c[6], -c[7], c[8], c[9], -c[10], c[11], *c[12:])
             self.numbers(shot, behind=("float32", [1, 15], record.struct.pack("<15f", *behind)),
                          cover=("uint8", [4, 4], bytes([cover] * 16)))
             return shot
@@ -530,6 +530,16 @@ class Record(unittest.TestCase):
         front = self.project((.50, -.50, .86))
         self.assertEqual(self.pixel(seen, *front), self.pixel(bare, *front), "what stands before the glass stays")
         self.assertIn("klatka", self.render(hall("glass-late", 255, 1), 40, status=1))
+        # A window has no wall behind its glass: that picture stays, and only her figure shows over it.
+        window, solid = (self.render(hall(f"window-{n}", 255, at=wall - .3, szyba=n), 40, *plain) for n in (0, 1))
+        self.assertEqual(self.pixel(window, *back), self.pixel(bare, *back), "the box is no figure")
+        self.assertEqual(self.pixel(window, *front), self.pixel(bare, *front), "what stands before the window stays")
+        new = [i for i in range(0, len(bare), 4) if window[i:i + 3] != bare[i:i + 3]]
+        self.assertGreater(len(new), W * H // 200, "her back shows in the window")
+        self.assertLess(len(new), W * H // 3, "the rest of the window is clear")
+        light = [sum(sum(q[i:i + 3]) for i in new) / len(new) for q in (bare, window, solid)]
+        self.assertGreater(light[1], light[0] + 5, "a reflection adds its light")
+        self.assertGreater(light[1], light[2] + 15, "and may hide what is behind it")
         self.assertIn("a mirror in a mirror", self.render(hall("glass-nested", 255, nested=True), 40, status=1))
 
     def test_a_near_lamp_shines_from_its_place(self):

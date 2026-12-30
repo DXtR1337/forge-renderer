@@ -353,6 +353,8 @@ void PaintedSet::look(Texture& target, const InkGlass& g, const Stage& stage, st
     }
     edges.upload(14, lines, true);
     breaths.upload(15, g.breaths.empty() ? std::vector<std::array<float, 4>>(1) : g.breaths, true);
+    if (g.scratch) // a new picture takes the first unit for a moment
+        texture(g.scratch, true).unit(6);
     pane.use();
     glUniform1i(0, 1);
     place(1, g.at, float(lines.size()));
@@ -370,12 +372,14 @@ void PaintedSet::look(Texture& target, const InkGlass& g, const Stage& stage, st
     seen.unit(3);
     trailed.unit(4);
     patchy.unit(5);
-    dropped.unit(6);
+    glUniform4f(10, g.scratchBox[0], g.scratchBox[1], g.scratch ? g.scratchBox[2] : 0, g.scratchBox[3]);
+    glUniform1f(11, g.scratchLight);
     plate.image(0);
     dispatch(w, h);
     ready();
     glUniform1i(0, 2);
     plate.unit(1);
+    dropped.unit(6);
     spare.image(0);
     dispatch(w, h);
     glCopyImageSubData(spare.id, GL_TEXTURE_2D, 0, 0, 0, 0, target.id, GL_TEXTURE_2D, 0, 0, 0, 0, w, h, 1);

@@ -214,6 +214,9 @@ struct InkGlass {
         float width = 0, strength = 1;
     };
     std::vector<Finger> fingers;
+    PicturePtr scratch; // over a part of the frame: how much glass is ground, its dark edge, its glint
+    std::array<float, 4> scratchBox{}; // that part, left, top, width and height in 0..1 of the frame
+    float scratchLight = 1;            // of the ground glass
 };
 // A mirror that hangs in the set. The drawing of its layer has a camera and a set of its own: it is what the
 // camera sees from behind the glass, turned around.

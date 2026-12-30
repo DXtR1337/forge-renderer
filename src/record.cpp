@@ -2323,6 +2323,21 @@ class Record {
             g->breaths.push_back(four(q, "para"));
         for (const auto& q : list(p.at("palce"), "palce"))
             g->fingers.push_back({way(q.at("P"), "palce"), real(q, "szer"), real(q, "sila")});
+        if (p.has("rysa") && p.at("rysa").type == Json::Text) {
+            const auto map = shot.get<u8>(p.at("rysa").text("rysa"), {-1, -1, 3});
+            if (map.shape[0] < 2 || map.shape[1] < 2 || map.shape[0] > 4096 || map.shape[1] > 8192)
+                throw runtime_error("Unexpected size of a scratch");
+            Picture c;
+            c.width = int(map.shape[1]);
+            c.height = int(map.shape[0]);
+            c.rgba.resize(map.count / 3 * 4, 255);
+            for (size_t i = 0; i < map.count; ++i)
+                c.rgba[i / 3 * 4 + i % 3] = map.data[i];
+            c.passing = true;
+            g->scratch = std::make_shared<Picture>(std::move(c));
+            g->scratchBox = four(p.at("rysa_gdzie"), "rysa_gdzie");
+            g->scratchLight = real(p, "rysa_jasno");
+        }
         return g;
     }
     std::shared_ptr<const InkCast> castOf(const Json& p) const {

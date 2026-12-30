@@ -41,7 +41,7 @@ A set may be more than paintings. These works stand in the list of a frame, in t
 | `cienie`, `rzutnik`, `oswietl` | Light on the finished set: the shadow of what stands before a lamp, light through a picture, and a lamp that brightens what is near it. The first two bring a map of what the lamp sees: a silhouette from sharp to soft, and how far away it stands. A `rzutnik` with `na` lights only a floor of that height, such as light through a gap in a curtain. |
 | `lustro` | A mirror on a wall. What it shows is a track of its own in the same shot, `tor` and `klatka`: a camera behind the glass, and the set, the light and the figures as they are seen from there. Forge draws that picture first, with its strokes, eyes and lips, and hangs it on the glass the other way round, through the map `maska` in the box `B` around the point `P`. What stands before the glass stays before it. With `szyba` it is a window instead: only the figures of that track show in it, over what lies behind the glass, and `szyba` from 0 to 1 is how much of that they hide. A mirror in a mirror, or a figure out of focus in one, has no picture. |
 | `nakladka` | Paint over the finished frame, as tiles that add and multiply, or a plain picture with its cover, such as rain. With `tyl` it lies behind the figures. |
-| `szyba` | A pane of glass in the set. The record says where its drops, trails, breath and fingers are; Forge paints the mist and the small world upside down in each drop. What stands before the glass stays clean. |
+| `szyba` | A pane of glass in the set. The record says where its drops, trails, breath and fingers are; Forge paints the mist and the small world upside down in each drop. A scratch comes as a map (`rysa`) over the part `rysa_gdzie` of the frame: how much glass is ground, its dark edge and its glint. What stands before the glass stays clean. |
 
 A painting may be cut into parts (`C`), each as fine as the camera needs it. A large wall then takes little memory, although one end of it stands close.
 
@@ -69,7 +69,7 @@ A record may ask for something Forge does not know. It then stops and lists the 
 
 - Cast shadows between figures use one light. A figure with a light of its own takes none.
 - Paint that the recording engine adds by rules of its own is in the picture only if the record or its `.widoki` file stores it: `widoki`, the paint as single cameras saw it, or numbers under `malarz`. `widoki` are drawn, not traced.
-- Not read yet: sunlit halves of a figure (`drugie`), glass with a scratch, and storms. Drawn, small patches of paint (`uprosc`) stay.
+- Not read yet: sunlit halves of a figure (`drugie`) and storms. Drawn, small patches of paint (`uprosc`) stay.
 - A camera has 15 numbers. The last two move the picture to the right and up, in heights of it. Only a drawing can have such a frame.
 - The traced set stands as it does in the middle of the shot.
 - The pictures of a face are kept in memory: trace long shots in parts. A set of fifty large paintings takes about 1.3 GB on the card. A piece of a stream chooses the size of a painting for its own frames, so its pixels may differ by one step in 255 from those of the whole shot.

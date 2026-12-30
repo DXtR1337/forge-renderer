@@ -48,7 +48,7 @@ layout(binding = 2) uniform sampler2D depth;  // of the set
 layout(binding = 3) uniform sampler2D seen;   // the doubled map of the figures
 layout(binding = 4) uniform sampler2D trails;
 layout(binding = 5) uniform sampler2D noise;
-layout(binding = 6) uniform sampler2D field;
+layout(binding = 6) uniform sampler2D field;  // of the drops, or for the plate the map of its scratches
 layout(rgba16f, binding = 0) writeonly uniform image2D dest;
 layout(std430, binding = 14) readonly buffer Edges { vec4 edges[]; };   // of the openings, in pixels
 layout(std430, binding = 15) readonly buffer Breaths { vec4 breaths[]; }; // place, radius, strength
@@ -62,6 +62,8 @@ layout(location = 6) uniform vec4 tone;
 layout(location = 7) uniform vec4 mistColor;
 layout(location = 8) uniform vec4 warm;
 layout(location = 9) uniform vec4 cold;
+layout(location = 10) uniform vec4 scratch; // where its map lies in the frame, from 0 to 1
+layout(location = 11) uniform float ground; // how bright ground glass is
 float folded(float t) { return 511. - abs(mod(t + 51100., 1022.) - 511.); }
 float rise(float a, float b, float x) { return smoothstep(a, b, x); }
 void main() {
@@ -122,6 +124,13 @@ void main() {
             float band = clamp((along - .10) / .006, 0., 1.) * clamp((.31 - along) / .16, 0., 1.) * .9 +
                          clamp((along - .345) / .004, 0., 1.) * clamp((.385 - along) / .004, 0., 1.) * .65;
             c = 1. - (1. - clamp(c, 0., 1.)) * (1. - band * look.y * (.55 + .45 * high) * (1. - .35 * mist) * cold.rgb);
+        }
+        vec2 s = scratch.z > 0. ? (here / vec2(extent) - scratch.xy) / scratch.zw : vec2(-1.);
+        if (all(greaterThan(s, vec2(0.))) && all(lessThan(s, vec2(1.)))) {
+            vec3 m = textureLod(field, s, 0.).rgb, around = mix(textureLod(soft, here / vec2(extent), 0.).rgb * tone.rgb, far_, mist);
+            vec3 milk = min(vec3(.93), (.26 * around + .74 * vec3(211., 219., 221.) / 255. * (.50 + .46 * dot(around, vec3(1. / 3.)))) * ground);
+            c = mix(c * (1. - m.g), milk, m.r);
+            c = 1. - (1. - clamp(c, 0., 1.)) * (1. - m.b * warm.rgb);
         }
         imageStore(dest, p, vec4(c, open));
         return;

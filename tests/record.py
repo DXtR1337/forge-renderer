@@ -563,11 +563,13 @@ class Record(unittest.TestCase):
     def test_glass_covers_what_stands_behind_it(self):
         plain = ("--ink", "grain=0,boil=0,bloom=0,vignette=0")
 
-        def pane(name, y, breath=(), drop=None):
+        def pane(name, y, breath=(), drop=None, scratch=None):
             work = dict(O=[0, y, 0], U=[1, 0, 0], V=[0, 0, 1], B=[-.6, .6, 1, 2],
                         otwory=[[[-.6, 1], [.6, 1], [.6, 2], [-.6, 2]]], zaparowanie=0, smuga=0, smuga_x=0, sila=1,
                         lustro_kropel=0, skala=1, ton=[1, 1, 1], mgielka=[1, 0, 0], blysk=[1, 1, 1, 1, 1, 1],
                         krople=drop and "drop", slady=None, para=breath, palce=[])
+            if scratch:
+                work.update(rysa="scratch", rysa_gdzie=scratch, rysa_jasno=1)
 
             def change(j):
                 j["prace"].append(dict(faza="naklejka", op="szyba", param=work))
@@ -575,6 +577,8 @@ class Record(unittest.TestCase):
             shot = self.variant(name, change)
             if drop:
                 self.numbers(shot, drop=("float32", [1, 6], record.struct.pack("<6f", *drop)))
+            if scratch:
+                self.numbers(shot, scratch=("uint8", [2, 2, 3], bytes((230, 0, 0)) * 4))
             return self.render(shot, 40, *plain)
 
         clear = self.render(self.shot, 40, *plain)
@@ -596,6 +600,15 @@ class Record(unittest.TestCase):
         self.assertGreater(len(changed), 60)
         for i in changed:
             self.assertLess(abs(i % W - x * W) + abs(i // W - y * H), 40, "a drop stays where it is")
+        for y, name in ((-.6, "front"), (.45, "back")):
+            at, side = self.project((.05, y, 1.3)), self.project((.45, y, 1.4))
+            box = [side[0] - .01, min(at[1], side[1]) - .02, .02, .1]
+            ground = pane("scratch-" + name, y, scratch=box)
+            here, there = (self.pixel(q, *side) for q in (ground, clear))
+            self.assertGreater(min(here), max(80, min(there) + 20), "ground glass is pale, " + name)
+            self.assertEqual(self.pixel(ground, box[0] - .02, side[1]), self.pixel(clear, box[0] - .02, side[1]))
+        across = pane("scratch-behind-her", .45, scratch=[at[0] - .01, at[1] - .02, .02, .04])
+        self.assertEqual(self.pixel(across, *at), self.pixel(clear, *at), "a scratch behind her does not touch her")
 
     def test_a_plain_picture_lies_over_or_behind_her(self):
         plain = ("--ink", "grain=0,boil=0,bloom=0,vignette=0")

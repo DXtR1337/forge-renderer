@@ -132,6 +132,11 @@ using GLsync = struct SyncHandle*;
 #define GL_RGBA16UI 0x8D76
 #define GL_RG32UI 0x823C
 #define GL_RG32F 0x8230
+#define GL_RG16F 0x822F
+#define GL_R16 0x822A
+#ifndef GL_UNSIGNED_SHORT
+#define GL_UNSIGNED_SHORT 0x1403
+#endif
 #define GL_R16F 0x822D
 #define GL_MAX_FRAGMENT_SHADER_STORAGE_BLOCKS 0x90DA
 #define GL_RED_INTEGER 0x8D94
@@ -173,6 +178,7 @@ using GLsync = struct SyncHandle*;
     X(void, Disable, GLenum)                                                                                 \
     X(void, DepthFunc, GLenum)                                                                               \
     X(void, DrawArrays, GLenum, GLint, GLsizei)                                                              \
+    X(void, DrawArraysInstanced, GLenum, GLint, GLsizei, GLsizei)                                            \
     X(void, MultiDrawArrays, GLenum, const GLint*, const GLsizei*, GLsizei)                                 \
     X(void, Uniform4f, GLint, float, float, float, float)                                                    \
     X(void, Uniform2f, GLint, float, float)                                                                  \

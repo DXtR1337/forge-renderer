@@ -4,11 +4,19 @@ layout(local_size_x = 8, local_size_y = 8) in;
 layout(binding = 0) uniform sampler2D source;
 layout(binding = 1) uniform sampler2D depth;
 layout(rgba16f, binding = 0) writeonly uniform image2D dest;
-layout(location = 0) uniform int kind;  // 0 blur rows, 1 blur columns, 2 dim, 3 calm the reds, 4 a spot of light or dark, 5 a beam in the air
+layout(location = 0) uniform int kind;  // 0 blur rows, 1 blur columns, 2 dim, 3 calm the reds, 4 a spot of light or dark, 5 a beam in the air,
+                                       // 6 a shadow, 7 light through a picture, 8 a lamp
 layout(location = 1) uniform vec4 tint; // colour, amount
 layout(location = 2) uniform vec4 at;   // sigma in pixels, the centre in frame widths, or that and a radius in pixels
 layout(location = 3) uniform vec4 plane; // only what lies beyond it, or where a beam starts
 layout(location = 4) uniform vec3 end;   // where it ends; `at` has its radii in metres
+layout(location = 5) uniform vec4 lens[6]; // see InkCast: eye and scale; right, up, ahead with middle and reach; corner, whole; grows, nearest, fades
+layout(binding = 2) uniform sampler2D cover;
+layout(binding = 3) uniform sampler2D far_;
+vec3 placeOf(ivec2 p, float d) {
+    vec2 q = (vec2(p) + .5 - .5 * size.xy) / eye.w;
+    return eye.xyz + (ahead.xyz + right.xyz * q.x - up.xyz * q.y) * size.z / d;
+}
 void main() {
     ivec2 p = ivec2(gl_GlobalInvocationID.xy), extent = ivec2(size.xy);
     if (any(greaterThanEqual(p, extent)))
@@ -53,6 +61,40 @@ void main() {
                 m = 0.;
             c = 1. - (1. - clamp(c, 0., 1.)) * (1. - m * tint.w * tint.rgb);
         }
+    } else if (kind == 6 || kind == 7) {
+        float d = texelFetch(depth, p, 0).r;
+        if (d > 0.) {
+            vec3 w = placeOf(p, d) - lens[0].xyz;
+            float away = dot(w, lens[3].xyz);
+            vec2 q = vec2(dot(w, lens[1].xyz), -dot(w, lens[2].xyz)) * lens[0].w / away + vec2(lens[1].w, lens[2].w) - .5;
+            bool inside = all(greaterThanEqual(q, vec2(0.))) && all(lessThan(q, lens[4].zw - 1.));
+            ivec2 i = ivec2(floor(q)), last = textureSize(cover, 0) - 1, k = i - ivec2(lens[4].xy);
+            bool kept = inside && all(greaterThanEqual(k, ivec2(0))) && all(lessThan(k, last));
+            vec4 m = vec4(0.);
+            if (kept) {
+                vec2 f = q - vec2(i);
+                m = mix(mix(texelFetch(cover, k, 0), texelFetch(cover, k + ivec2(1, 0), 0), f.x),
+                        mix(texelFetch(cover, k + ivec2(0, 1), 0), texelFetch(cover, k + ivec2(1, 1), 0), f.x), f.y);
+            }
+            float share = m.r;
+            if (kind == 6) { // softer, the farther the wall is from what stands before the lamp
+                float stands = kept ? texelFetch(far_, k, 0).r * lens[3].w : 0.;
+                float l = clamp((away - stands) * lens[5].x, 0., 1.999);
+                int n = int(l);
+                share = away < .05 || stands <= 0. || away < stands + .04 ? 0. : mix(m[n], m[n + 1], l - float(n));
+            } else if (lens[5].z > 0.)
+                share *= clamp((lens[5].z - away) / (.25 * lens[5].z), 0., 1.);
+            if (away >= lens[5].y)
+                c *= mix(end, tint.rgb, share);
+        }
+    } else if (kind == 8) {
+        float d = texelFetch(depth, p, 0).r, m = 0.;
+        if (d > 0.) {
+            vec3 w = placeOf(p, d) - plane.xyz;
+            float q = dot(w, w) / (at.x * at.x);
+            m = 1. / (1. + 2.2 * q + 2.8 * q * q);
+        }
+        c *= mix(end, tint.rgb, m);
     } else {
         vec2 q = (vec2(p) + .5 - .5 * size.xy) / eye.w;
         float d = texelFetch(depth, p, 0).r;

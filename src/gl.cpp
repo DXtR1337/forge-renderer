@@ -305,7 +305,7 @@ static size_t texel(GLenum fmt) {
         size = f == fmt ? 8 : size;
     for (GLenum f : {GL_RGBA32F, GL_RGBA32UI})
         size = f == fmt ? 16 : size;
-    for (GLenum f : {GL_R16F, GL_RG8})
+    for (GLenum f : {GL_R16F, GL_RG8, GL_R16})
         size = f == fmt ? 2 : size;
     for (GLenum f : {GL_R8, GL_R8UI})
         size = f == fmt ? 1 : size;

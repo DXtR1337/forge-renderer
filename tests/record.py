@@ -273,6 +273,17 @@ class Record(unittest.TestCase):
         self.assertIn("napost rainbow.f", p.stderr.decode())
         self.assertEqual(p.stdout, self.drawn)
 
+    def test_what_is_not_known_is_listed_without_drawing(self):
+        def add(j):
+            j["prace"].append(dict(faza="napost", op="rainbow.f", param={}))
+            j["listy"][0].append(2)
+        for shot, names in ((self.variant("listed", add), b"0\tnapost rainbow.f"), (self.shot, b"")):
+            text, block = shot.read_text("utf-8").encode(), shot.with_suffix(".bin").read_bytes()
+            piece = b"FRP1" + record.struct.pack("<IQ", len(text), len(block)) + text + bytes(-len(text) % 16) + block
+            p = sp.run([EXE, "render", "--record", "-", "--home", str(shot.parents[1]), "--path", "ink", "--unknown"],
+                       input=piece, capture_output=True, timeout=600)
+            self.assertEqual((p.returncode, p.stdout.strip()), (0, names))
+
     def numbers(self, shot, **tables):
         """Append tables to the block of a shot: name = (type, shape, bytes)."""
         info, block = json.loads(shot.read_text("utf-8")), bytearray(shot.with_suffix(".bin").read_bytes())
@@ -349,9 +360,112 @@ class Record(unittest.TestCase):
         shot.with_suffix(".bin").write_bytes(block)
         self.assertIn("shades that are not there", self.render(shot, 40, status=1))
 
+    def test_a_lamp_above_the_table(self):
+        plain = ("--ink", "grain=0,boil=0,bloom=0,vignette=0")
+        half = bytes(255 * (x > 7) for _ in range(16) for x in range(16) for _ in range(4))
+        lamp = dict(oko=[0, -.6, 2.8], R=[[1, 0, 0], [0, 1, 0], [0, 0, -1]], k=12, srodek=[8, 8], od=[0, 0],
+                    caly=[16, 16], maska="cover")
+
+        def table(name, op, **more):
+            def change(j):
+                j["prace"].append(dict(faza="tlo", op=op, param=dict(lamp, **more)))
+                j["listy"][0].append(len(j["prace"]) - 1)
+            shot = self.room(name, ("light",))
+            info = json.loads(shot.read_text("utf-8"))
+            change(info)
+            shot.write_text(json.dumps(info), "utf-8")
+            self.numbers(shot, cover=("uint8", [16, 16, 4], half),
+                         far=("uint16", [16, 16], record.struct.pack("<256H", *[65535] * 256)))
+            seen = self.render(shot, 40, *plain)
+            return [sum(self.pixel(seen, *self.project((x, -.7, .8)))) for x in (-.6, .6)]
+
+        shade = dict(rosnie=1, ile=.8, barwa=[0, 0, 0], daleko="far")
+        seen = self.render(self.room("bare", ("light",)), 40, *plain)
+        bare = [sum(self.pixel(seen, *self.project((x, -.7, .8)))) for x in (-.6, .6)]
+        near, beyond = table("shade", "cienie", dal=1, **shade), table("beyond", "cienie", dal=3, **shade)
+        self.assertEqual(near[0], bare[0])
+        self.assertLess(near[1], .5 * bare[1], "what stands before the lamp darkens the table")
+        self.assertEqual(beyond, bare, "what stands beyond the table does not")
+        slide = table("slide", "rzutnik", ciemno=[.2] * 3, jasno=[1] * 3, zasieg=0, gasnie=0)
+        self.assertLess(slide[0], .5 * bare[0])
+        self.assertEqual(slide[1], bare[1])
+
+    def test_a_near_lamp_shines_from_its_place(self):
+        plain = ("--ink", "grain=0,boil=0,bloom=0,vignette=0")
+
+        def seen(name, *at):
+            def change(j):
+                for light in j["swiatla"]:
+                    light.update(punkt=at, prog=.55, rzucony=False)
+            return self.render(self.variant(name, change), 40, *plain)
+        far, near = seen("far", 0, -90, 1.4), seen("near", 0, -.7, 1.4)
+        change = [sum(near[i:i + 3]) - sum(far[i:i + 3]) for i in range(0, len(far), 4)]
+        darker, lighter = (sum(c * way > 30 for c in change) for way in (-1, 1))
+        self.assertGreater(darker, 2000, "her sides turn away from a lamp in front of her")
+        self.assertLess(lighter, darker / 4)
+
     def test_the_sky_may_be_a_picture(self):
         seen = self.pixel(self.render(self.room("sky", ("sky",)), 40), .03, .03)
         self.assertGreater(min(seen[0], seen[2]), seen[1] + 60)
+
+    def test_glass_covers_what_stands_behind_it(self):
+        plain = ("--ink", "grain=0,boil=0,bloom=0,vignette=0")
+
+        def pane(name, y, breath=(), drop=None):
+            work = dict(O=[0, y, 0], U=[1, 0, 0], V=[0, 0, 1], B=[-.6, .6, 1, 2],
+                        otwory=[[[-.6, 1], [.6, 1], [.6, 2], [-.6, 2]]], zaparowanie=0, smuga=0, smuga_x=0, sila=1,
+                        lustro_kropel=0, skala=1, ton=[1, 1, 1], mgielka=[1, 0, 0], blysk=[1, 1, 1, 1, 1, 1],
+                        krople=drop and "drop", slady=None, para=breath, palce=[])
+
+            def change(j):
+                j["prace"].append(dict(faza="naklejka", op="szyba", param=work))
+                j["listy"][0].append(len(j["prace"]) - 1)
+            shot = self.variant(name, change)
+            if drop:
+                self.numbers(shot, drop=("float32", [1, 6], record.struct.pack("<6f", *drop)))
+            return self.render(shot, 40, *plain)
+
+        clear = self.render(self.shot, 40, *plain)
+        self.assertEqual(clear, pane("clean", -.6), "a clean pane changes nothing")
+        face, beside = [.05, 1.3, .3, 1], [.45, 1.4, .1, 1]
+        for y, name in ((-.6, "before"), (.45, "behind")):
+            misted = pane(name, y, [face, beside])
+            at, side = self.project((.05, y, 1.3)), self.project((.45, y, 1.4))
+            red = [(lambda a, b: a[0] - a[2] - b[0] + b[2])(self.pixel(misted, *q), self.pixel(clear, *q))
+                   for q in (at, side)]
+            self.assertGreater(red[1], 25, "breath beside her, " + name)
+            if y < 0:
+                self.assertGreater(abs(red[0]), 25, "breath before her face")
+            else:
+                self.assertEqual(red[0], 0, "glass behind her does not touch her")
+        wet = pane("drop", -.6, drop=(1.05, .6, .03, 0, .5, 0))
+        x, y = self.project((.45, -.6, 1.4))
+        changed = [i // 4 for i in range(0, len(wet), 4) if wet[i:i + 3] != clear[i:i + 3]]
+        self.assertGreater(len(changed), 60)
+        for i in changed:
+            self.assertLess(abs(i % W - x * W) + abs(i // W - y * H), 40, "a drop stays where it is")
+
+    def test_a_plain_picture_lies_over_or_behind_her(self):
+        plain = ("--ink", "grain=0,boil=0,bloom=0,vignette=0")
+        across, down = self.project((.02, -.13, .78))
+        clear = self.render(self.shot, 40, *plain)
+        for behind in (0, 1):
+            def change(j):
+                j["prace"].append(dict(faza="naklejka", op="nakladka", param=dict(
+                    rozmiar=[W, H], gdzie="where", kafle="tiles", tyl=behind)))
+                j["listy"][0].append(len(j["prace"]) - 1)
+            shot = self.variant(f"sheet{behind}", change)
+            tiles = [(int(across * W) // 32, int(down * H) // 32), (0, 0)]
+            self.numbers(shot, where=("uint16", [2, 2], record.struct.pack("<4H", *(v for t in tiles for v in t))),
+                         tiles=("uint8", [2, 32 * 32 * 4], bytes((0, 128, 0, 128)) * (2 * 32 * 32)))
+            seen = self.render(shot, 40, *plain)
+            corner = self.pixel(seen, .02, .03)
+            self.assertGreater(corner[1], max(corner[0], corner[2]) + 60)
+            coat = self.pixel(seen, across, down), self.pixel(clear, across, down)
+            if behind:
+                self.assertEqual(*coat)
+            else:
+                self.assertGreater(coat[0][1], coat[1][1] + 40)
 
     def test_a_film_comes_through_a_pipe(self):
         # The recording engine sends a shot in pieces while it still works on the next ones.

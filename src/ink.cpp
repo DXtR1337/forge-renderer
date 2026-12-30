@@ -46,7 +46,7 @@ struct Trait {
     std::array<float, 4> feel{}, span{}, edge{};
 };
 struct Lamp {
-    Row key, rim, color;
+    Row key, rim, color, bulb;
 };
 struct Point {
     std::int32_t x, y;
@@ -56,7 +56,7 @@ struct Ink {
     Row light, shade, deep, line, more;
 };
 static_assert(sizeof(Frame) == 288 && sizeof(Point) == 16 && sizeof(Ink) == 80 && sizeof(Trait) == 80 &&
-              sizeof(Lamp) == 48 && sizeof(InkMark) == 16);
+              sizeof(Lamp) == 64 && sizeof(InkMark) == 16);
 
 struct Extent {
     V low{1e30f, 1e30f, 1e30f}, high{-1e30f, -1e30f, -1e30f};
@@ -640,7 +640,7 @@ struct Painter {
         std::vector<Lamp> all;
         for (const auto& l : ink.lamps)
             all.push_back(
-                {{unit_(l.key), l.shadows ? 1.f : 0.f}, {unit_(l.rim), l.rimWidth * unit}, {l.rimColor, 0}});
+                {{unit_(l.key), l.shadows ? 1.f : 0.f}, {unit_(l.rim), l.rimWidth * unit}, {l.rimColor, 0}, {l.bulb, l.hangs ? 1.f : 0.f}});
         lamps.upload(4, all, true);
         std::vector<float> weights;
         for (const auto& t : ink.pairs) {
@@ -1092,7 +1092,9 @@ void renderInk(World& world, const Options& o, const Submit& submit) {
             if (cutout)
                 painter->set.blurred(part, drawn, film->layers[part].blur * unitLine);
             for (size_t i = 0; !cutout && i < layers; ++i)
-                if (const auto& l = film->layers[i]; l.front)
+                if (const auto& l = film->layers[i]; l.glass)
+                    painter->set.look(drawn, *l.glass, s, seen, unitLine);
+                else if (l.front)
                     painter->set.over(drawn, l, i);
         } else
             for (int i = 1; i < 6; ++i)

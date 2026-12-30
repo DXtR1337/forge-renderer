@@ -53,6 +53,7 @@ Scene and motion
   --record - --home DIR    Read pieces of such shots from stdin. DIR holds the paintings they share
   --track h|v              Its wide or its upright camera (default h, v for an upright picture)
   --partial                Draw what is known and list what is not, instead of stopping
+  --unknown                Draw nothing. List what --record - asks for and Forge does not know
   --lean                   With --record -: prepare fewer frames ahead, in about half the memory
   --orbit DEGREES          Rotate each camera about its focus point, Z up
   --distance RATIO         Multiply the camera distance to its focus point, 0.01..100
@@ -139,7 +140,8 @@ struct Command {
     string track;
     std::set<string> given;
     float orbit = 0, distance = 1;
-    bool discard = false, force = false, sceneFlag = false, staticHub = false, partial = false, lean = false;
+    bool discard = false, force = false, sceneFlag = false, staticHub = false, partial = false, lean = false,
+         unknown = false;
 };
 Command parse(const std::vector<string>& args) {
     Command c;
@@ -214,6 +216,8 @@ Command parse(const std::vector<string>& args) {
             c.track = value();
         else if (key == "--partial")
             c.partial = true;
+        else if (key == "--unknown")
+            c.unknown = true;
         else if (key == "--lean")
             c.lean = true;
         else if (key == "--width")
@@ -344,7 +348,7 @@ Command parse(const std::vector<string>& args) {
         c.scene != "kite")
         throw runtime_error("Unknown scene " + c.scene);
     if (c.record.empty()) {
-        for (auto key : {"--track", "--partial", "--home", "--lean"})
+        for (auto key : {"--track", "--partial", "--home", "--lean", "--unknown"})
             if (seen.count(key))
                 throw runtime_error(string(key) + " requires --record");
     } else {
@@ -356,6 +360,8 @@ Command parse(const std::vector<string>& args) {
             throw runtime_error("Choose only one scene source");
         if ((c.record == "-") != !c.home.empty())
             throw runtime_error("--record - and --home belong together");
+        if (c.unknown && c.record != "-")
+            throw runtime_error("--unknown reads --record -");
         if (c.record == "-" && (o.start != 0 || c.orbit || c.distance != 1))
             throw runtime_error("A stream of records is drawn from its first frame, by its own camera");
     }
@@ -701,6 +707,10 @@ int run(const std::vector<string>& args) {
         r.frames = o.frames;
         r.decode = film::decodePicture;
         r.notes = &std::cerr;
+        if (c.unknown) {
+            listUnknown(std::cin, c.home, r, std::cout);
+            return 0;
+        }
         world = c.record == "-" ? readRecords(std::cin, c.home, r) : readRecord(c.record, r);
     } else if (!photo && !c.input.empty()) {
         if (c.input != "-") {

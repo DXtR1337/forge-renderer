@@ -23,6 +23,8 @@ struct InkLamp {
     V key{0, 0, 1}, rim{0, 0, 1}, rimColor{};
     float rimWidth = 0;   // pixels at 1080 lines
     bool shadows = false; // the figure takes the shadows of the first lamp
+    V bulb{};             // where the key hangs, when it is near
+    bool hangs = false;
 };
 // A flat painting that stands in the set. Colours of the picture are multiplied by its alpha.
 struct InkCard {
@@ -42,14 +44,27 @@ struct InkHalo {
     bool late = false; // over the light of the room, see InkRoom
 };
 // A change of the finished set, before the figures stand in front of it.
+// What a lamp sees of the things in front of it. A shadow is one silhouette in four steps of softness, and
+// how far from the lamp the things stand. A picture in front of a lamp is a cover alone.
+struct InkCast {
+    int width = 0, height = 0;
+    std::vector<u8> cover;           // RGBA, from sharp to soft
+    std::vector<std::uint16_t> away; // shares of `reach`
+    V eye{}, right{}, up{}, ahead{};
+    float scale = 1, middle[2]{}, corner[2]{}, whole[2]{}; // in pixels of the map; the part that is kept
+    float reach = 0, grows = 0, nearest = 0, fades = 0;
+    V dark{1, 1, 1}, light{1, 1, 1}; // factors where the cover is 0 and 1
+};
 struct InkWash {
-    enum Kind { Dim, Calm, Spot, Beam } kind = Dim;
+    enum Kind { Dim, Calm, Spot, Beam, Cast, Lamp } kind = Dim;
     V color{1, 1, 1};
     float amount = 0, blur = 0, x = .5f, y = .5f; // blur in pixels at 1080 lines, x and y in frame widths
     V beyond{};                                   // Calm: only where dot(place, beyond) > from
                                                   // Spot: its middle, and `blur` is a radius in metres
     float from = -1;
     V end{}; // Beam: light in the air from `beyond` to here, x and y are its radii in metres
+             // Lamp: `end` far away and `color` close to `beyond`, `blur` metres wide
+    std::shared_ptr<const InkCast> cast;
 };
 // A body of the set. Fourteen numbers of four bytes for each triangle: three places, three normals folded
 // into an octahedron, the paint with 255 as alpha when it shines by itself, and two halves: the weight of its
@@ -172,9 +187,28 @@ struct InkSheet {
     std::vector<std::array<std::uint16_t, 2>> at; // column and row of each tile. Elsewhere the sheet is clear
     std::vector<std::uint8_t> rgba; // for each tile what is added, then what is left of everything below
 };
+// A pane of glass between the lens and what stands behind it: mist, drops of rain and their trails.
+struct InkGlass {
+    V at{}, right{1, 0, 0}, up{0, 0, 1};
+    std::array<float, 4> box{}; // left, right, bottom, top in metres from `at`. Drops live in it
+    std::vector<std::vector<std::array<float, 2>>> panes;            // the openings that hold the glass
+    float mist = 0, streak = 0, shift = 0, strength = 1, bright = 1; // streak: a slanting light on the glass
+    V tone{1, 1, 1}, mistColor{}, warm{1, 1, 1}, cold{1, 1, 1};
+    float scale = 1; // of the drops
+    // x to the right and z down from the top left, both over `scale`; radius, speed, chance, birthplace.
+    std::vector<std::array<float, 6>> drops;
+    std::vector<std::array<float, 6>> trails;  // from, to, radius, age in frames
+    std::vector<std::array<float, 4>> breaths; // x, z, radius, strength
+    struct Finger {
+        std::vector<std::array<float, 2>> way;
+        float width = 0, strength = 1;
+    };
+    std::vector<Finger> fingers;
+};
 struct InkLayer {
     std::shared_ptr<const Pose> pose;
     PicturePtr picture;
+    std::shared_ptr<const InkGlass> glass;
     std::shared_ptr<const InkSheet> sheet; // instead of a picture: it may also dim each colour by itself
     float blur = 0;                        // pixels at 1080 lines
     bool front = true;
@@ -221,8 +255,9 @@ struct InkPose {
 };
 // Normal numbers, the same ones NumPy's RandomState(seed) draws. A record keeps only the seed.
 std::vector<float> pressure(unsigned seed, size_t count);
-// Where small puddles stand on wet stone: 512 by 512 numbers from 0 to 1.
-std::vector<float> puddles();
+// Clouds of 512 by 512 numbers from 0 to 1, their largest patch in texels and how far it is drawn out along
+// x.
+std::vector<float> clouds(unsigned seed, double patch, double wide = 1);
 // The grain of the film: one sheet, 256 pixels wider and higher than the picture. Each frame shows another
 // part of it, so computers that share a film leave the same grain.
 std::vector<float> paper(int width, int height);

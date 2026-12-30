@@ -37,7 +37,9 @@ A set may be more than paintings. These works stand in the list of a frame, in t
 | `lampa`, `snop_w`, `blask` | A halo in the mist, a beam, and the glow around bodies that shine. |
 | `odbicie` | A floor, or the top of a table, that shows the lit set upside down. A map in `mapy` says where it is wet, a layer says how strong the picture is and how far it is drawn out. Figures are not in it. |
 | `niebo` | A finished sky, instead of three colours and clouds. |
-| `nakladka` | Paint over the finished frame, as tiles that add and multiply. |
+| `cienie`, `rzutnik`, `oswietl` | Light on the finished set: the shadow of what stands before a lamp, light through a picture, and a lamp that brightens what is near it. The first two bring a map of what the lamp sees: a silhouette from sharp to soft, and how far away it stands. |
+| `nakladka` | Paint over the finished frame, as tiles that add and multiply, or a plain picture with its cover, such as rain. With `tyl` it lies behind the figures. |
+| `szyba` | A pane of glass in the set. The record says where its drops, trails, breath and fingers are; Forge paints the mist and the small world upside down in each drop. What stands before the glass stays clean. |
 
 A painting may be cut into parts (`C`), each as fine as the camera needs it. A large wall then takes little memory, although one end of it stands close.
 
@@ -55,13 +57,13 @@ A piece is `FRP1`, the length of its JSON (u32), the length of its block (u64), 
 
 ## What Forge does not know
 
-A record may ask for something Forge does not know. It then stops and lists the names. `--partial` draws the rest and prints the same list.
+A record may ask for something Forge does not know. It then stops and lists the names. `--partial` draws the rest and prints the same list. `--unknown` only prints it, one name in a line after the number of the piece, and draws nothing. That is quick enough to ask before a long render.
 
 ## Limits
 
 - Cast shadows between figures use one light. A figure with a light of its own takes none.
 - Paint that the recording engine adds by rules of its own is in the picture only if the record or its `.widoki` file stores it: `widoki`, the paint as single cameras saw it, or numbers under `malarz`. `widoki` are drawn, not traced.
-- Not read yet: sunlit halves of a figure (`drugie`), glass with rain on it, and storms. Drawn, small patches of paint (`uprosc`) stay.
+- Not read yet: sunlit halves of a figure (`drugie`), glass with a scratch or with figures mirrored in it, and storms. Drawn, small patches of paint (`uprosc`) stay.
 - The traced set stands as it does in the middle of the shot.
 - The pictures of a face are kept in memory: trace long shots in parts. A set of fifty large paintings takes about 1.3 GB on the card. A piece of a stream chooses the size of a painting for its own frames, so its pixels may differ by one step in 255 from those of the whole shot.
 - A painting that FFmpeg cannot decode stops the render, which names it. FFmpeg 8.0 refuses some WebP files with transparency; save those as PNG.

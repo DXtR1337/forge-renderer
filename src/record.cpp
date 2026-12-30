@@ -603,6 +603,10 @@ class Record {
             settle();
         for (int k = o.start; k < o.start + o.frames; ++k)
             survey(k);
+        if (o.unknown) {
+            o.unknown->insert(missing.begin(), missing.end());
+            return;
+        }
         if (!missing.empty()) {
             string all;
             std::unique_lock<std::mutex> lock;
@@ -888,8 +892,13 @@ class Record {
     }
     static InkLamp lamp(const Json& j, V subject) {
         InkLamp l;
-        l.key = unit(j.at("punkt").type == Json::Null ? vec(j.at("kier"), "kier")
-                                                      : vec(j.at("punkt"), "punkt") - subject);
+        // A bulb hangs where its own light is, and then the direction is the one that was recorded.
+        V way = j.at("punkt").type == Json::Null ? V{} : vec(j.at("punkt"), "punkt") - subject;
+        l.key = unit(length(way) > 1e-4f ? way : vec(j.at("kier"), "kier"));
+        if (j.at("punkt").type != Json::Null) {
+            l.bulb = vec(j.at("punkt"), "punkt");
+            l.hangs = true;
+        }
         l.rim = unit(vec(j.at("rim_kier"), "rim_kier"));
         if (j.at("rim").type != Json::Null) {
             l.rimColor = color(j.at("rim"), "rim");
@@ -1943,8 +1952,13 @@ class Record {
     static bool known(const Json& work) {
         const string op = work.at("op").text("op");
         if (op == "bryly" || op == "swiatla" || op == "lampa" || op == "snop_w" || op == "nakladka" ||
-            op == "odbicie" || op == "swieci_karty" || op == "blask" || op == "niebo")
+            op == "odbicie" || op == "swieci_karty" || op == "blask" || op == "niebo" || op == "szyba")
             return true;
+        const Json& p = work.at("param");
+        if (op == "cienie" || op == "rzutnik") // with the map of what the lamp sees
+            return p.has("maska") && p.at("maska").type == Json::Text;
+        if (op == "oswietl")
+            return p.has("ciemno") && (!p.has("gdzie") || p.at("gdzie").type == Json::Null);
         // The second name only keeps the depth for the cards of the first one.
         return isLate(work) || op == "_przed_wiele.<lambda>" || op == "_przed.<lambda>" ||
                op == "naklej.<lambda>" ||
@@ -2068,8 +2082,9 @@ class Record {
         s->high = {-1e30f, -1e30f, -1e30f};
         for (size_t i = 0; i < t.count; i += 14)
             for (size_t c = 0; c < 3; ++c) {
-                V p;
-                std::memcpy(&p, &s->triangles[i + 3 * c], 12);
+                float q[3];
+                std::memcpy(q, &s->triangles[i + 3 * c], sizeof q);
+                const V p{q[0], q[1], q[2]};
                 s->low = {std::min(s->low.x, p.x), std::min(s->low.y, p.y), std::min(s->low.z, p.z)};
                 s->high = {std::max(s->high.x, p.x), std::max(s->high.y, p.y), std::max(s->high.z, p.z)};
             }
@@ -2162,6 +2177,93 @@ class Record {
         const auto& m = list(j, name);
         return {float(number(m.at(from), name)), float(number(m.at(from + 1), name)),
                 float(number(m.at(from + 2), name))};
+    }
+    static std::array<float, 4> four(const Json& j, const char* name) {
+        const auto& m = list(j, name, 4);
+        std::array<float, 4> r;
+        for (size_t i = 0; i < 4; ++i)
+            r[i] = float(number(m[i], name));
+        return r;
+    }
+    std::shared_ptr<const InkGlass> glassOf(const Json& p) const {
+        auto g = std::make_shared<InkGlass>();
+        g->at = vec(p.at("O"), "O");
+        g->right = unit(vec(p.at("U"), "U"));
+        g->up = unit(vec(p.at("V"), "V"));
+        g->box = four(p.at("B"), "B");
+        if (!(g->box[1] > g->box[0] && g->box[3] > g->box[2]))
+            throw runtime_error("A pane of glass has no size");
+        auto way = [](const Json& j, const char* name) {
+            std::vector<std::array<float, 2>> out;
+            for (const auto& q : list(j, name))
+                out.push_back(
+                    {float(number(list(q, name, 2)[0], name)), float(number(list(q, name, 2)[1], name))});
+            return out;
+        };
+        for (const auto& q : list(p.at("otwory"), "otwory"))
+            g->panes.push_back(way(q, "otwory"));
+        g->mist = real(p, "zaparowanie");
+        g->streak = real(p, "smuga");
+        g->shift = real(p, "smuga_x");
+        g->strength = real(p, "sila");
+        g->bright = real(p, "lustro_kropel");
+        g->scale = real(p, "skala");
+        g->tone = vec(p.at("ton"), "ton");
+        g->mistColor = vec(p.at("mgielka"), "mgielka");
+        g->warm = triple(p.at("blysk"), "blysk", 0);
+        g->cold = triple(p.at("blysk"), "blysk", 3);
+        auto table = [&](const char* name) {
+            std::vector<std::array<float, 6>> out;
+            if (p.at(name).type != Json::Text)
+                return out;
+            const auto t = shot.get<float>(p.at(name).text(name), {-1, 6});
+            out.resize(t.count / 6);
+            if (t.count)
+                std::memcpy(out.data(), t.data, t.count * sizeof(float));
+            return out;
+        };
+        g->drops = table("krople");
+        g->trails = table("slady");
+        for (const auto& q : list(p.at("para"), "para"))
+            g->breaths.push_back(four(q, "para"));
+        for (const auto& q : list(p.at("palce"), "palce"))
+            g->fingers.push_back({way(q.at("P"), "palce"), real(q, "szer"), real(q, "sila")});
+        return g;
+    }
+    std::shared_ptr<const InkCast> castOf(const Json& p) const {
+        auto c = std::make_shared<InkCast>();
+        const auto cover = shot.get<u8>(p.at("maska").text("maska"), {-1, -1, 4});
+        if (cover.shape[0] < 2 || cover.shape[1] < 2 || cover.shape[0] > 8192 || cover.shape[1] > 8192)
+            throw runtime_error("Unexpected size of a map before a lamp");
+        c->height = int(cover.shape[0]);
+        c->width = int(cover.shape[1]);
+        c->cover.assign(cover.data, cover.data + cover.count);
+        c->eye = vec(p.at("oko"), "oko");
+        const auto& rows = list(p.at("R"), "R", 3);
+        c->right = vec(rows[0], "R");
+        c->up = vec(rows[1], "R");
+        c->ahead = vec(rows[2], "R");
+        c->scale = real(p, "k");
+        for (size_t i = 0; i < 2; ++i) {
+            c->corner[i] = float(number(list(p.at("od"), "od", 2)[i], "od"));
+            c->whole[i] = float(number(list(p.at("caly"), "caly", 2)[i], "caly"));
+            c->middle[i] = float(number(list(p.at("srodek"), "srodek", 2)[i], "srodek"));
+        }
+        if (p.has("daleko")) {
+            const auto away = shot.get<std::uint16_t>(p.at("daleko").text("daleko"), {c->height, c->width});
+            c->away.assign(away.data, away.data + away.count);
+            c->reach = real(p, "dal");
+            c->grows = real(p, "rosnie");
+            const V b = vec(p.at("barwa"), "barwa");
+            const float much = real(p, "ile");
+            c->light = V{1, 1, 1} - (V{1, 1, 1} - b) * much;
+        } else {
+            c->dark = vec(p.at("ciemno"), "ciemno");
+            c->light = vec(p.at("jasno"), "jasno");
+            c->nearest = real(p, "zasieg");
+            c->fades = real(p, "gasnie");
+        }
+        return c;
     }
     void mirrorOf(int k, const Json& p, InkPose& ink) {
         InkMirror m;
@@ -2270,6 +2372,22 @@ class Record {
                 w.amount = real(p, "ile");
                 w.color = color(p.at("barwa"), "barwa");
                 ink.washes.push_back(w);
+            } else if ((op == "cienie" || op == "rzutnik") && o.drawn && known(j)) {
+                InkWash w;
+                w.kind = InkWash::Cast;
+                w.cast = castOf(j.at("param"));
+                w.color = w.cast->light;
+                w.end = w.cast->dark;
+                ink.washes.push_back(w);
+            } else if (op == "oswietl" && o.drawn && known(j)) {
+                const Json& p = j.at("param");
+                InkWash w;
+                w.kind = InkWash::Lamp;
+                w.beyond = vec(p.at("P"), "P");
+                w.blur = real(p, "r");
+                w.color = vec(p.at("jasno"), "jasno");
+                w.end = vec(p.at("ciemno"), "ciemno");
+                ink.washes.push_back(w);
             } else if (op == "bryly" && o.drawn) {
                 bodiesOf(j.at("param"), ink);
             } else if (op == "swiatla" && o.drawn) {
@@ -2306,12 +2424,30 @@ class Record {
                 s->width = size[0].integer("rozmiar", 1, 16384);
                 s->height = size[1].integer("rozmiar", 1, 16384);
                 const auto at = shot.get<std::uint16_t>(p.at("gdzie").text("gdzie"), {-1, 2});
-                const auto tiles = shot.get<u8>(p.at("kafle").text("kafle"),
-                                                {int(at.count / 2), 8 * InkSheet::side * InkSheet::side});
+                // Eight numbers to a pixel: what is added, and what is left of the frame below. A plain
+                // picture with its cover has four.
+                constexpr size_t side = size_t(InkSheet::side) * InkSheet::side * 4;
+                const auto tiles = shot.get<u8>(p.at("kafle").text("kafle"), {int(at.count / 2), -1});
+                const bool plain = tiles.shape[1] == side;
+                if (!plain && tiles.shape[1] != 2 * side)
+                    throw runtime_error("A sheet over a drawing has an unexpected shape");
                 s->at.resize(at.count / 2);
                 std::memcpy(s->at.data(), at.data, at.count * sizeof(std::uint16_t));
-                s->rgba.assign(tiles.data, tiles.data + tiles.count);
+                if (plain) {
+                    s->rgba.resize(2 * tiles.count);
+                    for (size_t i = 0; i < tiles.count; ++i) {
+                        const size_t to = i / side * 2 * side + i % side;
+                        s->rgba[to] = tiles.data[i];
+                        s->rgba[to + side] = u8(255 - tiles.data[i | 3]);
+                    }
+                } else
+                    s->rgba.assign(tiles.data, tiles.data + tiles.count);
+                l.front = real(p, "tyl", 0) <= 0;
                 l.sheet = s;
+                ink.layers.push_back(l);
+            } else if (op == "szyba" && o.drawn) {
+                InkLayer l;
+                l.glass = glassOf(j.at("param"));
                 ink.layers.push_back(l);
             } else if (isSheet(j) && o.drawn) {
                 const string name = j.at("param").at("obraz").text("obraz");
@@ -2718,16 +2854,16 @@ class Traced {
 };
 } // namespace
 
-std::vector<float> puddles() {
+std::vector<float> clouds(unsigned seed, double largest, double wide) {
     // Five lattices of random numbers, each one finer and weaker, laid over the sheet as cubic curves.
     constexpr int side = 512;
-    Numbers draw(77);
+    Numbers draw(seed);
     std::vector<double> sum(size_t(side) * side);
     double all = 0;
     for (int octave = 0; octave < 5; ++octave) {
-        const double patch = 120. / (1 << octave), weight = std::pow(.55, octave);
+        const double patch = largest / (1 << octave), weight = std::pow(.55, octave);
         const int rows = std::max(2, int(side / patch)) + 3,
-                  columns = std::max(2, int(side / patch / 1.8)) + 3;
+                  columns = std::max(2, int(side / patch / wide)) + 3;
         std::vector<double> knots(size_t(rows) * size_t(columns));
         for (auto& v : knots)
             v = draw();
@@ -3007,6 +3143,29 @@ class Reel {
     }
 };
 } // namespace
+void listUnknown(std::istream& in, const fs::path& home, const RecordOptions& options, std::ostream& out) {
+    RecordOptions o = options;
+    auto film = std::make_shared<Gallery>();
+    Blob b;
+    for (int piece = 0; Blob::next(in, b);) {
+        if (b.info.has("aktor")) {
+            const string name = b.info.at("aktor").text("aktor");
+            film->actors[name] = std::make_shared<Actor>(std::move(b));
+            continue;
+        }
+        std::set<string> names;
+        o.unknown = &names;
+        try {
+            Record(std::move(b), home, o, film);
+        } catch (const std::exception& e) {
+            names.insert(e.what());
+        }
+        for (const auto& n : names)
+            out << piece << '\t' << n << '\n';
+        ++piece;
+    }
+    out.flush();
+}
 World readRecords(std::istream& in, const fs::path& home, const RecordOptions& options) {
     if (!options.drawn)
         throw runtime_error("A stream of records needs --path ink");

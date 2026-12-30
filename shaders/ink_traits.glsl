@@ -13,6 +13,7 @@ struct Lamp {
     vec4 key;   // direction, 1 when the figure takes shadows
     vec4 rim;   // direction, width in pixels
     vec4 color;
+    vec4 bulb;  // where it hangs, 1 when it is near enough for every point to have its own direction
 };
 struct Mark { vec3 rest; uint over; };
 layout(std430, binding = 7) readonly buffer Traits { Trait trait[]; };

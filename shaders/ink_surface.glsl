@@ -169,6 +169,10 @@ void main() {
         if (dot(plane, eye.xyz - at) * dot(plane, n) < 0.)
             n = -n;
 #endif
+#ifdef PAINTED
+        if (lamp_.bulb.w > 0.)
+            toKey = normalize(lamp_.bulb.xyz - at);
+#endif
         float tone = dot(n, toKey);
 #ifdef PAINTED
         own = (f.w >> 16 & 255u) > 15u ? f.w >> 16 & 255u : 0u;

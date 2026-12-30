@@ -9,7 +9,7 @@ namespace forge {
 // Paints the set of a recorded drawing into two pictures of the size of the frame. `behind` is everything
 // the figures stand in front of. `before` holds, with its cover, what stands in front of them.
 class PaintedSet {
-    gl::Program sky, card, halo, wash, wet, ring, layer, reach, glow_, sheen;
+    gl::Program sky, card, halo, wash, wet, ring, layer, reach, glow_, sheen, pane, trail, drop;
     gl::Texture spare, depth, nearDepth, figures[2]; // figures: how close they stand, see ink_near.glsl
     // The wet floor: the mirrored set and its blurs in half the size, brightness, places of water, rings.
     gl::Texture mirror, mirrorDepth, sharp[2], soft[2], streak, bright[2], pools, rings, noise;
@@ -21,6 +21,13 @@ class PaintedSet {
     std::unordered_map<const InkGround*, Laid> grounds;
     unsigned targets[6]{};
     std::vector<std::unique_ptr<gl::Texture>> soft_;
+    // Glass: a small copy with its blur, the picture through the plate, trails, drops, and what they are made
+    // of.
+    gl::Texture small[2], plate, trailed, dropped, patchy;
+    gl::Buffer marks, edges, breaths;
+    unsigned marked[2]{};
+    gl::Texture cast[2]; // what stands before a lamp, and how far from it
+    std::shared_ptr<const InkCast> thrown;
     int w = 0, h = 0;
     struct Hung {
         PicturePtr picture; // held, so that no other picture can take its address
@@ -34,6 +41,7 @@ class PaintedSet {
     gl::Texture sheet[2]; // what an InkSheet adds, and what it leaves
     std::vector<std::array<std::uint16_t, 2>> laid;
     void lay(const InkSheet& s);
+    void throwOn(const std::shared_ptr<const InkCast>& c);
     const gl::Texture& texture(const PicturePtr& p, bool passing = false);
     void makeMirror();
     void makeWet();
@@ -54,6 +62,9 @@ class PaintedSet {
     // Layers are kept by their number. blurred() takes a picture out of `drawn`, over() lays one on `target`.
     void blurred(size_t number, const gl::Texture& drawn, float sigma);
     void over(gl::Texture& target, const InkLayer& l, size_t number);
+    // `seen` is the doubled map of the figures: who stands closer than the glass stays clear.
+    void look(gl::Texture& target, const InkGlass& g, const Stage& stage, const gl::Texture& seen,
+              float unit);
     // `frame` is the block of the shaders, `half` the same for a picture of half the size.
     void draw(const InkPose& pose, const Stage& stage, const gl::Texture& seen, float unit,
               const gl::Buffer& frame, const gl::Buffer& half);

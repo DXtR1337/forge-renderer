@@ -125,14 +125,15 @@ void main() {
     c *= clamp(min(min(a.x, b.x), min(a.y, b.y)) + .75, 0., 1.) * tint.w;
     if (c.a <= .002)
         discard;
-    // The nearest figure in this pixel decides whether the card belongs before or behind it.
+    // The nearest figure in this pixel decides whether the card belongs before or behind it. It may sink a
+    // little: a saucer lies on a floor that is flat only in the painting.
     float figure = 0.;
     ivec2 p = 2 * ivec2(gl_FragCoord.xy);
     for (int i = 0; i < 4 && mode < 4; ++i) {
         vec2 s = texelFetch(seen, p + ivec2(i & 1, i >> 1), 0).rg;
         figure = max(figure, s.x > 0. ? s.y : 0.);
     }
-    bool front = figure > 0. && 1. / max(away - slack, .02) > figure;
+    bool front = figure > 0. && 1. / (away + .03) > figure;
     if (front != ((mode & 1) == 1))
         discard;
     if ((mode & 2) == 2) {

@@ -14,7 +14,7 @@ layout(std140, binding = 0) uniform Frame {
     vec4 mapNear;  // centre of the map around the moving mesh, half its edge
     vec4 mapFar;   // the same around the whole set
     vec4 mapSpan;  // lowest and highest position along the key light, noise in a stroke, smallest patch
-    vec4 zenith, horizon;
+    vec4 zenith, horizon; // colours; what is known of the frame before, see ink.cpp, and the thinnest stroke
     vec4 mist;     // display colour, density per metre
     vec4 finish;   // bloom, grain, vignette, frame number
     vec4 keyColor; // display colour of the key light

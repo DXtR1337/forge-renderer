@@ -15,6 +15,32 @@ layout(std430, binding = 5) readonly buffer Marks { Mark mark[]; };
 layout(binding = 3) uniform usampler2D painted;
 layout(binding = 4) uniform usampler2D nearBody;
 layout(binding = 5) uniform usampler2D farBody;
+layout(std430, binding = 8) readonly buffer Earlier { Point earlier[]; };
+layout(binding = 6) uniform usampler2D shown; // the frame before: paint, light, deep light, strokes
+layout(r32ui, binding = 2) writeonly uniform uimage2D was;
+// What the frame before showed of this place: 1, then light, deep light and strokes as in `shown`. 0 for nothing.
+uint before(uvec4 f, vec3 w, uint field) {
+    Point a = earlier[f.x], b = earlier[f.y], d = earlier[f.z];
+    if (min(a.q, min(b.q, d.q)) <= 0.)
+        return 0u;
+    w *= vec3(a.q, b.q, d.q);
+    ivec2 at = ivec2(floor((vec2(a.at) * w.x + vec2(b.at) * w.y + vec2(d.at) * w.z) / (w.x + w.y + w.z) / (2. * UNIT)));
+    uint found = 0u, stroke = 0u, name = uint(trait[field].edge.w);
+    int nearest = 99;
+    for (int y = -1; y <= 1; ++y)
+        for (int x = -1; x <= 1; ++x) {
+            ivec2 q = at + ivec2(x, y);
+            if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, ivec2(size.xy))))
+                continue;
+            uint v = texelFetch(shown, q, 0).r;
+            stroke = max(stroke, v >> 25 & 31u);
+            if ((v & 32767u) == name && x * x + y * y < nearest) {
+                nearest = x * x + y * y;
+                found = 1u | (v >> 15 & 1023u) << 1;
+            }
+        }
+    return found == 0u ? 0u : found | stroke << 11;
+}
 uint own = 0u; // a surface takes no shadow from its own body
 bool lit(sampler2D map, usampler2D bodies, vec2 at, ivec2 o, float depth) {
     ivec2 p = clamp(ivec2(floor(at)) + o, ivec2(0), textureSize(map, 0) - 1);
@@ -127,6 +153,12 @@ void main() {
     uvec4 found = uvec4(0u);
     vec3 value[4];
     uint jumps = 0u;
+#ifdef PAINTED
+    uvec4 faces_[4];
+    vec3 shares[4];
+    uint past = 0u;
+    int looked = -1;
+#endif
     for (int i = 0; i < 4; ++i) {
         ivec2 c = 2 * p + ivec2(i & 1, i >> 1);
         vec2 s = texelFetch(seen, c, 0).rg;
@@ -155,6 +187,14 @@ void main() {
         w.x = 1. - w.y - w.z;
         w *= vec3(a.q, b.q, d.q);
         w /= w.x + w.y + w.z;
+#ifdef PAINTED
+        faces_[i] = f;
+        shares[i] = w;
+        if (zenith.w > 1.5 && looked < 0) {
+            past = before(f, w, found[i]);
+            looked = i;
+        }
+#endif
         Vertex A = vertex[f.x], B = vertex[f.y], D = vertex[f.z];
         vec3 at = A.a.xyz * w.x + B.a.xyz * w.y + D.a.xyz * w.z;
         vec3 n = vec3(A.a.w, A.b.xy) * w.x + vec3(B.a.w, B.b.xy) * w.y + vec3(D.a.w, D.b.xy) * w.z;
@@ -201,6 +241,13 @@ void main() {
             best = i;
         }
     }
+#ifdef PAINTED
+    if (zenith.w > .5) {
+        if (looked >= 0 && found[best] != found[looked])
+            past = found[best] == 0u ? 0u : before(faces_[best], shares[best], found[best]);
+        imageStore(was, p, uvec4(past));
+    }
+#endif
     vec3 sum = vec3(0.);
     for (int i = 0; i < 4; ++i)
         if (found[i] == found[best])

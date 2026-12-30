@@ -3,6 +3,7 @@
 // leaves dots, and dots blink from one drawing to the next.
 layout(rgba16ui, binding = 0) uniform uimage2D fields; // the top bit of each sample marks a step
 layout(location = 0) uniform int step_;    // 0 runs, 1 join, 2 count, 3 drop
+layout(r8, binding = 1) writeonly uniform image2D pressed;
 layout(location = 1) uniform float least;  // pixels at 1080 lines of a stroke that is one pixel wider all around
 
 bool marked(ivec2 p, ivec2 extent) {
@@ -31,6 +32,8 @@ void main() {
                 run = at;
                 parent[at] = at;
                 count[at] = 0;
+                for (int k = 0; zenith.w > .5 && k < 3; ++k)
+                    tally[3 * at + k] = 0;
             }
             start[at] = run;
         }
@@ -51,7 +54,21 @@ void main() {
             while (j < end && start[j] == a)
                 ++j;
             atomicAdd(count[root(a)], j - i);
+            if (zenith.w > .5) {
+                ivec3 sum = ivec3(0);
+                for (int k = i; k < j; ++k) {
+                    uint v = texelFetch(was, ivec2(k % w, p.y), 0).r;
+                    int there = int(v >> 11 & 31u);
+                    sum += ivec3(v & 1u, there > 4, there > 4 ? there : 0);
+                }
+                note(root(a), sum);
+            }
         }
+    } else if (zenith.w > .5) {
+        int there = presence(root(a), count[root(a)], least * size.w, false, 5);
+        imageStore(pressed, p, vec4(float(there) / 3.));
+        if (there == 0)
+            imageStore(fields, p, imageLoad(fields, p) & 32767u);
     } else if (float(count[root(a)]) < least * size.w)
         imageStore(fields, p, imageLoad(fields, p) & 32767u);
 }

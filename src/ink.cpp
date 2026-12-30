@@ -79,10 +79,11 @@ class Drawing {
     static constexpr double nearest = .05, guard = 40000, unit = 16384;
     std::unordered_map<u32, u32> known;
     size_t fixedVertices = 0, fixedFaces = 0, resident = 0, residentFaces = 0;
-    Buffer pointBuffer, faceBuffer, vertexBuffer, inkBuffer, traitBuffer, markBuffer;
+    Buffer pastBuffer, pointBuffer, faceBuffer, vertexBuffer, inkBuffer, traitBuffer, markBuffer;
     size_t inksSent = 0;
     std::vector<Trait> traits;
     std::vector<InkMark> marks;
+    std::unordered_map<std::uint64_t, std::vector<Point>> earlier; // vertices of each thing by their numbers
 
     struct Corner {
         double c[3];
@@ -252,7 +253,7 @@ class Drawing {
     // A record names a field for every material, whether this frame shows it or not.
     void paint(const World& world, const Mesh& mesh, const InkPose& ink) {
         if (ink.styles.size() > world.materials.size() || ink.styles.size() > 32766 || ink.lamps.empty() ||
-            ink.marks.size() != mesh.vertices.size() || ink.parts.size() != mesh.faces.size())
+            ink.marks.size() != mesh.vertices.size() || ink.numbers.size() != mesh.vertices.size() || ink.parts.size() != mesh.faces.size())
             throw runtime_error("A recorded drawing does not fit its mesh");
         inks.assign(1, Ink{});
         traits.assign(1, Trait{});
@@ -273,7 +274,7 @@ class Drawing {
                                s.views ? u32(s.view) | u32(s.views) << 16 : 0},
                               {s.soft, s.patch, s.gap, s.tone},
                               {s.gapLow, s.gapHigh, float(s.body), s.relief},
-                              {s.front, s.head, s.skin ? 1.f : 0.f, 0}});
+                              {s.front, s.head, s.skin ? 1.f : 0.f, float(s.name)}});
         }
         marks = ink.marks;
         vertices = mesh.vertices;
@@ -375,6 +376,33 @@ class Drawing {
             glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 7, traitBuffer.id);
         }
     }
+    // Where every vertex stood in the drawing that is remembered, in the order of this one. 0 for a new one.
+    void recall(int slot, const InkPose& ink) {
+        std::vector<Point> was(points.size());
+        for (const auto& b : ink.blocks) {
+            const auto it = earlier.find(b.name);
+            if (it == earlier.end())
+                continue;
+            for (size_t i = b.first; i < b.first + b.count; ++i)
+                if (const u32 n = ink.numbers[i]; n < it->second.size())
+                    was[i] = it->second[n];
+        }
+        pastBuffer.upload(slot, was, true);
+    }
+    void remember(const InkPose& ink) {
+        earlier.clear();
+        for (const auto& b : ink.blocks) {
+            auto& to = earlier[b.name];
+            for (size_t i = b.first; i < b.first + b.count; ++i) {
+                const u32 n = ink.numbers[i];
+                if (n == ~0u)
+                    continue;
+                if (n >= to.size())
+                    to.resize(size_t(n) + 1);
+                to[n] = points[i];
+            }
+        }
+    }
     const Buffer& palette() const { return inkBuffer; }
     std::uint64_t reserved() const {
         return pointBuffer.capacity + faceBuffer.capacity + vertexBuffer.capacity + inkBuffer.capacity;
@@ -398,7 +426,7 @@ struct Programs {
             extra);
         line.compile(d, {"ink.glsl", "ink_frame.glsl", "ink_traits.glsl", "ink_line.glsl"}, extra);
         if (painted) {
-            brief.compile(d, {"ink_frame.glsl", "ink_forest.glsl", "ink_short.glsl"});
+            brief.compile(d, {"ink_frame.glsl", "ink_forest.glsl", "ink_short.glsl"}, extra);
             paint.compile(d, {"ink_frame.glsl", "ink_traits.glsl", "ink_paint.glsl"}, extra);
             pen.compile(d, {"ink_frame.glsl", "ink_mark.glsl"}, "", true);
             eye.compile(d, {"ink_frame.glsl", "ink_mark.glsl"}, "#define EYE 1\n", true);
@@ -735,7 +763,7 @@ void renderInk(World& world, const Options& o, const Submit& submit) {
     glClipControl(GL_LOWER_LEFT, GL_ZERO_TO_ONE);
     glDepthFunc(GL_GREATER);
     glEnable(GL_DEPTH_TEST);
-    Buffer frameBuffer, halfFrame, forest[5], state;
+    Buffer frameBuffer, halfFrame, forest[5], state, tally;
     const size_t pixels = size_t(w) * h;
     for (int i = 0; i < 5; ++i)
         forest[i].put(i, nullptr, pixels * 4, true);
@@ -757,6 +785,12 @@ void renderInk(World& world, const Options& o, const Submit& submit) {
     Stage last{};
     int held = -1;
     bool painted = false, based = false;
+    // What the last frame of a steady shot showed: paint, presence of light, of deep shade and of strokes.
+    struct {
+        Texture shown[2], was, pressed;
+        std::uint64_t shot = 0;
+        int frame = -9, last = 0; // which of the two textures holds that frame
+    } memory;
     auto ask = [&](int frame) {
         Pose pose;
         world.animate(pose, double(frame) / o.fps);
@@ -870,8 +904,14 @@ void renderInk(World& world, const Options& o, const Submit& submit) {
         const float middle = dot(all.empty() ? subject : all.centre(), lamps.key),
                     reach = (all.empty() ? 1.f : all.radius()) * 1.05f + .1f;
         f.mapSpan = {{middle - reach, middle + reach, .30f * look.boil}, .016f * look.patch};
-        f.zenith = {display(s.rows[4].xyz), 0};
-        f.horizon = {display(s.rows[5].xyz), 0};
+        // 0 every frame decides for itself, 1 the first frame of a shot, 2 a drawing that is held, 3 a new one
+        const bool steady = ink && ink->steady && !cutout;
+        const int since = steady && memory.shot == ink->shot ? ink->frame - memory.frame : -1;
+        f.zenith = {display(s.rows[4].xyz), !steady                                    ? 0.f
+                                            : since < 0 || since > 1                   ? 1.f
+                                            : ink->frame / 2 == memory.frame / 2       ? 2.f
+                                                                                       : 3.f};
+        f.horizon = {display(s.rows[5].xyz), ink ? ink->thin : 0.f};
         f.mist = {display(s.rows[6].xyz), s.rows[4].w * look.mist};
         f.finish = {{.45f * look.bloom, .020f * look.grain, .35f * look.vignette}, float(r.index)};
         f.keyColor = {display(lamps.tint), 0};
@@ -958,6 +998,20 @@ void renderInk(World& world, const Options& o, const Submit& submit) {
                 glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, painter->lamps.id);
             }
             times.stamp(2);
+            if (steady) {
+                if (!memory.was.id) {
+                    for (auto* t : {&memory.shown[0], &memory.shown[1], &memory.was})
+                        t->make(15, w, h, GL_R32UI);
+                    memory.pressed.make(15, w, h, GL_R8);
+                    tally.put(8, nullptr, pixels * 12, true);
+                }
+                drawing.recall(8, *ink);
+                drawing.bind();
+                memory.shown[memory.last].unit(6);
+                memory.was.image(2);
+                const float none = 0;
+                glClearTexImage(memory.pressed.id, 0, GL_RED, GL_FLOAT, &none);
+            }
             p.surface.use();
             seen.unit(0);
             mapNear.unit(1);
@@ -977,6 +1031,11 @@ void renderInk(World& world, const Options& o, const Submit& submit) {
                 for (int i = 0; i < 3; ++i)
                     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, i, forest[i].id);
                 fields.image(0, GL_READ_WRITE);
+                if (steady) {
+                    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 8, tally.id);
+                    memory.was.unit(2);
+                    memory.pressed.image(1);
+                }
                 glUniform1f(1, ink->shortest);
                 for (int step = 0; step < 4; ++step) {
                     glUniform1i(0, step);
@@ -994,8 +1053,11 @@ void renderInk(World& world, const Options& o, const Submit& submit) {
                     weights[0].unit(1);
                     steps[0].unit(2);
                     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, drawing.palette().id);
-                } else
+                } else {
                     fields.unit(0);
+                    if (steady)
+                        memory.pressed.unit(1);
+                }
                 ids[k].image(0);
                 weights[k].image(1);
                 steps[k].image(2);
@@ -1023,6 +1085,12 @@ void renderInk(World& world, const Options& o, const Submit& submit) {
             tones[2].unit(0);
             fields.unit(1);
             tones[0].image(0);
+            if (steady) {
+                glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 8, tally.id);
+                memory.was.unit(2);
+                memory.pressed.unit(3);
+                memory.shown[1 - memory.last].image(1);
+            }
             for (int kind = 0; kind < (ink ? 5 : 3); ++kind) {
                 glUniform1i(1, kind);
                 for (int step = 0; step < 4; ++step) {
@@ -1033,6 +1101,12 @@ void renderInk(World& world, const Options& o, const Submit& submit) {
             }
             glUniform1i(0, 4);
             spread(pixels);
+            if (steady) {
+                memory.last = 1 - memory.last;
+                memory.shot = ink->shot;
+                memory.frame = ink->frame;
+                drawing.remember(*ink);
+            }
             glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT |
                             GL_BUFFER_UPDATE_BARRIER_BIT);
             {

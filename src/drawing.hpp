@@ -214,8 +214,21 @@ struct InkLayer {
     bool front = true;
 };
 
+// The vertices of one thing in the mesh of a frame.
+struct InkBlock {
+    std::uint64_t name = 0;
+    size_t first = 0, count = 0;
+};
 struct InkPose {
-    int drawing = 0;                       // changes when the figures are drawn anew
+    int drawing = 0; // changes when the figures are drawn anew
+    // Strokes and patches of tone come and go over three drawings, and one that is there leaves later than it
+    // would come. For that the frames of a shot follow each other, and every vertex knows its number on its
+    // thing.
+    bool steady = false;
+    std::uint64_t shot = 0;
+    std::vector<InkBlock> blocks;
+    std::vector<u32> numbers;
+    float thin = 0;                        // a stroke never gets thinner than this share of its width
     std::vector<InkStyle> styles;          // one per material
     std::vector<InkLamp> lamps;            // see InkStyle::lamp
     std::vector<PicturePtr> maps;          // see InkStyle::map

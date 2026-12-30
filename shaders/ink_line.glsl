@@ -218,6 +218,9 @@ void main() {
     const vec4 veil = vec4(0.);
     const bool plain = true;
 #endif
+    // The noise takes a stroke down to nothing, unless the record sets a floor. A step in depth is a blurred
+    // line and needs a higher one, .8, to be there in every drawing.
+    float thin = horizon.w > 0. ? (horizon.w - 1.) / 1.1 : -9.;
     if (plain && w.x > .9999 && texelFetch(steps, pixel, 0).r < .02) {
         color = paint(f.x, vec2(pixel), vec2(pixel), noise, f.x == 0u ? Near(vec2(1.), vec2(1.), 0.) : read(f.x, vec2(pixel)));
         imageStore(drawn, pixel, vec4(color.rgb * (1. - veil.a) + veil.rgb, color.a));
@@ -281,14 +284,15 @@ void main() {
             if (min(A.light.w, B.light.w) > 0. && A.line.w == B.line.w)
                 weight = .62 * min(A.light.w, B.light.w);
 #endif
-            stroke = strokeCover(strokeHalf(right.w, weight, max(size1, size2), noise), apart);
+            stroke = strokeCover(strokeHalf(right.w, weight, max(size1, size2), max(noise, thin)), apart);
             // Where no stroke hides the border, choosing one side per sample would move an upright edge in
             // steps of half a pixel. A ramp as wide as the distance between the samples moves it evenly.
             if (apart < .25)
                 c = mix(paint(b, at, at, noise, m), c, .5 + 2. * apart);
         }
         if (a != 0u && A.light.w > 0.)
-            stroke = max(stroke, strokeStep(jump, max(1.05, .8 * size.w), right.w * min(1., A.light.w), size1, noise));
+            stroke = max(stroke, strokeStep(jump, max(1.05, .8 * size.w), right.w * min(1., A.light.w), size1,
+                                            zenith.w > .5 ? max(noise, -.18) : noise));
         if (stroke > 0.) {
             // The darker of the two inks draws the border. The sky has none.
             uint owner = A.light.w <= 0. ? b : B.light.w <= 0. ? a : dot(B.line.rgb, vec3(1.)) < dot(A.line.rgb, vec3(1.)) ? b : a;

@@ -57,6 +57,10 @@ A piece is `FRP1`, the length of its JSON (u32), the length of its block (u64), 
 
 ## What Forge does not know
 
+Strokes and patches of tone are dropped below a smallest size, `min_kreska` and `wyspa`. A shape near that size blinks: it passes in one drawing and fails in the next. `spokoj: 1` in a scene makes a shot steady. What is there leaves at 0.6 of the limit, what is not comes at 1.4 of it, and both take three drawings; a patch grows and shrinks instead of appearing. The noise of the pen no longer takes a stroke down to nothing either: `kreska_min`, a share of its width, is then at least 0.55. Without `spokoj` every frame decides for itself and `kreska_min` works alone.
+
+A steady shot remembers its last drawing, so its frames have to come in order, from any number of pieces. If a render starts in the middle of a shot, the first three drawings may differ a little from those of the whole shot: give a computer whole shots, or let it start six frames early and drop them.
+
 A record may ask for something Forge does not know. It then stops and lists the names. `--partial` draws the rest and prints the same list. `--unknown` only prints it, one name in a line after the number of the piece, and draws nothing. That is quick enough to ask before a long render.
 
 ## Limits

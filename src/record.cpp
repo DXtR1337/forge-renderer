@@ -352,10 +352,12 @@ struct Build {
     Mesh mesh;
     std::vector<InkMark> marks;
     std::vector<std::uint16_t> parts;
-    int extra = 0; // what the faces add to the number of their part
-    u32 add(const Vertex& v, const InkMark& m) {
+    std::vector<u32> numbers; // of the vertices on their thing, ~0 for those that a cut made
+    int extra = 0;            // what the faces add to the number of their part
+    u32 add(const Vertex& v, const InkMark& m, u32 number = ~0u) {
         mesh.vertices.push_back(v);
         marks.push_back(m);
+        numbers.push_back(number);
         return u32(mesh.vertices.size() - 1);
     }
     void face(u32 a, u32 b, u32 c, int material, int part) {
@@ -1243,7 +1245,7 @@ class Record {
                                  : onFace                        ? masked[v[k]]
                                                                  : plain[v[k]];
                     if (known == ~0u)
-                        known = b.add(c[k].v, c[k].m);
+                        known = b.add(c[k].v, c[k].m, shared ? v[k] : ~0u);
                     id[k] = known;
                 }
                 b.face(id[0], id[1], id[2], material, part);
@@ -1421,7 +1423,7 @@ class Record {
         for (size_t i = 0; i < s.p.shape[0]; ++i) {
             const float *q = &s.p[3 * i], *d = &s.n[3 * i];
             const V p{q[0], q[1], q[2]}, n{d[0], d[1], d[2]};
-            b.add({where(p), where.normal(n), 0, 0}, {p, 0});
+            b.add({where(p), where.normal(n), 0, 0}, {p, 0}, u32(i));
         }
         const int part = truth(ob, "rzuca", true) ? 0 : 15;
         (void)index;
@@ -1546,15 +1548,27 @@ class Record {
                     m.focus = place(ob.at("glowa"),
                                     "glowa")(vec(t.actor->file.info.at("zastepcza").at("srodek"), "srodek"));
             }
+            const size_t first = m.build.numbers.size();
             if (t.actor)
                 figure(m, t, index, eye, l.key);
             else
                 prop(m, t, index);
+            const string id = ob.at("id").text("id");
+            ink.blocks.push_back({std::hash<string>{}(id), first, m.build.numbers.size() - first});
+            for (int f = 0; f < fieldsPerFigure; ++f)
+                ink.styles[size_t(t.base + f)].name =
+                    1 + int((std::hash<string>{}(id) % 499 * fieldsPerFigure + size_t(f)) % 32767);
             m.things.push_back(std::move(t));
             ++index;
         }
         ink.marks = m.build.marks;
         ink.parts = m.build.parts;
+        ink.numbers = m.build.numbers;
+        ink.steady = real(scene, "spokoj", 0) > 0;
+        ink.thin = std::clamp(real(scene, "kreska_min", 0), 0.f, 1.f);
+        if (ink.steady)
+            ink.thin = std::max(ink.thin, .55f);
+        ink.shot = std::hash<string>{}(shot.info.get("ujecie", "") + " " + o.track);
         ink.line = real(scene, "kreska") * real(scene, "gruba");
         ink.shortest = real(scene, "min_kreska", 0);
         ink.frame = filmFrame(k);

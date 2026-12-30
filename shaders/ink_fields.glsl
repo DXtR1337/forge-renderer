@@ -5,6 +5,7 @@
 layout(local_size_x = 8, local_size_y = 8) in;
 #ifdef ACROSS
 layout(binding = 0) uniform usampler2D fields;
+layout(binding = 1) uniform sampler2D pressed; // how present the strokes are, in a steady shot
 #else
 layout(binding = 0) uniform usampler2D ids;
 layout(binding = 1) uniform sampler2D weights;
@@ -46,7 +47,10 @@ void main() {
         uvec4 f = texelFetch(fields, clamp(p + ivec2(j, 0), ivec2(0), extent - 1), 0);
         uvec4 jump = f >> 15;
         // One line of samples covers half a pixel. The factor two makes its height one before the blur.
-        line += h * float(jump.x + jump.y + jump.z + jump.w) * .5;
+        float marks = float(jump.x + jump.y + jump.z + jump.w) * .5;
+        if (marks > 0. && zenith.w > .5)
+            marks *= texelFetch(pressed, clamp(p + ivec2(j, 0), ivec2(0), extent - 1), 0).r;
+        line += h * marks;
         f &= 32767u;
         if (f.x == f.y && f.x == f.z && f.x == f.w)
             add(f.x, g);

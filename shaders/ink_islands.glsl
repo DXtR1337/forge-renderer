@@ -14,6 +14,10 @@ layout(location = 1) uniform int kind;  // 0 the whole field, 1 light, 2 deep sh
 // are measured: a lock of hair that is half light and half shade becomes one of them, and does not swap.
 // Kinds 3 and 4 are that second look at 1 and 2.
 layout(binding = 1) uniform usampler2D fields; // of the four samples of a pixel
+layout(binding = 3) uniform sampler2D pressed;
+layout(r32ui, binding = 1) writeonly uniform uimage2D shown; // for the next frame, see ink_surface.glsl
+// Presence of a patch that is small enough to ask, one more than its thirds, in three bits for each kind.
+#define THIRDS(k) (5 + 3 * (k))
 #define EDGE (kind > 2 ? kind - 2 : kind)
 #else
 #define EDGE kind
@@ -58,6 +62,10 @@ void main() {
                 run = at;
                 parent[at] = at;
                 count[at] = 0;
+#ifdef PAINTED
+                for (int k = 0; zenith.w > .5 && k < 3; ++k)
+                    tally[3 * at + k] = 0;
+#endif
             }
             start[at] = run;
             // Bits: 1 light, 2 open, 8 and 16 the patches of each that change sides, 64 and 128 those of the
@@ -90,6 +98,18 @@ void main() {
             uint f = texelFetch(source, p, 0).g & 65535u;
             if (kind == 0 && f != 0u)
                 atomicAdd(total[int(trait[f].span.z)], j - i);
+            if (zenith.w > .5 && kind > 0 && ((side[i] & uint(EDGE)) != 0u) != (kind > 2)) {
+                ivec3 sum = ivec3(0);
+                for (int k = i; k < j; ++k) {
+                    if (kind > 2 && (side[k] & (4u << EDGE)) != 0u)
+                        continue; // it is light that leaves, and has a presence of its own
+                    uint v = texelFetch(was, ivec2(k % w, p.y), 0).r;
+                    int there = int(v >> (EDGE == 1 ? 1 : 6) & 31u);
+                    there = (v & 1u) == 0u ? 0 : kind > 2 ? 30 - there : there;
+                    sum += ivec3(v & 1u, there > 4, there > 4 ? there : 0);
+                }
+                note(root(a), sum);
+            }
 #endif
         }
     } else if (step_ == 3) {
@@ -106,6 +126,18 @@ void main() {
 #else
         float edge = mapSpan.w * unpackHalf2x16(v.y >> 16).x, least = edge * edge;
 #endif
+#ifdef PAINTED
+        if (zenith.w > .5) {
+            least = least > 0. ? max(20. * size.w * size.w, least) : 0.;
+            if (fieldOf(p, field) != 0u && float(area) < 4. * least && ((side[i] & uint(EDGE)) != 0u) != (kind > 2)) {
+                // Light that is on its way out counts as shade at once. Measured any later, the shade around it
+                // would be found too small as well, and the two would trade places.
+                int there = presence(root(a), area, least, 5 * whole[i] < 7 * area, 2);
+                side[i] |= uint(there + 1) << THIRDS(kind) | (leaving ? (kind > 2 ? 32u : 4u) << EDGE : 0u);
+            }
+            return;
+        }
+#endif
         if (fieldOf(p, field) != 0u && least > 0. && float(area) < max(20. * size.w * size.w, least) && 5 * whole[i] >= 7 * area)
 #ifdef PAINTED
             if (((side[i] & uint(EDGE)) != 0u) != (kind > 2)) // light patches, then those of shade
@@ -119,9 +151,30 @@ void main() {
         vec2 s = vec2(unpackSnorm2x16(v.x).x);
         s = vec2(toneSign(s.x, ink[field].shade.w), toneSign(s.y, ink[field].deep.w));
 #ifdef PAINTED
-        if ((bits & 72u) != 0u)
+        if (zenith.w > .5) {
+            vec2 light = vec2(greaterThan(s, vec2(0.)));
+            for (int k = 1; k < 5; ++k) {
+                uint there = bits >> THIRDS(k) & 7u;
+                if (there == 0u)
+                    continue;
+                int e = (k - 1) & 1;
+                // Light that leaves is not part of the shade around it. If even together they are too small,
+                // light has it: it stays as it was.
+                bool gone = (bits & (8u << e)) != 0u;
+                if (gone && (k > 2 || (bits & (64u << e)) != 0u))
+                    continue;
+                float share = float(there - 1u) / 3., other = k > 2 ? .42 : -.42;
+                s[e] = mix(other, s[e], share);
+                light[e] = k > 2 ? 1. - share * (1. - light[e]) : share * light[e];
+            }
+            uvec2 levels = uvec2(light * 30. + .5);
+            uint strokes = uint(texelFetch(pressed, p, 0).r * 30. + .5);
+            // A pixel that two fields share is in no patch. Its tone is as it was before any of them went.
+            uint name = fieldOf(p, v.y & 65535u) == 0u ? 0u : uint(trait[v.y & 65535u].edge.w);
+            imageStore(shown, p, uvec4(name | levels.x << 15 | levels.y << 20 | strokes << 25));
+        } else if ((bits & 72u) != 0u)
             s.x = (bits & 64u) != 0u ? .42 : -.42;
-        if ((bits & 144u) != 0u)
+        if (zenith.w < .5 && (bits & 144u) != 0u)
             s.y = (bits & 128u) != 0u ? .42 : -.42;
 #else
         if ((bits & 8u) != 0u)

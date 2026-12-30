@@ -231,6 +231,48 @@ class Record(unittest.TestCase):
         self.assertLessEqual(lost(every, some)[0], lighter)
         self.assertGreater(lost(some, none)[0], .5 * lighter, "the long ones stay")
 
+    def test_a_steady_shot_changes_over_three_drawings(self):
+        def shot(name, steady, light=False, **later):  # frame 42 begins a drawing, and there the limits change
+            def change(j):
+                for scene in j["sceny"]:
+                    scene.update(spokoj=steady)
+                j["sceny"].append(dict(j["sceny"][0], **later))
+                j["tory"]["h"]["scena"] = [int(f >= 42) for f in j["tory"]["h"]["klatki"]]
+                for each in j["swiatla"] if light else ():
+                    each.update(kier=[-.98, -.2, 0], prog=.6)
+            return self.variant(name, change)
+
+        def frames(shot):
+            video, size = self.render(shot, 40, "--frames", 8, "--ink", "grain=0,boil=0"), 4 * W * H
+            return [video[i:i + size] for i in range(0, len(video), size)]
+
+        def apart(a, b):
+            return sum(abs(p - q) > 24 for p, q in zip(a[1::4], b[1::4]))
+        for what, light, limit in (("strokes", False, dict(min_kreska=1e6)), ("patches", True, dict(wyspa=100))):
+            with self.subTest(what):
+                kept, going = (frames(shot(f"{what}-{n}", 1, light, **k)) for n, k in (("kept", {}), ("going", limit)))
+                gone = frames(shot(f"{what}-gone", 0, light, **limit))
+                hard = frames(shot(f"{what}-hard", 0, light))
+                change = [apart(a, b) for a, b in zip(kept, going)]
+                whole = apart(hard[2], gone[2])
+                self.assertGreater(whole, 40)
+                self.assertEqual(change[:2], [0, 0])
+                # A drawing is held for two frames, and so is the presence of what goes.
+                self.assertLess(change[2], .8 * whole)
+                self.assertLess(change[2], min(change[4], change[6]))
+                self.assertGreater(change[6], .8 * whole)
+                self.assertLess(abs(change[3] - change[2]), .25 * whole)
+
+    def test_a_stroke_keeps_some_of_its_width(self):
+        def ink(name, **scene):  # dark pixels of the drawing with the least ink, of the three the pen repeats
+            seen = self.render(self.variant(name, lambda j: [s.update(scene) for s in j["sceny"]]), 36, "--frames", 6,
+                               "--ink", "grain=0")
+            size = 4 * W * H
+            return min(sum(v < 60 for v in seen[i + 1:i + size:4]) for i in range(0, len(seen), 2 * size))
+        free = ink("free")
+        self.assertGreater(ink("floor", kreska_min=.9), free)
+        self.assertGreater(ink("steady", spokoj=1), free)
+
     def test_half_light_and_half_shade_become_one(self):
         def side(j):  # light from her left, and a border that runs down the middle of the coat
             for light in j["swiatla"]:

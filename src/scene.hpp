@@ -111,6 +111,7 @@ struct InkStyle {
     float tone = -9;     // above -5: this tone, whatever the light does
     float soft = 1;      // blur of its tone
     int body = 0;        // whose patches of tone are measured together, below 512
+    int name = 0;        // the same number for the same paint in every frame of a film, 1 to 32767
     float patch = .003f; // smallest patch of a tone, as a share of what shows of its figure
     float gap = 1;       // step in depth that draws a stroke
     float relief = 1;    // times this where the body at rest is between these heights

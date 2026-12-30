@@ -795,10 +795,29 @@ void renderInk(World& world, const Options& o, const Submit& submit) {
     struct Memory {
         Drawing::Earlier earlier;
         Texture shown[2], was, pressed;
-        std::uint64_t shot = 0;
         int frame = -9, last = 0; // which of the two textures holds that frame
     };
-    std::array<Memory, 4> memories;
+    struct Shot { // pieces of several shots may arrive in turns, and each goes on where it stopped
+        std::uint64_t name = 0;
+        int used = -1;
+        std::array<Memory, 4> memories;
+    };
+    std::vector<std::unique_ptr<Shot>> shots;
+    auto remembered = [&](std::uint64_t name, size_t most, int now) -> Shot& {
+        auto at = std::find_if(shots.begin(), shots.end(), [&](const auto& q) { return q->name == name; });
+        if (at == shots.end()) {
+            if (shots.size() < most)
+                at = shots.insert(shots.end(), std::make_unique<Shot>());
+            else // the one that nobody has seen for the longest time leaves its textures
+                at = std::min_element(shots.begin(), shots.end(),
+                                      [](const auto& a, const auto& b) { return a->used < b->used; });
+            (*at)->name = name;
+            for (auto& m : (*at)->memories)
+                m.frame = -9;
+        }
+        (*at)->used = now;
+        return **at;
+    };
     auto ask = [&](int frame) {
         Pose pose;
         world.animate(pose, double(frame) / o.fps);
@@ -816,6 +835,8 @@ void renderInk(World& world, const Options& o, const Submit& submit) {
         const InkPose* ink = world.drawn ? whole.ink.get() : nullptr;
         if (world.drawn && !ink)
             throw runtime_error("A recorded drawing is missing in a pose");
+        auto& memories =
+            remembered(ink ? ink->shot : 0, ink && ink->keep >= size_t(1) << 30 ? 16 : 3, n).memories;
         bool still = false;
         // Figures out of focus and what a mirror shows are drawings of their own and come first, the last one
         // is the picture.
@@ -924,7 +945,7 @@ void renderInk(World& world, const Options& o, const Submit& submit) {
             // 0 every frame decides for itself, 1 the first frame of a shot, 2 a drawing that is held, 3 a
             // new one
             const bool steady = ink && ink->steady && !cutout && (!mirror || part + 1 < memories.size());
-            const int since = steady && memory.shot == ink->shot ? ink->frame - memory.frame : -1;
+            const int since = steady && memory.frame >= 0 ? ink->frame - memory.frame : -1;
             f.zenith = {display(s.rows[4].xyz), !steady                              ? 0.f
                                                 : since < 0 || since > 1             ? 1.f
                                                 : ink->frame / 2 == memory.frame / 2 ? 2.f
@@ -1128,7 +1149,6 @@ void renderInk(World& world, const Options& o, const Submit& submit) {
                 spread(pixels);
                 if (steady) {
                     memory.last = 1 - memory.last;
-                    memory.shot = ink->shot;
                     memory.frame = ink->frame;
                     drawing.remember(*ink, memory.earlier);
                 }

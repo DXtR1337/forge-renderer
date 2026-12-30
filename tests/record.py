@@ -737,6 +737,41 @@ class Record(unittest.TestCase):
         self.assertNotEqual(torn.returncode, 0)
         self.assertIn("ends inside of a piece", torn.stderr.decode(errors="replace"))
 
+    def test_pieces_of_two_shots_take_turns(self):
+        # Strokes leave a steady shot over three drawings, also when another shot comes in between.
+        def change(j):
+            for scene in j["sceny"]:
+                scene.update(spokoj=1)
+            j["sceny"].append(dict(j["sceny"][0], min_kreska=1e6))
+            j["tory"]["h"]["scena"] = [int(f >= 38) for f in j["tory"]["h"]["klatki"]]
+        shot = self.variant("turns", change)
+        for name, box in json.loads((shot.parents[1] / "plotna.json").read_text("utf-8")).items():
+            (shot.parents[1] / "plotna" / f"{name}.json").write_text(json.dumps(box), "utf-8")
+        info, block = json.loads(shot.read_text("utf-8")), shot.with_suffix(".bin").read_bytes()
+        first = info["spis"]["camera"][0]
+
+        def piece(start, end, name):
+            j = json.loads(json.dumps(info))
+            j.update(ujecie=name)
+            j["spis"]["camera"] = [first + 60 * start, "float32", [end - start, 15]]
+            j["tory"]["h"] = {n: v[start:end] if isinstance(v, list) else v for n, v in j["tory"]["h"].items()}
+            text = json.dumps(j).encode()
+            return b"FRP1" + record.struct.pack("<IQ", len(text), len(block)) + text + bytes(-len(text) % 16) + block
+
+        def film(count, *pieces):
+            p = sp.run([EXE, "render", "--record", "-", "--home", str(shot.parents[1]), "--path", "ink", "--frames",
+                        str(count), "--width", str(W), "--height", str(H), "--out", "-", "--ink", "grain=0,boil=0"],
+                       input=b"".join(pieces), capture_output=True, timeout=600)
+            self.assertEqual(p.returncode, 0, p.stderr.decode(errors="replace")[-600:])
+            return [p.stdout[i:i + 4 * W * H] for i in range(0, len(p.stdout), 4 * W * H)]
+
+        def apart(a, b):
+            return sum(abs(p - q) > 6 for p, q in zip(a[1::4], b[1::4]))
+        whole = film(4, piece(36, 40, "one"))
+        turns = film(6, piece(36, 38, "one"), piece(36, 38, "two"), piece(38, 40, "one"))
+        self.assertGreater(apart(film(1, piece(38, 39, "one"))[0], whole[2]), 40)
+        self.assertEqual([apart(a, b) for a, b in zip(turns[:2] + turns[4:], whole)], [0] * 4)
+
     def test_damaged_records_are_refused(self):
         for name, change, words in (
                 ("version", lambda j: j.update(wersja=9), "version 2"),

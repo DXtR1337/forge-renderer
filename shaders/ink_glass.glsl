@@ -78,7 +78,7 @@ void main() {
     vec4 before = texelFetch(source, p, 0);
     if (kind == 1) {
         // Where on the pane the pixel looks, in metres.
-        vec2 q = (vec2(p) + .5 - .5 * size.xy) / eye.w, here = vec2(p) + .5;
+        vec2 q = (vec2(p) + .5 - aim.xy) / eye.w, here = vec2(p) + .5;
         vec3 way = ahead.xyz + right.xyz * q.x - up.xyz * q.y, normal = cross(across.xyz, upward.xyz);
         float far = dot(at.xyz - eye.xyz, normal) / dot(way, normal), open = 0.;
         vec2 on = vec2(dot(eye.xyz + way * far - at.xyz, across.xyz), dot(eye.xyz + way * far - at.xyz, upward.xyz));

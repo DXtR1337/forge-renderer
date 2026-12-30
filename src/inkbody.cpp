@@ -146,7 +146,8 @@ void SetBodies::next() {
     for (auto i = kept.begin(); i != kept.end();)
         i = drawn - i->second.used > 48 ? kept.erase(i) : std::next(i);
 }
-void SetBodies::trace(const InkBodies& bodies, const Stage& stage, const Texture& far_) {
+void SetBodies::trace(const InkBodies& bodies, const Stage& stage, std::array<float, 2> shift,
+                      const Texture& far_) {
     auto& [depth, paint, shape, pen, marks, strokes, cards, lamps, shades, target, w, h, traced] = *m;
     const V eye = stage.rows[0].xyz, ahead = stage.rows[3].xyz;
     auto ready = [] {
@@ -179,7 +180,8 @@ void SetBodies::trace(const InkBodies& bodies, const Stage& stage, const Texture
             const V d = V{dot(b.rows[0].xyz, q) + b.rows[0].w, dot(b.rows[1].xyz, q) + b.rows[1].w,
                           dot(b.rows[2].xyz, q) + b.rows[2].w} -
                         eye;
-            const float z = dot(d, ahead), x = dot(d, stage.rows[1].xyz), y = dot(d, stage.rows[2].xyz);
+            const float z = dot(d, ahead), x = dot(d, stage.rows[1].xyz) + z * down * 2 * shift[0],
+                        y = dot(d, stage.rows[2].xyz) + z * down * 2 * shift[1];
             out[0] += z < .02f;
             out[1] += x > z * across * 1.02f;
             out[2] += -x > z * across * 1.02f;

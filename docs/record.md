@@ -70,6 +70,7 @@ A record may ask for something Forge does not know. It then stops and lists the 
 - Cast shadows between figures use one light. A figure with a light of its own takes none.
 - Paint that the recording engine adds by rules of its own is in the picture only if the record or its `.widoki` file stores it: `widoki`, the paint as single cameras saw it, or numbers under `malarz`. `widoki` are drawn, not traced.
 - Not read yet: sunlit halves of a figure (`drugie`), glass with a scratch or with figures mirrored in it, and storms. Drawn, small patches of paint (`uprosc`) stay.
+- A camera has 15 numbers. The last two move the picture to the right and up, in heights of it. Only a drawing can have such a frame.
 - The traced set stands as it does in the middle of the shot.
 - The pictures of a face are kept in memory: trace long shots in parts. A set of fifty large paintings takes about 1.3 GB on the card. A piece of a stream chooses the size of a painting for its own frames, so its pixels may differ by one step in 255 from those of the whole shot.
 - A painting that FFmpeg cannot decode stops the render, which names it. FFmpeg 8.0 refuses some WebP files with transparency; save those as PNG.

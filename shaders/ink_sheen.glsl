@@ -60,7 +60,7 @@ vec3 mirrored(ivec2 q) {
 }
 float normalCdf(float x) { return .5 + .5 * tanh(x * (.7979 + .0714 * x * x)); }
 bool onFloor(vec2 p, out vec2 at) {
-    vec2 q = (p - .5 * size.xy) / eye.w;
+    vec2 q = (p - aim.xy) / eye.w;
     vec3 way = ahead.xyz + right.xyz * q.x - up.xyz * q.y;
     float t = (place_.x - eye.z) / way.z;
     at = eye.xy + way.xy * t;
@@ -116,7 +116,7 @@ void main() {
     }
     vec4 c = texelFetch(source, p, 0);
     float d = texelFetch(depth, p, 0).r;
-    vec2 at = (vec2(p) + .5 - .5 * size.xy) / eye.w;
+    vec2 at = (vec2(p) + .5 - aim.xy) / eye.w;
     float z = eye.z + (ahead.z + right.z * at.x - up.z * at.y) * size.z / max(d, 1e-9);
     if (d > 0. && abs(z - place_.x) < .018) {
         float m = 0.;

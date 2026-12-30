@@ -67,8 +67,8 @@ class PaintedSet {
     void over(gl::Texture& target, const InkLayer& l, size_t number);
     void keep(size_t number, const gl::Texture& drawn); // as it is
     // `seen` is the doubled map of the figures: who stands closer than the glass stays clear.
-    void look(gl::Texture& target, const InkGlass& g, const Stage& stage, const gl::Texture& seen,
-              float unit);
+    void look(gl::Texture& target, const InkGlass& g, const Stage& stage, std::array<float, 2> aim,
+              const gl::Texture& seen, float unit);
     // `frame` is the block of the shaders, `half` the same for a picture of half the size. `again`: another
     // set of the same frame came before this one.
     void draw(const InkPose& pose, const Stage& stage, const gl::Texture& seen, float unit,

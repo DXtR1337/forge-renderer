@@ -40,7 +40,8 @@ class SetBodies {
     // The bodies as draw() lit them, alpha a half where they shine by themselves. Two samples to a pixel.
     const gl::Texture& samples() const { return m->marks; }
     // Bodies on the doubled map, unless a card hides them, and where their strokes run.
-    void trace(const InkBodies& bodies, const Stage& stage, const gl::Texture& far_);
+    void trace(const InkBodies& bodies, const Stage& stage, std::array<float, 2> shift,
+               const gl::Texture& far_);
     // One layer of the set: its cards in the light of the lamps and the bodies traced last. `color` and
     // `far_` are attached to `frame`, `spare` takes a copy of the colour. A reflection hangs upside down
     // below `level`.

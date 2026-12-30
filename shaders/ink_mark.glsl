@@ -20,7 +20,7 @@ void main() {
     vec2 middle = vec2(dot(d, right.xyz), -dot(d, up.xyz)) / max(z, 1e-3) * eye.w;
     int shown = 0;
     for (int i = 0; i < 49; ++i) {
-        ivec2 p = ivec2(2. * (middle + (vec2(i % 7, i / 7) - 3.) * .33 * radius + .5 * size.xy));
+        ivec2 p = ivec2(2. * (middle + (vec2(i % 7, i / 7) - 3.) * .33 * radius + aim.xy));
         if (any(lessThan(p, ivec2(0))) || any(greaterThanEqual(p, 2 * ivec2(size.xy))))
             continue;
         int f = int(texelFetch(painted, p, 0).r & 32767u);
@@ -32,7 +32,7 @@ void main() {
     strength = (.2 + .4 * min(1., pow(11. * u / max(radius, 1e-3), 1.5))) * min(1., open * 1.4) * tint.w;
     at = (vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2. - 1.) * 2.6;
     vec2 p = middle + at * max(2.6 * radius + 6. * u, 16. * u);
-    gl_Position = z < .05 || open < .05 ? vec4(2., 2., 0., 1.) : vec4(p * 2. / size.xy, 0., 1.);
+    gl_Position = z < .05 || open < .05 ? vec4(2., 2., 0., 1.) : vec4((aim.xy + p) * 2. / size.xy - 1., 0., 1.);
 }
 #else
 layout(location = 0) in vec2 at;
@@ -60,8 +60,8 @@ void main() {
     shape = vec4(vec2(p.a.w, p.b.w) * 2. * size.w, p.more.xy);
     if (min(depth.x, depth.y) < size.z || max(shape.x, shape.y) <= .02)
         return;
-    vec2 A = size.xy + 2. * eye.w * vec2(dot(a, right.xyz), -dot(a, up.xyz)) / depth.x;
-    vec2 B = size.xy + 2. * eye.w * vec2(dot(b, right.xyz), -dot(b, up.xyz)) / depth.y;
+    vec2 A = 2. * aim.xy + 2. * eye.w * vec2(dot(a, right.xyz), -dot(a, up.xyz)) / depth.x;
+    vec2 B = 2. * aim.xy + 2. * eye.w * vec2(dot(b, right.xyz), -dot(b, up.xyz)) / depth.y;
     ends = vec4(A, B);
     vec2 d = B - A;
     d = dot(d, d) > 1e-8 ? normalize(d) : vec2(1., 0.);

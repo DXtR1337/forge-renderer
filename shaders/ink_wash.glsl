@@ -18,7 +18,7 @@ vec3 bend(vec3 c, float from) { // bright paint comes close to white and keeps i
     return m > from ? c * (from + (1. - from) * (1. - exp((from - m) / (1. - from)))) / m : c;
 }
 vec3 placeOf(ivec2 p, float d) {
-    vec2 q = (vec2(p) + .5 - .5 * size.xy) / eye.w;
+    vec2 q = (vec2(p) + .5 - aim.xy) / eye.w;
     return eye.xyz + (ahead.xyz + right.xyz * q.x - up.xyz * q.y) * size.z / d;
 }
 void main() {
@@ -52,7 +52,7 @@ void main() {
         vec3 a = plane.xyz - eye.xyz, b = end - eye.xyz;
         float za = dot(a, ahead.xyz), zb = dot(b, ahead.xyz);
         vec2 from = vec2(dot(a, right.xyz), -dot(a, up.xyz)) / za * eye.w, to = vec2(dot(b, right.xyz), -dot(b, up.xyz)) / zb * eye.w;
-        vec2 way = to - from, d = vec2(p) - .5 * size.xy - from;
+        vec2 way = to - from, d = vec2(p) - aim.xy - from;
         float long_ = length(way);
         if (long_ >= 8.) {
             way /= long_;
@@ -116,7 +116,7 @@ void main() {
         }
         c = bend(c, tint.w);
     } else {
-        vec2 q = (vec2(p) + .5 - .5 * size.xy) / eye.w;
+        vec2 q = (vec2(p) + .5 - aim.xy) / eye.w;
         float d = texelFetch(depth, p, 0).r;
         vec3 there = eye.xyz + (ahead.xyz + right.xyz * q.x - up.xyz * q.y) * size.z / max(d, 1e-9);
         float m = d > 0. && dot(there, plane.xyz) > plane.w ? clamp((c.r - 1.6 * c.g) / .2, 0., 1.) * tint.w : 0.;

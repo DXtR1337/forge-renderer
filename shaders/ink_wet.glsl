@@ -13,7 +13,7 @@ void main() {
     vec2 middle = vec2(dot(d, right.xyz), -dot(d, up.xyz)) * zoom, side = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2. - 1.;
     vec2 most = vec2(ring.x, max(ring.y, ring.z)) + 3.;
     at = side * most;
-    gl_Position = z < .4 || wide < 1.2 ? vec4(2., 2., 0., 1.) : vec4((middle + at) * 2. / size.xy, 0., 1.);
+    gl_Position = z < .4 || wide < 1.2 ? vec4(2., 2., 0., 1.) : vec4((aim.xy + middle + at) * 2. / size.xy - 1., 0., 1.);
 }
 #else
 layout(location = 0) in vec2 at;
@@ -52,7 +52,7 @@ layout(binding = 6) uniform sampler2D around; // brightness around a pixel
 layout(binding = 0) writeonly uniform image2D dest;
 layout(binding = 1) writeonly uniform image2D other;
 vec3 place(ivec2 p, float d) {
-    vec2 q = (vec2(p) + .5 - .5 * size.xy) / eye.w;
+    vec2 q = (vec2(p) + .5 - aim.xy) / eye.w;
     return eye.xyz + (ahead.xyz + right.xyz * q.x - up.xyz * q.y) * size.z / d;
 }
 vec3 bright(vec3 c) { return c * clamp((max(c.r, max(c.g, c.b)) - .30) / .45, 0., 1.); }

@@ -412,7 +412,8 @@ std::vector<std::array<u32, 3>> ears(const std::vector<std::array<float, 2>>& p)
 }
 struct Camera {
     V eye, right, up, ahead;
-    float tangent = 1; // of half the angle over the height
+    float tangent = 1;            // of half the angle over the height
+    std::array<float, 2> shift{}; // see InkPose
     float perMetre(V p) const { return 540.f / tangent / std::max(.05f, dot(p - eye, ahead)); }
 };
 
@@ -708,15 +709,16 @@ class Record {
         if (size_t(k) >= c.shape[0])
             throw runtime_error("The camera of this shot is too short");
         const float* v = c.data + 15 * k;
-        if (v[13] || v[14])
-            throw runtime_error("A shifted frame is not supported");
         Camera r{{v[0], v[1], v[2]},
                  unit({v[3], v[4], v[5]}),
                  unit({v[6], v[7], v[8]}),
                  unit({v[9], v[10], v[11]})};
         if (!(v[12] > .01f && v[12] < 170))
             throw runtime_error("Unexpected angle of the camera");
+        if (!(std::abs(v[13]) < 4 && std::abs(v[14]) < 4))
+            throw runtime_error("Unexpected shift of the frame");
         r.tangent = std::tan(v[12] * pi / 360);
+        r.shift = {v[13], v[14]};
         return r;
     }
 
@@ -1586,6 +1588,7 @@ class Record {
             ink.keep = size_t(o.lean ? 256 : 1536) << 20;
         ink.styles.resize(size_t(materials()));
         ink.drawing = entry("chwila", k);
+        ink.shift = eye.shift;
         ink.lamps.push_back(lamp(light, eye.eye + eye.ahead));
         ink.lamps[0].shadows = truth(light, "rzucony", true);
         int index = 0;
@@ -1726,6 +1729,8 @@ class Record {
             const V d = c.at + c.right * edge(i) + c.up * edge(j) - e.eye;
             p.push_back(
                 {dot(d, e.right) / (e.tangent * o.aspect), dot(d, e.up) / e.tangent, dot(d, e.ahead)});
+            p.back().x += 2 * e.shift[0] / o.aspect * p.back().z;
+            p.back().y += 2 * e.shift[1] * p.back().z;
         }
         for (int plane = 0; plane < 5; ++plane) {
             auto side = [&](const P& a) {
@@ -2894,6 +2899,8 @@ class Traced {
         const int k = record->frame(seconds);
         auto m = record->moment(k);
         const Camera c = record->camera(k);
+        if (c.shift[0] || c.shift[1])
+            throw runtime_error("Only a drawing can have a shifted frame");
         Mesh& mesh = pose.moving;
         mesh = std::move(m.build.mesh);
         // The face comes from the picture of this moment, the rest from what is under it.

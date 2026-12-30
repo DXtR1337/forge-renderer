@@ -199,8 +199,8 @@ void PaintedSet::over(Texture& target, const InkLayer& l, size_t number) {
     glMemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT | GL_TEXTURE_UPDATE_BARRIER_BIT |
                     GL_FRAMEBUFFER_BARRIER_BIT);
 }
-void PaintedSet::look(Texture& target, const InkGlass& g, const Stage& stage, const Texture& seen,
-                      float unit) {
+void PaintedSet::look(Texture& target, const InkGlass& g, const Stage& stage, std::array<float, 2> aim,
+                      const Texture& seen, float unit) {
     auto ready = [] {
         glMemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT | GL_FRAMEBUFFER_BARRIER_BIT |
                         GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_UPDATE_BARRIER_BIT);
@@ -229,8 +229,8 @@ void PaintedSet::look(Texture& target, const InkGlass& g, const Stage& stage, co
     auto pixel = [&](double x, double z, double at[2]) {
         const V d = g.at + g.right * float(x) + g.up * float(z) - eye;
         const double away = dot(d, stage.rows[3].xyz), near_ = std::max(away, 1e-3);
-        at[0] = w / 2. + dot(d, stage.rows[1].xyz) / near_ * zoom;
-        at[1] = h / 2. - dot(d, stage.rows[2].xyz) / near_ * zoom;
+        at[0] = aim[0] + dot(d, stage.rows[1].xyz) / near_ * zoom;
+        at[1] = aim[1] - dot(d, stage.rows[2].xyz) / near_ * zoom;
         return away;
     };
     std::vector<std::array<float, 4>> lines;
@@ -644,7 +644,7 @@ void PaintedSet::reflect(const InkPose& pose, const Stage& stage, float unit, co
         const InkBodies* own = below.list.empty() ? nullptr : &below;
         bodies.begin(1, q.room, own);
         if (own)
-            bodies.trace(*own, stage, mirrorDepth);
+            bodies.trace(*own, stage, pose.shift, mirrorDepth);
         bodies.draw(q.room, own, targets[3], mirror, mirrorDepth, streak, &q.level);
         if (own && q.glow > 0)
             radiate(mirror, streak, 4, q.glow, unit);
@@ -711,8 +711,9 @@ void PaintedSet::change(const InkPose& pose, const Stage& stage, float unit, boo
             const float z = dot(d, ahead), focal = stage.rows[0].w * float(w) / 36.f;
             if (z < .05f)
                 continue;
-            at.x = float(w) / 2 + dot(d, stage.rows[1].xyz) / z * focal;
-            at.y = float(h) / 2 - dot(d, stage.rows[2].xyz) / z * focal;
+            const auto middle = pose.aim(w, h);
+            at.x = middle[0] + dot(d, stage.rows[1].xyz) / z * focal;
+            at.y = middle[1] - dot(d, stage.rows[2].xyz) / z * focal;
             at.blur = c.blur * focal / z;
         }
         if (c.kind == InkWash::Beam) {
@@ -894,7 +895,7 @@ void PaintedSet::draw(const InkPose& pose, const Stage& stage, const Texture& se
             if (b.ghost <= 0)
                 own = &b;
         if (own)
-            bodies.trace(*own, stage, depth);
+            bodies.trace(*own, stage, pose.shift, depth);
         bodies.draw(pose.room, own, targets[0], behind, depth, spare);
         bodies.before(0, before, behind, depth, seen, figures[0]);
         change(pose, stage, unit, true);
@@ -906,7 +907,7 @@ void PaintedSet::draw(const InkPose& pose, const Stage& stage, const Texture& se
             radiate(behind, spare, 8, pose.glow, unit);
         for (const auto& b : pose.bodies)
             if (b.ghost > 0) {
-                bodies.trace(b, stage, depth);
+                bodies.trace(b, stage, pose.shift, depth);
                 bodies.draw(pose.room, &b, targets[0], behind, depth, spare);
             }
         glViewport(0, 0, w, h);

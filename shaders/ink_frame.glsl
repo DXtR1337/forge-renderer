@@ -18,6 +18,7 @@ layout(std140, binding = 0) uniform Frame {
     vec4 mist;     // display colour, density per metre
     vec4 finish;   // bloom, grain, vignette, frame number
     vec4 keyColor; // display colour of the key light
+    vec4 aim;      // the pixel that lies straight ahead, in a shifted frame not the middle one
 };
 // Positions on the doubled map in 1/16384 of a sample. A float would leave 1/2000 of a sample at the
 // right edge of a wide frame, and an outline would tremble when the camera creeps.

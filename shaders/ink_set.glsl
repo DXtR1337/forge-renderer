@@ -29,7 +29,7 @@ void main() {
         color = vec4(root * root, 1.);
         return;
     }
-    vec3 d = normalize(ahead.xyz + right.xyz * ((p.x - .5 * size.x) / eye.w) + up.xyz * ((.5 * size.y - p.y) / eye.w));
+    vec3 d = normalize(ahead.xyz + right.xyz * ((p.x - aim.x) / eye.w) + up.xyz * ((aim.y - p.y) / eye.w));
     float flat_ = length(d.xy), t = clamp(d.z / max(.2, flat_) / .55, 0., 1.);
     vec3 c = t < .45 ? mix(horizon_, middle_.rgb, t / .45) : mix(middle_.rgb, zenith_.rgb, (t - .45) / .55);
     vec2 w = d.xy / max(flat_, 1e-5);
@@ -73,12 +73,12 @@ void main() {
     float seen_ = 0., slack = max(.05, .025 * z);
     vec2 share = vec2(textureSize(depth, 0)) / size.xy;
     for (int i = 0; i < 25; ++i) {
-        vec2 p = middle + (vec2(i % 5, i / 5) - 2.) * .06 * radius + .5 * size.xy;
+        vec2 p = middle + (vec2(i % 5, i / 5) - 2.) * .06 * radius + aim.xy;
         seen_ += float(texelFetch(depth, clamp(ivec2(p * share), ivec2(0), textureSize(depth, 0) - 1), 0).r <= size.z / max(z - slack, .02));
     }
     open = tint.w * seen_ / 25.;
     at = (vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2. - 1.) * 1.6;
-    gl_Position = z < .2 || open < .002 ? vec4(2., 2., 0., 1.) : vec4((middle + at * radius) * 2. / size.xy, 0., 1.);
+    gl_Position = z < .2 || open < .002 ? vec4(2., 2., 0., 1.) : vec4((aim.xy + middle + at * radius) * 2. / size.xy - 1., 0., 1.);
 }
 #else
 layout(location = 0) in vec2 at;
@@ -119,6 +119,7 @@ void main() {
     d = place + side * card.x + top * card.y - eye.xyz;
     away = dot(d, ahead.xyz);
     gl_Position = vec4(dot(d, right.xyz) * 2. * eye.w / size.x, -dot(d, up.xyz) * 2. * eye.w / size.y, size.z, away);
+    gl_Position.xy += (aim.xy * 2. / size.xy - 1.) * away;
 }
 #else
 layout(location = 0) in vec2 card;

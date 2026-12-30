@@ -246,6 +246,12 @@ struct InkPose {
     // thing.
     bool steady = false;
     std::uint64_t shot = 0;
+    // How far the axis of the lens lies from the middle of the picture, to the right and up, in heights of
+    // it.
+    std::array<float, 2> shift{};
+    std::array<float, 2> aim(int w, int h) const { // the same as a pixel
+        return {float(w) * .5f + shift[0] * float(h), float(h) * .5f - shift[1] * float(h)};
+    }
     std::vector<InkBlock> blocks;
     std::vector<u32> numbers;
     float thin = 0;                        // a stroke never gets thinner than this share of its width

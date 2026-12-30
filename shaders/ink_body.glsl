@@ -41,6 +41,7 @@ void main() {
     way = -d;
     gl_Position = vec4(dot(d, right.xyz) * 2. * eye.w / size.x, -dot(d, up.xyz) * 2. * eye.w / size.y, size.z,
                        dot(d, ahead.xyz));
+    gl_Position.xy += (aim.xy * 2. / size.xy - 1.) * gl_Position.w;
 }
 #else
 layout(location = 0) flat in vec3 face;
@@ -85,7 +86,7 @@ vec3 unfold(vec2 q) {
     return normalize(n);
 }
 vec3 placeAt(vec2 p, float depth) { // p in pixels of the frame
-    vec2 q = (p - .5 * size.xy) / eye.w;
+    vec2 q = (p - aim.xy) / eye.w;
     return eye.xyz + (ahead.xyz + right.xyz * q.x - up.xyz * q.y) * size.z / depth;
 }
 #if defined(EDGE)

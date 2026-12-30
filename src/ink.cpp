@@ -38,7 +38,7 @@ V display(V c) {
 // Mirrors of the records in ink_frame.glsl.
 struct Frame {
     Row size, eye, right, up, ahead, key, rim, rimColor, sunX, sunY, mapNear, mapFar, mapSpan, zenith,
-        horizon, mist, finish, keyColor;
+        horizon, mist, finish, keyColor, aim;
 };
 // Mirrors of the records in ink_traits.glsl.
 struct Trait {
@@ -55,7 +55,7 @@ struct Point {
 struct Ink {
     Row light, shade, deep, line, more;
 };
-static_assert(sizeof(Frame) == 288 && sizeof(Point) == 16 && sizeof(Ink) == 80 && sizeof(Trait) == 80 &&
+static_assert(sizeof(Frame) == 304 && sizeof(Point) == 16 && sizeof(Ink) == 80 && sizeof(Trait) == 80 &&
               sizeof(Lamp) == 64 && sizeof(InkMark) == 16);
 
 struct Extent {
@@ -73,7 +73,7 @@ struct Extent {
 // stay resident, so a still set costs only its projection.
 class Drawing {
     struct Eye {
-        double p[3], x[3], y[3], z[3], focal, w, h;
+        double p[3], x[3], y[3], z[3], focal, w, h; // twice the pixel straight ahead
     };
     // The guard lies outside the largest map, 32768 samples. Twice the guard in units still fits an int.
     static constexpr double nearest = .05, guard = 40000, unit = 16384;
@@ -252,7 +252,8 @@ class Drawing {
     // A record names a field for every material, whether this frame shows it or not.
     void paint(const World& world, const Mesh& mesh, const InkPose& ink) {
         if (ink.styles.size() > world.materials.size() || ink.styles.size() > 32766 || ink.lamps.empty() ||
-            ink.marks.size() != mesh.vertices.size() || ink.numbers.size() != mesh.vertices.size() || ink.parts.size() != mesh.faces.size())
+            ink.marks.size() != mesh.vertices.size() || ink.numbers.size() != mesh.vertices.size() ||
+            ink.parts.size() != mesh.faces.size())
             throw runtime_error("A recorded drawing does not fit its mesh");
         inks.assign(1, Ink{});
         traits.assign(1, Trait{});
@@ -320,15 +321,15 @@ class Drawing {
     size_t bodies = 0;
 
   public:
-    void look(const Stage& s, int w, int h) {
+    void look(const Stage& s, int w, std::array<float, 2> aim) {
         vertices.resize(bodies);
         faces.resize(casters);
         points.resize(bodies);
         if (!marks.empty())
             marks.resize(bodies);
         Eye e;
-        e.w = w;
-        e.h = h;
+        e.w = 2 * aim[0];
+        e.h = 2 * aim[1];
         e.focal = s.rows[0].w * w / 36.;
         for (int k = 0; k < 3; ++k) {
             e.p[k] = s.rows[0].xyz[k];
@@ -375,7 +376,8 @@ class Drawing {
             glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 7, traitBuffer.id);
         }
     }
-    using Earlier = std::unordered_map<std::uint64_t, std::vector<Point>>; // vertices of each thing by their numbers
+    using Earlier =
+        std::unordered_map<std::uint64_t, std::vector<Point>>; // vertices of each thing by their numbers
     // Where every vertex stood in the drawing that is remembered, in the order of this one. 0 for a new one.
     void recall(int slot, const InkPose& ink, const Earlier& earlier) {
         std::vector<Point> was(points.size());
@@ -667,8 +669,10 @@ struct Painter {
         views.upload(3, cameras, true);
         std::vector<Lamp> all;
         for (const auto& l : ink.lamps)
-            all.push_back(
-                {{unit_(l.key), l.shadows ? 1.f : 0.f}, {unit_(l.rim), l.rimWidth * unit}, {l.rimColor, 0}, {l.bulb, l.hangs ? 1.f : 0.f}});
+            all.push_back({{unit_(l.key), l.shadows ? 1.f : 0.f},
+                           {unit_(l.rim), l.rimWidth * unit},
+                           {l.rimColor, 0},
+                           {l.bulb, l.hangs ? 1.f : 0.f}});
         lamps.upload(4, all, true);
         std::vector<float> weights;
         for (const auto& t : ink.pairs) {
@@ -785,8 +789,8 @@ void renderInk(World& world, const Options& o, const Submit& submit) {
     Stage last{};
     int held = -1;
     bool painted = false, based = false;
-    // What the last frame of a steady shot showed: paint, presence of light, of deep shade and of strokes. One
-    // for the picture and one for each mirror.
+    // What the last frame of a steady shot showed: paint, presence of light, of deep shade and of strokes.
+    // One for the picture and one for each mirror.
     struct Memory {
         Drawing::Earlier earlier;
         Texture shown[2], was, pressed;
@@ -812,378 +816,387 @@ void renderInk(World& world, const Options& o, const Submit& submit) {
         if (world.drawn && !ink)
             throw runtime_error("A recorded drawing is missing in a pose");
         bool still = false;
-        // Figures out of focus and what a mirror shows are drawings of their own and come first, the last one is
-        // the picture.
+        // Figures out of focus and what a mirror shows are drawings of their own and come first, the last one
+        // is the picture.
         const size_t layers = ink ? ink->layers.size() : 0;
         bool set = false;
         for (size_t part = 0; part <= layers; ++part) {
-        if (part < layers && !ink->layers[part].pose)
-            continue;
-        const bool mirror = part < layers && ink->layers[part].mirror, cutout = part < layers && !mirror;
-        const Pose& pose = part < layers ? *ink->layers[part].pose : whole;
-        const Stage& s = mirror ? pose.stage : whole.stage;
-        validateStage(s);
-        Memory& memory = memories[mirror ? std::min(part + 1, memories.size() - 1) : 0];
-        const InkPose* const film = ink;
-        const InkPose* ink = film ? pose.ink.get() : nullptr;
-        if (cutout || mirror) {
-            if (!ink || std::any_of(ink->layers.begin(), ink->layers.end(),
-                                    [&](const InkLayer& l) { return cutout || l.pose; }))
-                throw runtime_error("A layer of a recorded drawing is broken");
-            validateMesh(pose.moving, ink->styles.size());
-        }
-        // A record keeps its own time and says itself when the figures change.
-        const int drawingIndex = ink            ? ink->drawing
-                                 : r.index >= 0 ? r.index / hold
-                                                : -((-r.index + hold - 1) / hold);
-        // Its patches of tone, brows and strokes follow the camera, so every frame is painted for itself. A
-        // held one would carry the camera of whichever frame the clip began with.
-        const bool fresh = ink || drawingIndex != held || n == 0;
-        if (fresh) {
-            if (!std::exchange(based, true)) {
-                drawing.fix(world);
-                if (o.consumeAssets)
-                    world.fixed = Mesh{};
+            if (part < layers && !ink->layers[part].pose)
+                continue;
+            const bool mirror = part < layers && ink->layers[part].mirror, cutout = part < layers && !mirror;
+            const Pose& pose = part < layers ? *ink->layers[part].pose : whole;
+            const Stage& s = mirror ? pose.stage : whole.stage;
+            validateStage(s);
+            Memory& memory = memories[mirror ? std::min(part + 1, memories.size() - 1) : 0];
+            const InkPose* const film = ink;
+            const InkPose* ink = film ? pose.ink.get() : nullptr;
+            auto aim = [&](int w, int h) { return ink ? ink->aim(w, h) : InkPose().aim(w, h); };
+            if (cutout || mirror) {
+                if (!ink || std::any_of(ink->layers.begin(), ink->layers.end(),
+                                        [&](const InkLayer& l) { return cutout || l.pose; }))
+                    throw runtime_error("A layer of a recorded drawing is broken");
+                validateMesh(pose.moving, ink->styles.size());
             }
-            if (ink)
-                drawing.paint(world, pose.moving, *ink);
-            else if (o.replay && drawingIndex * hold != r.index)
-                drawing.move(world, ask(drawingIndex * hold).moving);
-            else
-                drawing.move(world, pose.moving);
-            held = drawingIndex;
-        }
-        // Time and exposure do not reach the drawing. The camera, the lamps, their number and the air do.
-        still = painted && !fresh && !std::memcmp(&s, &last, 8 * sizeof(Row)) &&
-                           s.rows[8].xyz.z == last.rows[8].xyz.z &&
-                           !std::memcmp(&s.rows[11], &last.rows[11], sizeof(Stage) - 11 * sizeof(Row));
-        if (!still)
-            drawing.look(s, w, h);
-        // The map stores the number of a triangle as a float.
-        if (drawing.faces.size() >= size_t(1) << 24)
-            throw runtime_error("Ink takes at most 16777215 triangles in a frame");
-        r.cpuMs = elapsed(t);
-
-        Frame f;
-        const V subject = drawing.cast.empty() ? s.rows[0].xyz + s.rows[3].xyz * std::max(.1f, s.rows[1].w)
-                                               : drawing.body.centre();
-        Lights lamps = choose(s, subject, drawing.body.empty() ? 0.f : drawing.body.radius());
-        if (ink)
-            lamps.key = unit(ink->lamps.at(0).key);
-        f.size = {{float(w), float(h), .05f}, unitLine};
-        f.eye = {s.rows[0].xyz, s.rows[0].w * float(w) / 36.f};
-        f.right = {s.rows[1].xyz, .8f * unitLine * look.line};
-        // Under 1.25 pixels too few samples share a border and an upright edge starts to tremble again.
-        f.up = {s.rows[2].xyz, 1.25f * std::max(1.f, unitLine)};
-        f.ahead = {s.rows[3].xyz, float(drawingIndex)};
-        f.key = {lamps.key, 7.f * unitLine * look.tone};
-        f.rim = {lamps.rim, 3.4f * unitLine * look.rim};
-        f.rimColor = {lamps.rimTint, look.shadow > 0 ? 1.f : 0.f};
-        // Whole texels: the grid of the shadow map must not slide under a still wall when the cast moves.
-        const V side = unit(cross(std::abs(lamps.key.z) < .9f ? V{0, 0, 1} : V{0, 1, 0}, lamps.key));
-        const V top = cross(lamps.key, side);
-        auto box = [&](const Extent& b, float least) {
-            const float radius = std::max(least, b.empty() ? 1.f : b.radius() * 1.04f);
-            const float half = std::pow(2.f, std::ceil(std::log2(radius) * 4.f) / 4.f),
-                        texel = 2 * half / mapSide;
-            const V c = b.empty() ? subject : b.centre();
-            auto snap = [&](V axis) { return axis * (std::round(dot(c, axis) / texel) * texel); };
-            return Row{snap(side) + snap(top) + lamps.key * dot(c, lamps.key), half};
-        };
-        Extent all = drawing.set;
-        if (!drawing.cast.empty()) {
-            all.add(drawing.cast.low);
-            all.add(drawing.cast.high);
-        }
-        // A set that ends at the horizon would leave a few texels for the ground in front of the lens.
-        auto around = [&](float radius) {
-            const float corner = radius / std::sqrt(3.f);
-            return all.empty() || all.radius() <= radius
-                       ? all
-                       : Extent{subject - V{corner, corner, corner}, subject + V{corner, corner, corner}};
-        };
-        const float away = length(subject - s.rows[0].xyz);
-        // Without a cast the fine map covers what the frame shows at the distance of the subject.
-        const float frame = away * 20.f / s.rows[0].w * std::hypot(1.f, float(h) / float(w));
-        f.mapNear = box(drawing.cast.empty() ? around(frame) : drawing.body, .05f);
-        f.mapFar = box(around(9.f * away), .05f);
-        f.sunX = {side, float(mapSide)};
-        f.sunY = {top, .02f * look.gap};
-        const float middle = dot(all.empty() ? subject : all.centre(), lamps.key),
-                    reach = (all.empty() ? 1.f : all.radius()) * 1.05f + .1f;
-        f.mapSpan = {{middle - reach, middle + reach, .30f * look.boil}, .016f * look.patch};
-        // 0 every frame decides for itself, 1 the first frame of a shot, 2 a drawing that is held, 3 a new one
-        const bool steady = ink && ink->steady && !cutout && (!mirror || part + 1 < memories.size());
-        const int since = steady && memory.shot == ink->shot ? ink->frame - memory.frame : -1;
-        f.zenith = {display(s.rows[4].xyz), !steady                                    ? 0.f
-                                            : since < 0 || since > 1                   ? 1.f
-                                            : ink->frame / 2 == memory.frame / 2       ? 2.f
-                                                                                       : 3.f};
-        f.horizon = {display(s.rows[5].xyz), ink ? ink->thin : 0.f};
-        f.mist = {display(s.rows[6].xyz), s.rows[4].w * look.mist};
-        f.finish = {{.45f * look.bloom, .020f * look.grain, .35f * look.vignette}, float(r.index)};
-        f.keyColor = {display(lamps.tint), 0};
-        if (ink) {
-            f.right.w *= ink->line;
-            f.mapSpan.xyz.z = look.boil;
-            f.mist.w = 0;
-            f.finish.xyz = {ink->bloom * look.bloom, ink->grain * look.grain * std::clamp(unitLine, .5f, 1.f),
-                            ink->vignette * look.vignette};
-        }
-        if (ink && !ink->mirrors.empty()) {
-            Frame half = f;
-            half.size = {{float((w + 1) / 2), float((h + 1) / 2), f.size.xyz.z}, unitLine / 2};
-            half.eye.w /= 2;
-            halfFrame.put(0, &half, sizeof half, true, GL_UNIFORM_BUFFER);
-        }
-        frameBuffer.put(0, &f, sizeof f, true, GL_UNIFORM_BUFFER);
-
-        const auto upload = Clock::now();
-        if (!still)
-            drawing.send();
-        if (ink)
-            painter->load(*ink, w, h, unitLine);
-        r.uploadMs = elapsed(upload);
-        r.triangles = drawing.faces.size();
-        r.reserved = drawing.reserved();
-        times.stamp(0);
-        if (!still) {
-            drawing.bind();
-            const float zero[4]{};
-            auto draw = [&](const Target& target, const Program& program, int width, int height, size_t count,
-                            bool color) {
-                glBindFramebuffer(GL_FRAMEBUFFER, target.fbo);
-                glViewport(0, 0, width, height);
-                if (color)
-                    glClearBufferfv(GL_COLOR, 0, zero);
-                glClearBufferfv(GL_DEPTH, 0, zero);
-                program.use();
-                if (count)
-                    glDrawArrays(GL_TRIANGLES, 0, GLsizei(3 * count));
-            };
-            draw(screen, p.raster, 2 * w, 2 * h, drawing.faces.size(), true);
-            times.stamp(1);
-            if (look.shadow > 0) {
-                p.shadow.use();
-                glUniform1i(0, 0);
-                draw(sunNear, p.shadow, mapSide, mapSide, drawing.casters, false);
-                glUniform1i(0, 1);
-                draw(sunFar, p.shadow, mapSide, mapSide, drawing.casters, false);
-            }
-            glBindFramebuffer(GL_FRAMEBUFFER, 0);
-            glMemoryBarrier(GL_FRAMEBUFFER_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT);
-            if (ink) {
-                if (!cutout)
-                    painter->set.draw(*ink, s, seen, unitLine, frameBuffer, halfFrame, std::exchange(set, true));
-                glDisable(GL_DEPTH_TEST);
-                glEnable(GL_BLEND);
-                glBlendEquation(GL_MAX);
-                glBindFramebuffer(GL_FRAMEBUFFER, painter->penTarget.fbo);
-                glViewport(0, 0, 2 * w, 2 * h);
-                glClearBufferfv(GL_COLOR, 0, zero);
-                p.pen.use();
-                seen.unit(0);
-                glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, painter->strokes.id);
-                if (painter->penCount)
-                    glDrawArrays(GL_TRIANGLES, 0, GLsizei(6 * painter->penCount));
-                glBlendEquation(GL_FUNC_ADD);
-                glDisable(GL_BLEND);
-                glEnable(GL_DEPTH_TEST);
-                glBindFramebuffer(GL_FRAMEBUFFER, 0);
-                glMemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT);
-                drawing.bind();
-                p.paint.use();
-                painter->maps.unit(1);
-                painter->pens.unit(2);
-                painter->painted.image(0);
-                painter->heads.image(1);
-                glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, painter->views.id);
-                glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 6, painter->sheets.id);
-                dispatch(2 * w, 2 * h);
-                painter->painted.unit(3);
-                painter->bodies[0].unit(4);
-                painter->bodies[1].unit(5);
-                glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, painter->lamps.id);
-            }
-            times.stamp(2);
-            if (steady) {
-                if (!memory.was.id) {
-                    for (auto* t : {&memory.shown[0], &memory.shown[1], &memory.was})
-                        t->make(15, w, h, GL_R32UI);
-                    memory.pressed.make(15, w, h, GL_R8);
-                    if (!tally.id)
-                        tally.put(8, nullptr, pixels * 12, true);
+            // A record keeps its own time and says itself when the figures change.
+            const int drawingIndex = ink            ? ink->drawing
+                                     : r.index >= 0 ? r.index / hold
+                                                    : -((-r.index + hold - 1) / hold);
+            // Its patches of tone, brows and strokes follow the camera, so every frame is painted for itself.
+            // A held one would carry the camera of whichever frame the clip began with.
+            const bool fresh = ink || drawingIndex != held || n == 0;
+            if (fresh) {
+                if (!std::exchange(based, true)) {
+                    drawing.fix(world);
+                    if (o.consumeAssets)
+                        world.fixed = Mesh{};
                 }
-                drawing.recall(8, *ink, memory.earlier);
-                drawing.bind();
-                memory.shown[memory.last].unit(6);
-                memory.was.image(2);
-                const float none = 0;
-                glClearTexImage(memory.pressed.id, 0, GL_RED, GL_FLOAT, &none);
+                if (ink)
+                    drawing.paint(world, pose.moving, *ink);
+                else if (o.replay && drawingIndex * hold != r.index)
+                    drawing.move(world, ask(drawingIndex * hold).moving);
+                else
+                    drawing.move(world, pose.moving);
+                held = drawingIndex;
             }
-            p.surface.use();
-            seen.unit(0);
-            mapNear.unit(1);
-            mapFar.unit(2);
-            fields.image(0);
-            tones[0].image(1);
-            dispatch(w, h);
-            // One dispatch reaches 65535 groups along an axis, so large frames spread over rows of groups.
-            auto spread = [](size_t count) {
-                const size_t groups = (count + 63) / 64, wide = std::min<size_t>(groups, 32768);
-                glDispatchCompute(GLuint(wide), GLuint((groups + wide - 1) / wide), 1);
+            // Time and exposure do not reach the drawing. The camera, the lamps, their number and the air do.
+            still = painted && !fresh && !std::memcmp(&s, &last, 8 * sizeof(Row)) &&
+                    s.rows[8].xyz.z == last.rows[8].xyz.z &&
+                    !std::memcmp(&s.rows[11], &last.rows[11], sizeof(Stage) - 11 * sizeof(Row));
+            if (!still)
+                drawing.look(s, w, aim(w, h));
+            // The map stores the number of a triangle as a float.
+            if (drawing.faces.size() >= size_t(1) << 24)
+                throw runtime_error("Ink takes at most 16777215 triangles in a frame");
+            r.cpuMs = elapsed(t);
+
+            Frame f;
+            const V subject = drawing.cast.empty()
+                                  ? s.rows[0].xyz + s.rows[3].xyz * std::max(.1f, s.rows[1].w)
+                                  : drawing.body.centre();
+            Lights lamps = choose(s, subject, drawing.body.empty() ? 0.f : drawing.body.radius());
+            if (ink)
+                lamps.key = unit(ink->lamps.at(0).key);
+            f.size = {{float(w), float(h), .05f}, unitLine};
+            f.eye = {s.rows[0].xyz, s.rows[0].w * float(w) / 36.f};
+            f.right = {s.rows[1].xyz, .8f * unitLine * look.line};
+            // Under 1.25 pixels too few samples share a border and an upright edge starts to tremble again.
+            f.up = {s.rows[2].xyz, 1.25f * std::max(1.f, unitLine)};
+            f.ahead = {s.rows[3].xyz, float(drawingIndex)};
+            f.key = {lamps.key, 7.f * unitLine * look.tone};
+            f.rim = {lamps.rim, 3.4f * unitLine * look.rim};
+            f.rimColor = {lamps.rimTint, look.shadow > 0 ? 1.f : 0.f};
+            // Whole texels: the grid of the shadow map must not slide under a still wall when the cast moves.
+            const V side = unit(cross(std::abs(lamps.key.z) < .9f ? V{0, 0, 1} : V{0, 1, 0}, lamps.key));
+            const V top = cross(lamps.key, side);
+            auto box = [&](const Extent& b, float least) {
+                const float radius = std::max(least, b.empty() ? 1.f : b.radius() * 1.04f);
+                const float half = std::pow(2.f, std::ceil(std::log2(radius) * 4.f) / 4.f),
+                            texel = 2 * half / mapSide;
+                const V c = b.empty() ? subject : b.centre();
+                auto snap = [&](V axis) { return axis * (std::round(dot(c, axis) / texel) * texel); };
+                return Row{snap(side) + snap(top) + lamps.key * dot(c, lamps.key), half};
             };
-            static const std::array<std::int32_t, 513> none{};
-            state.put(5, none.data(), sizeof none, true);
-            if (ink && ink->shortest > 0) {
-                p.brief.use();
-                for (int i = 0; i < 3; ++i)
+            Extent all = drawing.set;
+            if (!drawing.cast.empty()) {
+                all.add(drawing.cast.low);
+                all.add(drawing.cast.high);
+            }
+            // A set that ends at the horizon would leave a few texels for the ground in front of the lens.
+            auto around = [&](float radius) {
+                const float corner = radius / std::sqrt(3.f);
+                return all.empty() || all.radius() <= radius
+                           ? all
+                           : Extent{subject - V{corner, corner, corner}, subject + V{corner, corner, corner}};
+            };
+            const float away = length(subject - s.rows[0].xyz);
+            // Without a cast the fine map covers what the frame shows at the distance of the subject.
+            const float frame = away * 20.f / s.rows[0].w * std::hypot(1.f, float(h) / float(w));
+            f.mapNear = box(drawing.cast.empty() ? around(frame) : drawing.body, .05f);
+            f.mapFar = box(around(9.f * away), .05f);
+            f.sunX = {side, float(mapSide)};
+            f.sunY = {top, .02f * look.gap};
+            const float middle = dot(all.empty() ? subject : all.centre(), lamps.key),
+                        reach = (all.empty() ? 1.f : all.radius()) * 1.05f + .1f;
+            f.mapSpan = {{middle - reach, middle + reach, .30f * look.boil}, .016f * look.patch};
+            // 0 every frame decides for itself, 1 the first frame of a shot, 2 a drawing that is held, 3 a
+            // new one
+            const bool steady = ink && ink->steady && !cutout && (!mirror || part + 1 < memories.size());
+            const int since = steady && memory.shot == ink->shot ? ink->frame - memory.frame : -1;
+            f.zenith = {display(s.rows[4].xyz), !steady                              ? 0.f
+                                                : since < 0 || since > 1             ? 1.f
+                                                : ink->frame / 2 == memory.frame / 2 ? 2.f
+                                                                                     : 3.f};
+            f.horizon = {display(s.rows[5].xyz), ink ? ink->thin : 0.f};
+            f.mist = {display(s.rows[6].xyz), s.rows[4].w * look.mist};
+            f.finish = {{.45f * look.bloom, .020f * look.grain, .35f * look.vignette}, float(r.index)};
+            f.keyColor = {display(lamps.tint), 0};
+            f.aim = {{aim(w, h)[0], aim(w, h)[1], 0}, 0};
+            if (ink) {
+                f.right.w *= ink->line;
+                f.mapSpan.xyz.z = look.boil;
+                f.mist.w = 0;
+                f.finish.xyz = {ink->bloom * look.bloom,
+                                ink->grain * look.grain * std::clamp(unitLine, .5f, 1.f),
+                                ink->vignette * look.vignette};
+            }
+            if (ink && !ink->mirrors.empty()) {
+                Frame half = f;
+                half.size = {{float((w + 1) / 2), float((h + 1) / 2), f.size.xyz.z}, unitLine / 2};
+                half.eye.w /= 2;
+                const auto at = aim((w + 1) / 2, (h + 1) / 2);
+                half.aim = {{at[0], at[1], 0}, 0};
+                halfFrame.put(0, &half, sizeof half, true, GL_UNIFORM_BUFFER);
+            }
+            frameBuffer.put(0, &f, sizeof f, true, GL_UNIFORM_BUFFER);
+
+            const auto upload = Clock::now();
+            if (!still)
+                drawing.send();
+            if (ink)
+                painter->load(*ink, w, h, unitLine);
+            r.uploadMs = elapsed(upload);
+            r.triangles = drawing.faces.size();
+            r.reserved = drawing.reserved();
+            times.stamp(0);
+            if (!still) {
+                drawing.bind();
+                const float zero[4]{};
+                auto draw = [&](const Target& target, const Program& program, int width, int height,
+                                size_t count, bool color) {
+                    glBindFramebuffer(GL_FRAMEBUFFER, target.fbo);
+                    glViewport(0, 0, width, height);
+                    if (color)
+                        glClearBufferfv(GL_COLOR, 0, zero);
+                    glClearBufferfv(GL_DEPTH, 0, zero);
+                    program.use();
+                    if (count)
+                        glDrawArrays(GL_TRIANGLES, 0, GLsizei(3 * count));
+                };
+                draw(screen, p.raster, 2 * w, 2 * h, drawing.faces.size(), true);
+                times.stamp(1);
+                if (look.shadow > 0) {
+                    p.shadow.use();
+                    glUniform1i(0, 0);
+                    draw(sunNear, p.shadow, mapSide, mapSide, drawing.casters, false);
+                    glUniform1i(0, 1);
+                    draw(sunFar, p.shadow, mapSide, mapSide, drawing.casters, false);
+                }
+                glBindFramebuffer(GL_FRAMEBUFFER, 0);
+                glMemoryBarrier(GL_FRAMEBUFFER_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT);
+                if (ink) {
+                    if (!cutout)
+                        painter->set.draw(*ink, s, seen, unitLine, frameBuffer, halfFrame,
+                                          std::exchange(set, true));
+                    glDisable(GL_DEPTH_TEST);
+                    glEnable(GL_BLEND);
+                    glBlendEquation(GL_MAX);
+                    glBindFramebuffer(GL_FRAMEBUFFER, painter->penTarget.fbo);
+                    glViewport(0, 0, 2 * w, 2 * h);
+                    glClearBufferfv(GL_COLOR, 0, zero);
+                    p.pen.use();
+                    seen.unit(0);
+                    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, painter->strokes.id);
+                    if (painter->penCount)
+                        glDrawArrays(GL_TRIANGLES, 0, GLsizei(6 * painter->penCount));
+                    glBlendEquation(GL_FUNC_ADD);
+                    glDisable(GL_BLEND);
+                    glEnable(GL_DEPTH_TEST);
+                    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+                    glMemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT);
+                    drawing.bind();
+                    p.paint.use();
+                    painter->maps.unit(1);
+                    painter->pens.unit(2);
+                    painter->painted.image(0);
+                    painter->heads.image(1);
+                    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, painter->views.id);
+                    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 6, painter->sheets.id);
+                    dispatch(2 * w, 2 * h);
+                    painter->painted.unit(3);
+                    painter->bodies[0].unit(4);
+                    painter->bodies[1].unit(5);
+                    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, painter->lamps.id);
+                }
+                times.stamp(2);
+                if (steady) {
+                    if (!memory.was.id) {
+                        for (auto* t : {&memory.shown[0], &memory.shown[1], &memory.was})
+                            t->make(15, w, h, GL_R32UI);
+                        memory.pressed.make(15, w, h, GL_R8);
+                        if (!tally.id)
+                            tally.put(8, nullptr, pixels * 12, true);
+                    }
+                    drawing.recall(8, *ink, memory.earlier);
+                    drawing.bind();
+                    memory.shown[memory.last].unit(6);
+                    memory.was.image(2);
+                    const float none = 0;
+                    glClearTexImage(memory.pressed.id, 0, GL_RED, GL_FLOAT, &none);
+                }
+                p.surface.use();
+                seen.unit(0);
+                mapNear.unit(1);
+                mapFar.unit(2);
+                fields.image(0);
+                tones[0].image(1);
+                dispatch(w, h);
+                // One dispatch reaches 65535 groups along an axis, so large frames spread over rows of
+                // groups.
+                auto spread = [](size_t count) {
+                    const size_t groups = (count + 63) / 64, wide = std::min<size_t>(groups, 32768);
+                    glDispatchCompute(GLuint(wide), GLuint((groups + wide - 1) / wide), 1);
+                };
+                static const std::array<std::int32_t, 513> none{};
+                state.put(5, none.data(), sizeof none, true);
+                if (ink && ink->shortest > 0) {
+                    p.brief.use();
+                    for (int i = 0; i < 3; ++i)
+                        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, i, forest[i].id);
+                    fields.image(0, GL_READ_WRITE);
+                    if (steady) {
+                        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 8, tally.id);
+                        memory.was.unit(2);
+                        memory.pressed.image(1);
+                    }
+                    glUniform1f(1, ink->shortest);
+                    for (int step = 0; step < 4; ++step) {
+                        glUniform1i(0, step);
+                        spread(step ? pixels : size_t(h));
+                        glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_SHADER_IMAGE_ACCESS_BARRIER_BIT |
+                                        GL_TEXTURE_FETCH_BARRIER_BIT);
+                    }
+                }
+                times.stamp(3);
+
+                for (int k = 0; k < 2; ++k) {
+                    (k ? p.down : p.across).use();
+                    if (k) {
+                        ids[0].unit(0);
+                        weights[0].unit(1);
+                        steps[0].unit(2);
+                        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, drawing.palette().id);
+                    } else {
+                        fields.unit(0);
+                        if (steady)
+                            memory.pressed.unit(1);
+                    }
+                    ids[k].image(0);
+                    weights[k].image(1);
+                    steps[k].image(2);
+                    dispatch(w, h);
+                }
+                times.stamp(4);
+                auto blur = [&](int a, int b, int c) { // a to c by way of b
+                    p.tone.use();
+                    glUniform1i(0, 0);
+                    tones[a].unit(0);
+                    tones[b].image(0);
+                    dispatch(w, h);
+                    glUniform1i(0, 1);
+                    tones[b].unit(0);
+                    tones[c].image(0);
+                    dispatch(w, h);
+                };
+                blur(0, 1, 2);
+                // tones[2] keeps the smooth light and rim, tones[0] ends up with the two signed sides.
+                p.islands.use();
+                for (int i = 0; i < 5; ++i)
                     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, i, forest[i].id);
-                fields.image(0, GL_READ_WRITE);
+                glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 5, state.id);
+                glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 6, drawing.palette().id);
+                tones[2].unit(0);
+                fields.unit(1);
+                tones[0].image(0);
                 if (steady) {
                     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 8, tally.id);
                     memory.was.unit(2);
-                    memory.pressed.image(1);
+                    memory.pressed.unit(3);
+                    memory.shown[1 - memory.last].image(1);
                 }
-                glUniform1f(1, ink->shortest);
-                for (int step = 0; step < 4; ++step) {
-                    glUniform1i(0, step);
-                    spread(step ? pixels : size_t(h));
-                    glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_SHADER_IMAGE_ACCESS_BARRIER_BIT |
-                                    GL_TEXTURE_FETCH_BARRIER_BIT);
+                for (int kind = 0; kind < (ink ? 5 : 3); ++kind) {
+                    glUniform1i(1, kind);
+                    for (int step = 0; step < 4; ++step) {
+                        glUniform1i(0, step);
+                        spread(step ? pixels : size_t(h));
+                        glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
+                    }
                 }
-            }
-            times.stamp(3);
-
-            for (int k = 0; k < 2; ++k) {
-                (k ? p.down : p.across).use();
-                if (k) {
-                    ids[0].unit(0);
-                    weights[0].unit(1);
-                    steps[0].unit(2);
-                    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, drawing.palette().id);
-                } else {
-                    fields.unit(0);
-                    if (steady)
-                        memory.pressed.unit(1);
+                glUniform1i(0, 4);
+                spread(pixels);
+                if (steady) {
+                    memory.last = 1 - memory.last;
+                    memory.shot = ink->shot;
+                    memory.frame = ink->frame;
+                    drawing.remember(*ink, memory.earlier);
                 }
-                ids[k].image(0);
-                weights[k].image(1);
-                steps[k].image(2);
-                dispatch(w, h);
-            }
-            times.stamp(4);
-            auto blur = [&](int a, int b, int c) { // a to c by way of b
-                p.tone.use();
-                glUniform1i(0, 0);
-                tones[a].unit(0);
-                tones[b].image(0);
-                dispatch(w, h);
-                glUniform1i(0, 1);
-                tones[b].unit(0);
-                tones[c].image(0);
-                dispatch(w, h);
-            };
-            blur(0, 1, 2);
-            // tones[2] keeps the smooth light and rim, tones[0] ends up with the two signed sides.
-            p.islands.use();
-            for (int i = 0; i < 5; ++i)
-                glBindBufferBase(GL_SHADER_STORAGE_BUFFER, i, forest[i].id);
-            glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 5, state.id);
-            glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 6, drawing.palette().id);
-            tones[2].unit(0);
-            fields.unit(1);
-            tones[0].image(0);
-            if (steady) {
-                glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 8, tally.id);
-                memory.was.unit(2);
-                memory.pressed.unit(3);
-                memory.shown[1 - memory.last].image(1);
-            }
-            for (int kind = 0; kind < (ink ? 5 : 3); ++kind) {
-                glUniform1i(1, kind);
-                for (int step = 0; step < 4; ++step) {
-                    glUniform1i(0, step);
-                    spread(step ? pixels : size_t(h));
-                    glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
+                glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT |
+                                GL_BUFFER_UPDATE_BARRIER_BIT);
+                {
+                    p.tone.use();
+                    glUniform1i(0, 0);
+                    tones[0].unit(0);
+                    tones[1].image(0);
+                    dispatch(w, h);
+                    glUniform1i(0, 1);
+                    tones[1].unit(0);
+                    tones[0].image(0);
+                    dispatch(w, h);
                 }
-            }
-            glUniform1i(0, 4);
-            spread(pixels);
-            if (steady) {
-                memory.last = 1 - memory.last;
-                memory.shot = ink->shot;
-                memory.frame = ink->frame;
-                drawing.remember(*ink, memory.earlier);
-            }
-            glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT |
-                            GL_BUFFER_UPDATE_BARRIER_BIT);
-            {
-                p.tone.use();
-                glUniform1i(0, 0);
-                tones[0].unit(0);
-                tones[1].image(0);
-                dispatch(w, h);
-                glUniform1i(0, 1);
-                tones[1].unit(0);
-                tones[0].image(0);
-                dispatch(w, h);
-            }
-            times.stamp(5);
-            drawing.bind();
-            p.line.use();
-            ids[1].unit(0);
-            weights[1].unit(1);
-            steps[1].unit(2);
-            tones[2].unit(3);
-            tones[0].unit(4);
-            drawn.image(0);
-            if (ink) {
-                glUniform1i(0, cutout);
-                painter->painted.unit(5);
-                painter->set.behind.unit(6);
-                painter->set.before.unit(7);
-                seen.unit(8);
-                painter->heads.unit(9);
-                glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, painter->lamps.id);
-                glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 5, painter->pairs.id);
-                glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 6, painter->press.id);
-            }
-            dispatch(w, h);
-            if (ink && !cutout && !ink->eyes.empty()) {
-                glMemoryBarrier(GL_FRAMEBUFFER_BARRIER_BIT);
-                glDisable(GL_DEPTH_TEST);
-                glEnable(GL_BLEND);
-                glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_COLOR);
-                glBindFramebuffer(GL_FRAMEBUFFER, painter->eyeTarget.fbo);
-                glViewport(0, 0, w, h);
-                p.eye.use();
-                painter->painted.unit(1);
-                for (const auto& e : ink->eyes) {
-                    glUniform4f(0, e.at.x, e.at.y, e.at.z, e.radius);
-                    glUniform4f(1, e.color.x, e.color.y, e.color.z, e.strength);
-                    glUniform1f(2, e.open);
-                    for (int i = 0; i < 5; ++i)
-                        glUniform1i(3 + i, e.materials[size_t(i)] + 1);
-                    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+                times.stamp(5);
+                drawing.bind();
+                p.line.use();
+                ids[1].unit(0);
+                weights[1].unit(1);
+                steps[1].unit(2);
+                tones[2].unit(3);
+                tones[0].unit(4);
+                drawn.image(0);
+                if (ink) {
+                    glUniform1i(0, cutout);
+                    painter->painted.unit(5);
+                    painter->set.behind.unit(6);
+                    painter->set.before.unit(7);
+                    seen.unit(8);
+                    painter->heads.unit(9);
+                    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, painter->lamps.id);
+                    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 5, painter->pairs.id);
+                    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 6, painter->press.id);
                 }
-                glBindFramebuffer(GL_FRAMEBUFFER, 0);
-                glDisable(GL_BLEND);
-                glEnable(GL_DEPTH_TEST);
-                glMemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT);
-            }
-            if (cutout)
-                painter->set.blurred(part, drawn, film->layers[part].blur * unitLine);
-            for (size_t i = 0; ink && !cutout && i < ink->layers.size(); ++i)
-                if (const auto& l = ink->layers[i]; l.glass)
-                    painter->set.look(drawn, *l.glass, s, seen, unitLine);
-                else if (l.front && !l.mirror)
-                    painter->set.over(drawn, l, i);
-            if (mirror)
-                painter->set.keep(part, drawn);
-        } else
-            for (int i = 1; i < 6; ++i)
-                times.stamp(i);
+                dispatch(w, h);
+                if (ink && !cutout && !ink->eyes.empty()) {
+                    glMemoryBarrier(GL_FRAMEBUFFER_BARRIER_BIT);
+                    glDisable(GL_DEPTH_TEST);
+                    glEnable(GL_BLEND);
+                    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_COLOR);
+                    glBindFramebuffer(GL_FRAMEBUFFER, painter->eyeTarget.fbo);
+                    glViewport(0, 0, w, h);
+                    p.eye.use();
+                    painter->painted.unit(1);
+                    for (const auto& e : ink->eyes) {
+                        glUniform4f(0, e.at.x, e.at.y, e.at.z, e.radius);
+                        glUniform4f(1, e.color.x, e.color.y, e.color.z, e.strength);
+                        glUniform1f(2, e.open);
+                        for (int i = 0; i < 5; ++i)
+                            glUniform1i(3 + i, e.materials[size_t(i)] + 1);
+                        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+                    }
+                    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+                    glDisable(GL_BLEND);
+                    glEnable(GL_DEPTH_TEST);
+                    glMemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT);
+                }
+                if (cutout)
+                    painter->set.blurred(part, drawn, film->layers[part].blur * unitLine);
+                for (size_t i = 0; ink && !cutout && i < ink->layers.size(); ++i)
+                    if (const auto& l = ink->layers[i]; l.glass)
+                        painter->set.look(drawn, *l.glass, s, aim(w, h), seen, unitLine);
+                    else if (l.front && !l.mirror)
+                        painter->set.over(drawn, l, i);
+                if (mirror)
+                    painter->set.keep(part, drawn);
+            } else
+                for (int i = 1; i < 6; ++i)
+                    times.stamp(i);
         }
         times.stamp(6);
         if (look.bloom > 0 && !still) {

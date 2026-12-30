@@ -419,6 +419,28 @@ class Record(unittest.TestCase):
         self.assertLess(max(abs(a - b) for a, b in zip(far, right)), 3)
         self.assertEqual([near, far], seen("band above", None, dict(band, gdzie=[-5, 5, -5, 5, 2, 3])))
 
+    def test_a_shifted_frame_moves_the_picture(self):
+        plain = ("--ink", "grain=0,boil=0,bloom=0,vignette=0")
+        shot, right, up = self.room("shifted", ("box", "light", "mirror")), 64, 32
+
+        def shift(shot):
+            at = json.loads(shot.read_text("utf-8"))["spis"]["camera"][0] + 60 * 40 + 4 * 13
+            block = bytearray(shot.with_suffix(".bin").read_bytes())
+            record.struct.pack_into("<2f", block, at, right / H, up / H)
+            shot.with_suffix(".bin").write_bytes(block)
+            return shot
+        before = self.render(shot, 40, *plain)
+        after = self.render(shift(shot), 40, *plain)
+        far = count = 0
+        for y in range(up + 8, H - 8):
+            for x in range(8, W - right - 8):
+                a, b = 4 * (y * W + x), 4 * ((y - up) * W + x + right)
+                far += max(abs(before[a + i] - after[b + i]) for i in range(3)) > 8
+                count += 1
+        self.assertLess(far / count, .004)
+        self.assertIn("shifted frame", self.render(shift(self.variant("shifted light", lambda j: None)), 40, "--spp", 1,
+                                                   path="packed", status=1))
+
     def test_a_lamp_must_not_ask_for_missing_shades(self):
         shot = self.room("shades", ("box", "light"))
         at = json.loads(shot.read_text("utf-8"))["spis"]["lamps"][0]

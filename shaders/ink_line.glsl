@@ -127,7 +127,7 @@ vec4 sky(vec2 p) {
 #ifdef PAINTED
     return cutout == 1 ? vec4(0.) : vec4(textureLod(behind, (p + .5) / size.xy, 0.).rgb, 1.);
 #endif
-    vec3 d = ahead.xyz + right.xyz * ((p.x + .5 - .5 * size.x) / eye.w) + up.xyz * ((.5 * size.y - p.y - .5) / eye.w);
+    vec3 d = ahead.xyz + right.xyz * ((p.x + .5 - aim.x) / eye.w) + up.xyz * ((aim.y - p.y - .5) / eye.w);
     float h = clamp(d.z / length(d) * 1.9 + .08, 0., 1.);
     return vec4(mix(horizon.rgb, zenith.rgb, h * (2. - h)), 1.);
 }

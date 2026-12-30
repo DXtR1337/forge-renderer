@@ -7,6 +7,8 @@ layout(location = 1) uniform vec4 middle_; // colour, seconds
 layout(location = 2) uniform vec3 horizon_;
 layout(location = 3) uniform vec4 moon; // direction, tangent of its radius or 0
 layout(location = 4) uniform float phase;
+layout(location = 5) uniform int painted; // the sky comes as a picture
+layout(binding = 0) uniform sampler2D picture;
 #ifdef VERTEX_PASS
 void main() { gl_Position = vec4(gl_VertexID == 1 ? 3. : -1., gl_VertexID == 2 ? 3. : -1., 0., 1.); }
 #else
@@ -22,6 +24,11 @@ float cloud(vec2 p, int seed) {
 }
 void main() {
     vec2 p = gl_FragCoord.xy;
+    if (painted > 0) {
+        vec3 root = textureLod(picture, p / size.xy, 0.).rgb;
+        color = vec4(root * root, 1.);
+        return;
+    }
     vec3 d = normalize(ahead.xyz + right.xyz * ((p.x - .5 * size.x) / eye.w) + up.xyz * ((.5 * size.y - p.y) / eye.w));
     float flat_ = length(d.xy), t = clamp(d.z / max(.2, flat_) / .55, 0., 1.);
     vec3 c = t < .45 ? mix(horizon_, middle_.rgb, t / .45) : mix(middle_.rgb, zenith_.rgb, (t - .45) / .55);
@@ -91,9 +98,10 @@ layout(location = 3) uniform vec4 box;    // left, right, bottom, top of what sh
 layout(location = 4) uniform vec4 extent; // the same of the whole picture
 layout(location = 5) uniform vec4 tint;   // factor, cover
 layout(location = 6) uniform float slack;
-layout(location = 7) uniform int mode; // 1 before the figures, 2 depth alone, 4 without figures
+layout(location = 7) uniform int mode; // 1 before the figures, 2 depth alone, 4 without figures, 8 a reflection, half as sharp
 layout(location = 8) uniform vec4 fog; // colour, share per metre
 layout(location = 9) uniform float fogFrom;
+layout(location = 10) uniform vec4 part; // see InkCard::part
 layout(binding = 0) uniform sampler2D picture;
 layout(binding = 1) uniform sampler2D near; // see ink_near.glsl
 #ifdef VERTEX_PASS
@@ -101,7 +109,7 @@ layout(location = 0) out vec2 card;
 layout(location = 1) out float away;
 void main() {
     vec2 q = vec2(gl_VertexID & 1, gl_VertexID >> 1);
-    card = mix(box.xz, box.yw, q);
+    card = mix(max(box.xz, part.xz), min(box.yw, part.yw), q);
     vec3 d = place + side * card.x + top * card.y - eye.xyz;
     // A few pixels more on each side, so that the border can end softly.
     float z = max(dot(d, ahead.xyz), size.z);
@@ -116,14 +124,16 @@ layout(location = 0) in vec2 card;
 layout(location = 1) in float away;
 layout(location = 0) out vec4 color;
 void main() {
+    // A hair wider, so that no pixel falls between two parts.
+    bool out_ = any(lessThan(card, part.xz - 1e-5)) || any(greaterThan(card, part.yw + 1e-5));
     vec2 wide = fwidth(card) + 1e-9, a = (card - box.xz) / wide, b = (box.yw - card) / wide;
     // A floor seen at a low angle: between the sharpness of its short side and that of its long one.
     vec2 whole = vec2(extent.y - extent.x, extent.w - extent.z), dense = vec2(textureSize(picture, 0)) / whole;
     vec2 across = dFdx(card) * dense, down = dFdy(card) * dense;
     float major = sqrt(max(dot(across, across), dot(down, down))), area = abs(across.x * down.y - across.y * down.x);
-    vec4 c = textureLod(picture, vec2(card.x - extent.x, extent.w - card.y) / whole, .5 * log2(sqrt(area) * major + 1e-18));
+    vec4 c = textureLod(picture, vec2(card.x - extent.x, extent.w - card.y) / whole, .5 * log2(sqrt(area) * major + 1e-18) + float((mode & 8) >> 3));
     c *= clamp(min(min(a.x, b.x), min(a.y, b.y)) + .75, 0., 1.) * tint.w;
-    if (c.a <= .002)
+    if (out_ || c.a <= .002)
         discard;
     // The nearest figure in this pixel decides whether the card belongs before or behind it. It may sink a
     // little: a saucer lies on a floor that is flat only in the painting.

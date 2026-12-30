@@ -23,7 +23,8 @@ void read(int number) {
     for (int i = 0; i < rounds; ++i) {
         try {
             const Picture p = film::decodePicture(file);
-            if (p.width != 300 + number || p.height != p.width || p.rgba.front() != shade || p.rgba.back() != 255)
+            if (p.width != 300 + number || p.height != p.width || p.rgba.front() != shade ||
+                p.rgba.back() != 255)
                 ++wrong;
         } catch (const std::exception& e) {
             std::cerr << e.what() << '\n';
@@ -46,7 +47,8 @@ int main() {
     using clock = std::chrono::steady_clock;
     for (const auto start = clock::now(); done < threads * rounds;) {
         if (clock::now() - start > std::chrono::seconds(120)) {
-            std::cerr << "Only " << done << " of " << threads * rounds << " pictures came, the readers are stuck\n";
+            std::cerr << "Only " << done << " of " << threads * rounds
+                      << " pictures came, the readers are stuck\n";
             std::_Exit(1);
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(20));

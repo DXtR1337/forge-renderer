@@ -192,8 +192,10 @@ struct Lamp {
     vec4 way;   // of a cone, cosine of its rim
     vec4 low;   // cosine where the cone is full, three borders of a box
     vec4 high;  // the other three, 1 when there is a box
+    vec4 gate;  // see InkRoom::shades
 };
 layout(std430, binding = 11) readonly buffer Lamps { Lamp lamps[]; };
+layout(std430, binding = 12) readonly buffer Shades { vec4 shades[]; };
 layout(location = 0) uniform vec4 ambient;  // colour, number of lamps
 layout(location = 1) uniform vec4 wallLow;  // lowest corner of the room, 1 when it has walls
 layout(location = 2) uniform vec4 wallHigh; // highest corner, where bright paint starts to bend towards white
@@ -202,9 +204,44 @@ layout(location = 4) uniform vec4 fog;      // colour, metres until it is thick
 layout(location = 5) uniform vec4 glows;    // from this brightness and height on a card shines itself; metres without fog; 1 when lamps reach the set
 layout(location = 6) uniform vec4 veil;     // colour and metres of the fog on bodies alone
 layout(location = 7) uniform vec4 more;     // metres without that fog, grain, how much of a ghost shows
+layout(location = 8) uniform vec2 turned;   // 1 when the set stands upside down below this height
+// Back from the reflection to the place itself.
+vec3 upright(vec3 w) { return turned.y > 0. ? vec3(w.xy, 2. * turned.x - w.z) : w; }
 vec3 bend(vec3 c, float from) {
     float m = max(c.r, max(c.g, c.b));
     return m > from ? c * (from + (1. - from) * (1. - exp((from - m) / (1. - from)))) / m : c;
+}
+// What posts, an opening in a wall or the windows of a carriage leave of the light of a lamp.
+float through(Lamp l, vec3 w, float m) {
+    int first = int(l.gate.x);
+    if (l.gate.w > 0.) {
+        vec4 a = shades[first], b = shades[first + 1], c = shades[first + 2];
+        float deep = max(0., w.y - a.z), u = a.x - w.x, soft = .06 + .055 * deep, open = 0.;
+        for (int i = 0; i < int(a.w); ++i) {
+            vec2 q = shades[first + 3 + i].xy;
+            open = max(open, clamp((u - q.x) / soft + .5, 0., 1.) * clamp((q.y - u) / soft + .5, 0., 1.));
+        }
+        soft *= 1.6;
+        open *= clamp((w.z - b.x + b.z * deep) / soft + .5, 0., 1.) * clamp((b.y - b.w * deep - w.z) / soft + .5, 0., 1.);
+        return l.color.w * clamp((w.y - a.y) / .3, 0., 1.) * (.12 * clamp(1. - abs(u - c.x) / c.y, 0., 1.) + .88 * open) /
+               (1. + .05 * deep * deep);
+    }
+    vec2 d = w.xy - l.at.xy;
+    float far_ = max(dot(d, d), 1e-6);
+    int posts = int(l.gate.y);
+    for (int i = 0; i < posts; ++i) {
+        vec4 post = shades[first + i];
+        vec2 c = post.xy - l.at.xy;
+        float t = dot(d, c) / far_;
+        if (t > 0. && t < .985)
+            m *= .06 + .94 * clamp((abs(d.x * c.y - d.y * c.x) / sqrt(far_) - post.z) / (post.w * (1. + 2. * max(0., 1. / max(t, .05) - 1.))), 0., 1.);
+    }
+    if (l.gate.z > 0.) {
+        vec4 wall = shades[first + posts];
+        float y = l.at.y + (wall.x - l.at.x) / max(w.x - l.at.x, 1e-3) * d.y;
+        m *= w.x > wall.x + .05 ? clamp((wall.y - y) / wall.z + .5, 0., 1.) : w.x > wall.x - .05 ? 0. : 1.;
+    }
+    return m;
 }
 // The light that reaches a place, and the part of it that a surface turned like n takes as its tone.
 vec3 light(vec3 w, vec3 n, out float tone) {
@@ -225,7 +262,7 @@ vec3 light(vec3 w, vec3 n, out float tone) {
             open = soft.x * soft.y * soft.z;
             inside = all(greaterThan(w, a)) && all(lessThan(w, b)) ? 1. : 0.;
         }
-        sum += m * open * l.color.rgb;
+        sum += (l.gate.y + l.gate.z + l.gate.w > 0. ? through(l, w, m) : m) * open * l.color.rgb;
         m *= inside * (l.color.r + l.color.g + l.color.b) / 3.;
         whole += m;
         taken += m * clamp(.3 + .7 * dot(n, d) / r, 0., 1.);
@@ -259,7 +296,7 @@ layout(rgba8, binding = 0) writeonly uniform image2D dest;
 layout(binding = 3) uniform sampler2D strokes;
 layout(binding = 4) uniform sampler2DMS paints;
 layout(binding = 7) uniform sampler2D noise;
-// Colour of each sample, with 1 as alpha where a body is.
+// Colour of each sample. Alpha is 1 where a body is, and a half where it shines by itself.
 void main() {
     ivec2 p = ivec2(gl_GlobalInvocationID.xy);
     if (any(greaterThanEqual(2 * p, imageSize(dest))))
@@ -283,9 +320,10 @@ void main() {
             imageStore(dest, q, vec4(0.));
             continue;
         }
-        vec3 w = placeAt(spot(q), z[i]);
+        vec3 w = upright(placeAt(spot(q), z[i]));
         float away = size.z / z[i], own = paint[i].a > .5 ? 1. : 0.;
         vec3 n = unfold(sampled(shapes, q).xy);
+        n.z = turned.y > 0. ? -n.z : n.z;
         if (!calm || first || dot(n, n0) < .995)
             there = light(w, n, tone);
         first = false;
@@ -315,7 +353,7 @@ void main() {
             if (b > 0.)
                 c = mix(c, pen.rgb, (normalCdf((.5 * b - d) / sigma) - normalCdf((-.5 * b - d) / sigma)) * (kind == 0 ? .92 : .62) * firm);
         }
-        imageStore(dest, q, vec4(own > .5 || more.z > 0. ? c : lit(c, w, there, 0., away), 1.));
+        imageStore(dest, q, vec4(own > .5 || more.z > 0. ? c : lit(c, w, there, 0., away), own > .5 ? .5 : 1.));
     }
 }
 #else
@@ -329,7 +367,7 @@ void main() {
     float far_ = texelFetch(cards, p, 0).r, unused;
     vec3 back = card.rgb;
     if (far_ > 0. && more.z == 0.) {
-        vec3 w = placeAt(vec2(p) + .5, far_), c = card.rgb / max(card.a, 1e-4);
+        vec3 w = upright(placeAt(vec2(p) + .5, far_)), c = card.rgb / max(card.a, 1e-4);
         float own = glows.x > 0. && abs(w.z) > glows.y ? clamp((max(c.r, max(c.g, c.b)) - glows.x) / .12, 0., 1.) : 0.;
         back = lit(c, w, light(w, vec3(0., 0., 1.), unused), own, size.z / far_) * card.a;
     }
@@ -342,7 +380,7 @@ void main() {
         for (int y = 0; y < 4; ++y)
             for (int x = 0; x < 4; ++x) {
                 vec4 s = texelFetch(samples, clamp(2 * p + ivec2(x, y) - 1, ivec2(0), last), 0);
-                float k = weight[x] * weight[y] * s.a;
+                float k = weight[x] * weight[y] * (s.a > 0. ? 1. : 0.);
                 sum += k * s.rgb;
                 count += k;
             }

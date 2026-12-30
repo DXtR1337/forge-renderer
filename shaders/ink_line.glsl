@@ -271,6 +271,9 @@ void main() {
             // Between the moving mesh and the set the stroke is full, inside either of them lighter.
             float weight = min(A.light.w, B.light.w) < 0. ? 0. : max(A.light.w, B.light.w);
 #ifdef PAINTED
+            // Against the set a small figure keeps a pen that is wide enough to part it from there.
+            if (a == 0u || b == 0u)
+                size2 = max(size2, .7);
             uvec4 p = trait[a].kin, q = trait[b].kin;
             if (a != 0u && b != 0u)
                 weight = p.z > 0u && p.z == q.z ? pair[(p.z - 1u) * 4096u + p.w * 64u + q.w] : 1.;

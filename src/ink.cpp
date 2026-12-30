@@ -735,7 +735,7 @@ void renderInk(World& world, const Options& o, const Submit& submit) {
     glClipControl(GL_LOWER_LEFT, GL_ZERO_TO_ONE);
     glDepthFunc(GL_GREATER);
     glEnable(GL_DEPTH_TEST);
-    Buffer frameBuffer, forest[5], state;
+    Buffer frameBuffer, halfFrame, forest[5], state;
     const size_t pixels = size_t(w) * h;
     for (int i = 0; i < 5; ++i)
         forest[i].put(i, nullptr, pixels * 4, true);
@@ -882,6 +882,12 @@ void renderInk(World& world, const Options& o, const Submit& submit) {
             f.finish.xyz = {ink->bloom * look.bloom, ink->grain * look.grain * std::clamp(unitLine, .5f, 1.f),
                             ink->vignette * look.vignette};
         }
+        if (ink && !ink->mirrors.empty()) {
+            Frame half = f;
+            half.size = {{float((w + 1) / 2), float((h + 1) / 2), f.size.xyz.z}, unitLine / 2};
+            half.eye.w /= 2;
+            halfFrame.put(0, &half, sizeof half, true, GL_UNIFORM_BUFFER);
+        }
         frameBuffer.put(0, &f, sizeof f, true, GL_UNIFORM_BUFFER);
 
         const auto upload = Clock::now();
@@ -920,7 +926,7 @@ void renderInk(World& world, const Options& o, const Submit& submit) {
             glMemoryBarrier(GL_FRAMEBUFFER_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT);
             if (ink) {
                 if (!cutout)
-                    painter->set.draw(*ink, s, seen, unitLine);
+                    painter->set.draw(*ink, s, seen, unitLine, frameBuffer, halfFrame);
                 glDisable(GL_DEPTH_TEST);
                 glEnable(GL_BLEND);
                 glBlendEquation(GL_MAX);

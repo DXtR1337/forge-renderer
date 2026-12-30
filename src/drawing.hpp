@@ -9,7 +9,11 @@
 namespace forge {
 struct Picture {
     int width = 0, height = 0;
-    std::vector<u8> rgba;
+    mutable std::vector<u8> rgba;
+    // It comes from a file that can be read again, so its pixels leave once they are on the graphics card.
+    // The one who draws then keeps it there for as long as anybody else holds this picture.
+    bool passing = false;
+    size_t bytes() const { return size_t(width) * size_t(height) * 4; }
 };
 using PicturePtr = std::shared_ptr<const Picture>;
 
@@ -24,6 +28,8 @@ struct InkLamp {
 struct InkCard {
     V at{}, right{1, 0, 0}, up{0, 0, 1};
     std::array<float, 4> box{}, extent{}; // left, right, bottom, top: what shows, and what the picture covers
+    // One part of a card that several pictures cover. It ends sharply, the card itself softly.
+    std::array<float, 4> part{{-1e6f, 1e6f, -1e6f, 1e6f}};
     V tint{1, 1, 1};
     float cover = 1, slack = .03f; // slack: how far behind another card it may lie and still show
     bool solid = true;             // hides what stands behind it
@@ -45,8 +51,8 @@ struct InkWash {
     float from = -1;
     V end{}; // Beam: light in the air from `beyond` to here, x and y are its radii in metres
 };
-// A body of the set. Fourteen numbers of four bytes for each triangle: three places, three normals folded into
-// an octahedron, the paint with 255 as alpha when it shines by itself, and two halves: the weight of its
+// A body of the set. Fourteen numbers of four bytes for each triangle: three places, three normals folded
+// into an octahedron, the paint with 255 as alpha when it shines by itself, and two halves: the weight of its
 // strokes and the grain of the brush.
 struct InkShape {
     std::vector<u32> triangles;
@@ -68,13 +74,21 @@ struct InkBodies {
 };
 // Lamps that light the set itself, cards and bodies. Without `lit` they only give the bodies their tones.
 struct InkRoom {
-    // Place, reach; colour, strength; direction of a cone, cosine of its rim; cosine where the cone is full (0
-    // for no cone), then a box that the light does not leave: x, x, y, y, z, z, and 1 when there is one.
-    std::vector<std::array<float, 20>> lamps;
+    // Place, reach; colour, strength; direction of a cone, cosine of its rim; cosine where the cone is full
+    // (0 for no cone), then a box that the light does not leave: x, x, y, y, z, z, and 1 when there is one.
+    // The last four: the first of its shades, how many posts stand in its way, 1 with an opening, 1 for a row
+    // of windows.
+    std::vector<std::array<float, 24>> lamps;
+    // A post: x, y, radius, softness of its shadow. An opening in the wall x = a: a, light passes below this
+    // y, softness. Windows of a carriage that passes along x: its front, the edge where its light begins, y
+    // of the glass, number of windows; the lower and upper border of a window and how fast both sink with
+    // each metre; middle and half length of the light between them; then from where to where behind the front
+    // each one goes.
+    std::vector<std::array<float, 4>> shades;
     V ambient{};
     bool lit = false, walled = false;
-    std::array<float, 6> walls{}; // what lies outside keeps its own light
-    float shoulder = .72f;        // from this brightness on paint bends towards white
+    std::array<float, 6> walls{};        // what lies outside keeps its own light
+    float shoulder = .72f;               // from this brightness on paint bends towards white
     float shineFrom = 0, shineAbove = 0; // cards brighter than this and higher than that shine by themselves
     V mist{};
     float mistReach = 0, mistFrom = 0;
@@ -125,6 +139,30 @@ struct InkWet {
     std::vector<Drop> drops;
 };
 
+// Where on a floor something lies: 255 inside of a shape, 0 outside and half of that on its border.
+struct InkGround {
+    int width = 0, height = 0;
+    float x = 0, y = 0, cell = 1; // corner of the first texel, and its size in metres. Rows go along y
+    std::vector<std::uint8_t> cover;
+};
+using InkGroundPtr = std::shared_ptr<const InkGround>;
+// A floor or the top of a table that shows the lit set upside down. Figures have no reflection in it.
+struct InkMirror {
+    struct Sheen {
+        InkGroundPtr where; // or everywhere in the box
+        std::array<float, 4> box{{-1e6f, 1e6f, -1e6f, 1e6f}};
+        float strength = 0, streak = 0; // length of the streaks in pixels at 1080 lines
+        bool varnish = false;           // follows the paint below it and does not darken that
+    };
+    float level = 0;
+    std::vector<InkCard> cards; // already upside down
+    std::vector<InkHalo> halos;
+    bool bodies = false;
+    InkRoom room; // not upside down
+    float glow = 0;
+    V empty{}; // where nothing stands above the floor
+    std::vector<Sheen> sheens;
+};
 struct Pose;
 // Something between the drawing and the lens, or between the drawing and its set: figures out of focus, which
 // are a drawing of their own, or a sheet of paint as large as the frame.
@@ -132,13 +170,13 @@ struct InkSheet {
     static constexpr int side = 32;
     int width = 0, height = 0;
     std::vector<std::array<std::uint16_t, 2>> at; // column and row of each tile. Elsewhere the sheet is clear
-    std::vector<std::uint8_t> rgba;               // for each tile what is added, then what is left of everything below
+    std::vector<std::uint8_t> rgba; // for each tile what is added, then what is left of everything below
 };
 struct InkLayer {
     std::shared_ptr<const Pose> pose;
     PicturePtr picture;
     std::shared_ptr<const InkSheet> sheet; // instead of a picture: it may also dim each colour by itself
-    float blur = 0;  // pixels at 1080 lines
+    float blur = 0;                        // pixels at 1080 lines
     bool front = true;
 };
 
@@ -155,17 +193,22 @@ struct InkPose {
     std::vector<std::uint16_t> parts;
     std::vector<InkPen> pens;
     std::vector<InkEye> eyes;
+    PicturePtr sky; // the whole sky behind the frame, as square roots of its colours. None: the three below
     V zenith{}, middle{}, horizon{};
     float clouds = 0, time = 0;
     V moon{}; // place
     float moonRadius = 0, moonPhase = .5f;
     std::vector<InkCard> cards; // from the first painted to the last
+    size_t keep =
+        size_t(768) << 20; // bytes of cards that stay on the graphics card although no frame shows them now
     std::vector<InkHalo> halos;
     std::vector<InkBodies> bodies;
     InkRoom room;
+    std::vector<InkMirror> mirrors;
+    float glow = 0; // light around bodies that shine by themselves
     std::vector<InkWash> washes;
-    InkWet wet; // before the washes
-    std::vector<InkLayer> layers; // from the farthest to the closest
+    InkWet wet;                           // before the washes
+    std::vector<InkLayer> layers;         // from the farthest to the closest
     float farFrom = 0, farBlur = 0;       // what stands farther is blurred, pixels at 1080 lines
     float line = 1;                       // width of all strokes
     float shortest = 0;                   // strokes from a step in depth that cover less are dropped

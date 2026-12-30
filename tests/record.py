@@ -273,6 +273,117 @@ class Record(unittest.TestCase):
         self.assertIn("napost rainbow.f", p.stderr.decode())
         self.assertEqual(p.stdout, self.drawn)
 
+    def numbers(self, shot, **tables):
+        """Append tables to the block of a shot: name = (type, shape, bytes)."""
+        info, block = json.loads(shot.read_text("utf-8")), bytearray(shot.with_suffix(".bin").read_bytes())
+        for name, (kind, shape, values) in tables.items():
+            block += bytes(-len(block) % 16)
+            info["spis"][name] = [len(block), kind, shape]
+            block += values
+        shot.write_text(json.dumps(info), "utf-8")
+        shot.with_suffix(".bin").write_bytes(block)
+
+    def room(self, name, works, ground=lambda x, y: 255):
+        """The shot with a table in front of her, and on it a red box in the light of one lamp."""
+        x0, x1, y0, y1, z0, z1 = .42, .58, -.50, -.38, .80, .92
+        lamp = (.2, -1.6, 1.6, 4, 1, 1, 1, 1.2, *[0] * 16)
+
+        def change(j):
+            table = dict(next(c for c in j["kulisy"] if c["id"] == "snow"), O=[0, -.6, .8], B=[-.9, .9, -.6, .5])
+            j["kulisy"].append(table)
+            j["miejsca"][0]["strony"][0]["kulisy"].append(len(j["kulisy"]) - 1)
+            light = dict(lampy="lamps", otoczenie=[.35, .35, .4], wnetrze=None, ramie=.8, mgla=None)
+            known = dict(
+                box=("bryly", dict(siatki=["box"], M="places", kreska=[.05, .04, .08], gr=.004, ziarno=0, duch=0,
+                                   mgla=None, lampy="lamps")),
+                light=("swiatla", light),
+                mirror=("odbicie", dict(light, poziom=.8, odbite=[], poswiaty=[], niebo=[.02, .03, .05], bryly=1,
+                                        blask=0, warstwy=[dict(ile=.9, smuga=2, mapa="ground")])),
+                sky=("niebo", dict(obraz="sky")))
+            for w in works:
+                j["prace"].append(dict(faza="tlo", op=known[w][0], param=known[w][1]))
+                j["listy"][0].append(len(j["prace"]) - 1)
+            j["mapy"] = [["ground", -1, -2, .02]]
+        shot = self.variant(name, change)
+        faces = []  # corners, their normals, colour, stroke
+        corner = [(x, y, z) for x in (x0, x1) for y in (y0, y1) for z in (z0, z1)]
+        for a, b, c, d in ((0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)):
+            n = record.unit(record.cross(record.add(corner[b], corner[a], -1), record.add(corner[c], corner[a], -1)))
+            flat = [v / sum(map(abs, n)) for v in n]
+            if flat[2] < 0:
+                flat[:2] = [(1 - abs(flat[1 - i])) * (1 if flat[i] >= 0 else -1) for i in (0, 1)]
+            normal = record.struct.pack("<2h", *(round(32767 * v) for v in flat[:2]))
+            for t in ((a, b, c), (a, c, d)):
+                faces.append(record.struct.pack("<9f", *(v for q in t for v in corner[q])) + 3 * normal
+                             + bytes((214, 30, 24, 0)) + record.struct.pack("<2e", 1, 0))
+        sky = record.png(32, 18, 3, bytes((200, 20, 180)) * (32 * 18))
+        self.numbers(shot, box=("uint32", [len(faces), 14], b"".join(faces)),
+                     places=("float32", [1, 16], record.struct.pack("<16f", 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1, 1, 1, 0)),
+                     lamps=("float32", [1, 24], record.struct.pack("<24f", *lamp)),
+                     ground=("uint8", [100, 100], bytes(ground(-1 + (i + .5) * .02, -2 + (j + .5) * .02)
+                                                        for j in range(100) for i in range(100))),
+                     sky=("uint8", [len(sky)], sky))
+        return shot
+
+    def test_a_floor_shows_the_set_upside_down(self):
+        plain = ("--ink", "grain=0,boil=0,bloom=0,vignette=0")
+        dry = self.render(self.room("dry", ("box", "light")), 40, *plain)
+        wet = self.render(self.room("wet", ("box", "light", "mirror")), 40, *plain)
+        half = self.render(self.room("half", ("box", "light", "mirror"), lambda x, y: 255 * (x < .49)), 40, *plain)
+        middle = self.project((.50, -.50, .86))
+        front = self.pixel(dry, *middle)
+        self.assertGreater(front[0], 2 * max(front[1:]), "the box is red")
+        self.assertEqual(front, self.pixel(wet, *middle))
+        left, right = (self.project((x, -.50, .74)) for x in (.44, .57))  # as far below the table as it stands above
+        red = [[p[0] - max(p[1:]) for p in (self.pixel(seen, *left), self.pixel(seen, *right))]
+               for seen in (dry, wet, half)]
+        self.assertGreater(min(red[1]), max(red[0]) + 60, "the box hangs below itself")
+        self.assertGreater(red[2][0], red[0][0] + 60)
+        self.assertLess(abs(red[2][1] - red[0][1]), 6, "outside of the map the table is dry")
+
+    def test_a_lamp_must_not_ask_for_missing_shades(self):
+        shot = self.room("shades", ("box", "light"))
+        at = json.loads(shot.read_text("utf-8"))["spis"]["lamps"][0]
+        block = bytearray(shot.with_suffix(".bin").read_bytes())
+        record.struct.pack_into("<f", block, at + 4 * 21, 3)
+        shot.with_suffix(".bin").write_bytes(block)
+        self.assertIn("shades that are not there", self.render(shot, 40, status=1))
+
+    def test_the_sky_may_be_a_picture(self):
+        seen = self.pixel(self.render(self.room("sky", ("sky",)), 40), .03, .03)
+        self.assertGreater(min(seen[0], seen[2]), seen[1] + 60)
+
+    def test_a_film_comes_through_a_pipe(self):
+        # The recording engine sends a shot in pieces while it still works on the next ones.
+        shot = self.room("pipe", ("box", "light", "mirror"))
+        info, block = json.loads(shot.read_text("utf-8")), shot.with_suffix(".bin").read_bytes()
+        for name, box in json.loads((shot.parents[1] / "plotna.json").read_text("utf-8")).items():
+            (shot.parents[1] / "plotna" / f"{name}.json").write_text(json.dumps(box), "utf-8")  # one by one, as they dry
+        first, usual = info["spis"]["camera"][0], self.render(shot, 36, "--frames", 6)
+
+        def piece(start, end):
+            j = json.loads(json.dumps(info))
+            j["spis"]["camera"] = [first + 60 * start, "float32", [end - start, 15]]
+            track = j["tory"]["h"]
+            j["tory"]["h"] = {n: v[start:end] if isinstance(v, list) else v for n, v in track.items()}
+            text = json.dumps(j).encode()
+            return (b"FRP1" + record.struct.pack("<IQ", len(text), len(block)) + text + bytes(-len(text) % 16) + block)
+
+        def film(stream, *args):
+            return sp.run([EXE, "render", "--record", "-", "--home", str(shot.parents[1]), "--path", "ink", "--frames",
+                           "6", "--width", str(W), "--height", str(H), "--out", "-", *args], input=stream,
+                          capture_output=True, timeout=600)
+        for lean in ((), ("--lean",)):
+            with self.subTest(lean=lean):
+                p = film(piece(36, 40) + piece(40, 42), *lean)
+                self.assertEqual(p.returncode, 0, p.stderr.decode(errors="replace")[-600:])
+                self.assertEqual(len(p.stdout), len(usual))
+                # A piece knows only its own frames, so it may pick another size for a painting.
+                self.assertLessEqual(max(abs(a - b) for a, b in zip(p.stdout, usual)), 2)
+        torn = film(piece(36, 40) + piece(40, 42)[:-100])
+        self.assertNotEqual(torn.returncode, 0)
+        self.assertIn("ends inside of a piece", torn.stderr.decode(errors="replace"))
+
     def test_damaged_records_are_refused(self):
         for name, change, words in (
                 ("version", lambda j: j.update(wersja=9), "version 2"),

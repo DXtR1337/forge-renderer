@@ -13,8 +13,11 @@ std::vector<float> bristles() {
     const auto numbers = pressure(4, size_t(3) * side * side);
     std::vector<float> out(size_t(side) * side);
     size_t from = 0;
-    for (const auto& [along, across, share] : {std::array{26.f, 2.2f, .55f}, {9.f, 1.2f, .30f}, {3.f, 3.f, .15f}}) {
-        std::vector<float> a(numbers.begin() + std::ptrdiff_t(from), numbers.begin() + std::ptrdiff_t(from + out.size())), b(a.size());
+    for (const auto& [along, across, share] :
+         {std::array{26.f, 2.2f, .55f}, {9.f, 1.2f, .30f}, {3.f, 3.f, .15f}}) {
+        std::vector<float> a(numbers.begin() + std::ptrdiff_t(from),
+                             numbers.begin() + std::ptrdiff_t(from + out.size())),
+            b(a.size());
         from += out.size();
         for (int way = 0; way < 2; ++way) {
             const float sigma = way ? across : along;
@@ -86,6 +89,7 @@ void SetBodies::compile(const std::filesystem::path& d) {
 }
 // Four samples to a pixel. Films without bodies never pay for them.
 void SetBodies::make() {
+    auto& [depth, paint, shape, pen, marks, strokes, cards, lamps, shades, target, w, h, traced] = *m;
     const int w2 = 2 * w, h2 = 2 * h;
     depth.makeSampled(15, w, h, GL_DEPTH_COMPONENT32F);
     paint.makeSampled(15, w, h, GL_RGBA8);
@@ -94,10 +98,12 @@ void SetBodies::make() {
     marks.make(15, w2, h2, GL_RGBA8);
     strokes.make(15, w2, h2, GL_RGBA8);
     cards.make(15, w, h, GL_DEPTH_COMPONENT32F);
-    noise.make(15, 512, 512, GL_R32F);
-    const auto numbers = bristles();
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 512, 512, GL_RED, GL_FLOAT, numbers.data());
+    if (!noise.id) {
+        noise.make(15, 512, 512, GL_R32F);
+        const auto numbers = bristles();
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 512, 512, GL_RED, GL_FLOAT, numbers.data());
+    }
     glGenFramebuffers(1, &target);
     glBindFramebuffer(GL_FRAMEBUFFER, target);
     const Texture* colors[]{&paint, &shape, &pen};
@@ -123,26 +129,34 @@ const SetBodies::Kept& SetBodies::triangles(const InkShapePtr& p) {
     }
     return k;
 }
-void SetBodies::begin(const InkPose& pose) {
-    if (!pose.bodies.empty() && !target)
+void SetBodies::begin(int map, const InkRoom& room, bool bodies) {
+    m = maps + map;
+    auto& [depth, paint, shape, pen, marks, strokes, cards, lamps, shades, target, w, h, traced] = *m;
+    if (bodies && !target)
         make();
     if (!cards.id)
         cards.make(15, w, h, GL_DEPTH_COMPONENT32F);
-    lamps.upload(11, pose.room.lamps, true);
+    lamps.upload(11, room.lamps, true);
+    shades.upload(12, room.shades, true);
+    traced = false;
+}
+void SetBodies::next() {
     // Shapes that nobody has drawn for two seconds leave.
     ++drawn;
-    traced = false;
     for (auto i = kept.begin(); i != kept.end();)
         i = drawn - i->second.used > 48 ? kept.erase(i) : std::next(i);
 }
 void SetBodies::trace(const InkBodies& bodies, const Stage& stage, const Texture& far_) {
+    auto& [depth, paint, shape, pen, marks, strokes, cards, lamps, shades, target, w, h, traced] = *m;
     const V eye = stage.rows[0].xyz, ahead = stage.rows[3].xyz;
     auto ready = [] {
-        glMemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT | GL_FRAMEBUFFER_BARRIER_BIT | GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
+        glMemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT | GL_FRAMEBUFFER_BARRIER_BIT |
+                        GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
     };
     ready();
     const float zero[4]{};
-    const float across = 18.f / stage.rows[0].w, down = across * float(h) / float(w); // tangents of the half angles
+    const float across = 18.f / stage.rows[0].w,
+                down = across * float(h) / float(w); // tangents of the half angles
     glBindFramebuffer(GL_FRAMEBUFFER, target);
     glViewport(0, 0, w, h);
     for (int i = 0; i < 3; ++i)
@@ -163,7 +177,8 @@ void SetBodies::trace(const InkBodies& bodies, const Stage& stage, const Texture
             const V &low = b.shape->low, &high = b.shape->high;
             const V q{i & 1 ? high.x : low.x, i & 2 ? high.y : low.y, i & 4 ? high.z : low.z};
             const V d = V{dot(b.rows[0].xyz, q) + b.rows[0].w, dot(b.rows[1].xyz, q) + b.rows[1].w,
-                          dot(b.rows[2].xyz, q) + b.rows[2].w} - eye;
+                          dot(b.rows[2].xyz, q) + b.rows[2].w} -
+                        eye;
             const float z = dot(d, ahead), x = dot(d, stage.rows[1].xyz), y = dot(d, stage.rows[2].xyz);
             out[0] += z < .02f;
             out[1] += x > z * across * 1.02f;
@@ -195,12 +210,14 @@ void SetBodies::trace(const InkBodies& bodies, const Stage& stage, const Texture
     strokes.image(0);
     dispatch(2 * w, 2 * h);
 }
-void SetBodies::draw(const InkPose& pose, const InkBodies* bodies, unsigned frame, const Texture& color,
-                     const Texture& far_, const Texture& spare) {
-    const InkRoom& room = pose.room;
+void SetBodies::draw(const InkRoom& room, const InkBodies* bodies, unsigned frame, const Texture& color,
+                     const Texture& far_, const Texture& spare, const float* level) {
+    auto& [depth, paint, shape, pen, marks, strokes, cards, lamps, shades, target, w, h, traced] = *m;
     auto ready = [] {
-        glMemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT | GL_FRAMEBUFFER_BARRIER_BIT | GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
+        glMemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT | GL_FRAMEBUFFER_BARRIER_BIT |
+                        GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
     };
+    const Buffer &lamps_ = lamps, &shades_ = shades;
     auto tell = [&] {
         place(0, room.ambient, float(room.lamps.size()));
         const auto& q = room.walls;
@@ -210,8 +227,11 @@ void SetBodies::draw(const InkPose& pose, const InkBodies* bodies, unsigned fram
         place(4, room.mist, room.mistReach);
         glUniform4f(5, room.shineFrom, room.shineAbove, room.mistFrom, room.lit ? 1.f : 0.f);
         place(6, bodies ? bodies->mist : V{}, bodies ? bodies->mistReach : 0);
-        glUniform4f(7, bodies ? bodies->mistFrom : 0, bodies ? bodies->grain : 0, bodies ? bodies->ghost : 0, 0);
-        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 11, lamps.id);
+        glUniform4f(7, bodies ? bodies->mistFrom : 0, bodies ? bodies->grain : 0, bodies ? bodies->ghost : 0,
+                    0);
+        glUniform2f(8, level ? *level : 0, level ? 1.f : 0.f);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 11, lamps_.id);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 12, shades_.id);
     };
     if (bodies) {
         shade.use();
@@ -251,6 +271,9 @@ void SetBodies::draw(const InkPose& pose, const InkBodies* bodies, unsigned fram
 }
 void SetBodies::before(int kind, const Texture& picture, const Texture& behind, const Texture& far_,
                        const Texture& seen, const Texture& figures) {
+    // Only the picture itself has figures.
+    m = maps;
+    auto& [depth, paint, shape, pen, marks, strokes, cards, lamps, shades, target, w, h, traced] = *m;
     front.use();
     glUniform1i(0, kind == 0 && !traced ? 2 : kind);
     if (traced)

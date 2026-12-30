@@ -9,10 +9,16 @@ namespace forge {
 // Paints the set of a recorded drawing into two pictures of the size of the frame. `behind` is everything
 // the figures stand in front of. `before` holds, with its cover, what stands in front of them.
 class PaintedSet {
-    gl::Program sky, card, halo, wash, wet, ring, layer, reach;
+    gl::Program sky, card, halo, wash, wet, ring, layer, reach, glow_, sheen;
     gl::Texture spare, depth, nearDepth, figures[2]; // figures: how close they stand, see ink_near.glsl
     // The wet floor: the mirrored set and its blurs in half the size, brightness, places of water, rings.
     gl::Texture mirror, mirrorDepth, sharp[2], soft[2], streak, bright[2], pools, rings, noise;
+    gl::Texture shine[3]; // light around bodies, in a quarter of the size
+    struct Laid {
+        InkGroundPtr shape;
+        std::unique_ptr<gl::Texture> texture;
+    };
+    std::unordered_map<const InkGround*, Laid> grounds;
     unsigned targets[6]{};
     std::vector<std::unique_ptr<gl::Texture>> soft_;
     int w = 0, h = 0;
@@ -29,7 +35,11 @@ class PaintedSet {
     std::vector<std::array<std::uint16_t, 2>> laid;
     void lay(const InkSheet& s);
     const gl::Texture& texture(const PicturePtr& p, bool passing = false);
+    void makeMirror();
     void makeWet();
+    void reflect(const InkPose& pose, const Stage& stage, float unit, const gl::Buffer& frame,
+                 const gl::Buffer& half);
+    void radiate(gl::Texture& picture, gl::Texture& spare_, int perTexel, float amount, float unit);
     void attach(int first, int last);
     void blur(float sigma);
     void swap();
@@ -44,7 +54,9 @@ class PaintedSet {
     // Layers are kept by their number. blurred() takes a picture out of `drawn`, over() lays one on `target`.
     void blurred(size_t number, const gl::Texture& drawn, float sigma);
     void over(gl::Texture& target, const InkLayer& l, size_t number);
-    void draw(const InkPose& pose, const Stage& stage, const gl::Texture& seen, float unit);
+    // `frame` is the block of the shaders, `half` the same for a picture of half the size.
+    void draw(const InkPose& pose, const Stage& stage, const gl::Texture& seen, float unit,
+              const gl::Buffer& frame, const gl::Buffer& half);
     ~PaintedSet();
 };
 } // namespace forge

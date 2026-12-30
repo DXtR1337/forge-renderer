@@ -26,13 +26,42 @@ A vertex is `rest + mean + sum(factor[zone][i] * shape[i])`, moved by its bones.
 
 A frame does not depend on where a render starts or how long it is, so several computers can share a shot. What is decided once, such as the size of a texture or the traced set, is decided from the whole shot.
 
+## Things and lamps in the set
+
+A set may be more than paintings. These works stand in the list of a frame, in the order in which they happen, and only a drawn picture shows them.
+
+| `op` | What it brings |
+|---|---|
+| `bryly` | Bodies: boxes, seats, pipes, people in the last row. Each names a table of triangles that carry their own paint and stroke, and a matrix. They take three calm tones, and with `duch` the set shows through them. |
+| `swiatla` | Lamps that light paintings and bodies alike. A lamp has a place, a reach, a colour, sometimes a cone and a box it does not leave. Posts, an opening in a wall or the windows of a passing train can stand in its way. |
+| `lampa`, `snop_w`, `blask` | A halo in the mist, a beam, and the glow around bodies that shine. |
+| `odbicie` | A floor, or the top of a table, that shows the lit set upside down. A map in `mapy` says where it is wet, a layer says how strong the picture is and how far it is drawn out. Figures are not in it. |
+| `niebo` | A finished sky, instead of three colours and clouds. |
+| `nakladka` | Paint over the finished frame, as tiles that add and multiply. |
+
+A painting may be cut into parts (`C`), each as fine as the camera needs it. A large wall then takes little memory, although one end of it stands close.
+
+## A film through a pipe
+
+A shot does not have to touch the disk. `--record -` reads pieces of shots one after the other, and the program that records can still work on the next ones:
+
+```sh
+python engine.py | ./build/forge render --record - --home SET --path ink --frames 3365 --width 1920 --height 1080 --pipe-p010 --out - | ffmpeg -f rawvideo -pix_fmt p010le -s 1920x1080 -r 24 -i - film.mkv
+```
+
+A piece is `FRP1`, the length of its JSON (u32), the length of its block (u64), the JSON, zeros up to a multiple of 16, and the block. It holds what a file would hold for its frames. `--home` names the folder with `aktorzy/` and `plotna/`. There a painting has its extent in a file of its own, `plotna/ID.json`, because it is often painted while the film is already running. Bodies and maps of floors come once and stay.
+
+`--lean` prepares fewer frames ahead and lets go of paintings that no frame shows, in about half the memory. The end of a render says how much the graphics card held at most.
+
+## What Forge does not know
+
 A record may ask for something Forge does not know. It then stops and lists the names. `--partial` draws the rest and prints the same list.
 
 ## Limits
 
 - Cast shadows between figures use one light. A figure with a light of its own takes none.
 - Paint that the recording engine adds by rules of its own is in the picture only if the record or its `.widoki` file stores it: `widoki`, the paint as single cameras saw it, or numbers under `malarz`. `widoki` are drawn, not traced.
-- Not read yet: sunlit halves of a figure (`drugie`), reflections on wet floors, glass and storms. Drawn, small patches of paint (`uprosc`) stay.
+- Not read yet: sunlit halves of a figure (`drugie`), glass with rain on it, and storms. Drawn, small patches of paint (`uprosc`) stay.
 - The traced set stands as it does in the middle of the shot.
-- The pictures of a face are kept in memory: trace long shots in parts. A set of fifty large paintings takes about 1.3 GB on the card.
+- The pictures of a face are kept in memory: trace long shots in parts. A set of fifty large paintings takes about 1.3 GB on the card. A piece of a stream chooses the size of a painting for its own frames, so its pixels may differ by one step in 255 from those of the whole shot.
 - A painting that FFmpeg cannot decode stops the render, which names it. FFmpeg 8.0 refuses some WebP files with transparency; save those as PNG.

@@ -414,48 +414,26 @@ struct Camera {
     float perMetre(V p) const { return 540.f / tangent / std::max(.05f, dot(p - eye, ahead)); }
 };
 
-// What the pieces of a film share: its actors, and the paintings that were on the easel most recently.
+// What the pieces of a film share: its actors, and the paintings that still hang in the set.
 struct Gallery {
     struct Slot {
         std::mutex busy;
-        PicturePtr picture;
+        std::weak_ptr<const Picture> picture;
         bool full = false; // nothing was left out of it
-        std::uint64_t used = 0;
-        size_t bytes = 0;
     };
     std::mutex mu;
     std::map<string, std::shared_ptr<Actor>> actors;
     std::map<string, std::shared_ptr<Slot>> slots;
     std::map<string, InkShapePtr> shapes; // of the bodies of a set
+    std::map<string, InkGroundPtr> grounds;
     std::set<string> told; // notes that were already given
-    std::uint64_t clock = 0;
-    size_t limit = size_t(1536) << 20;
 
     std::shared_ptr<Slot> slot(const string& id) {
         std::lock_guard<std::mutex> lock(mu);
         auto& s = slots[id];
         if (!s)
             s = std::make_shared<Slot>();
-        s->used = ++clock;
         return s;
-    }
-    void hung(Slot& s, size_t bytes) { // the oldest ones leave, whoever still looks at one keeps it
-        std::lock_guard<std::mutex> lock(mu);
-        s.bytes = bytes;
-        size_t all = 0;
-        for (const auto& [id, q] : slots)
-            all += q->bytes;
-        while (all > limit) {
-            auto oldest = slots.end();
-            for (auto i = slots.begin(); i != slots.end(); ++i)
-                if (i->second->bytes && i->second.get() != &s &&
-                    (oldest == slots.end() || i->second->used < oldest->second->used))
-                    oldest = i;
-            if (oldest == slots.end())
-                break;
-            all -= oldest->second->bytes;
-            slots.erase(oldest);
-        }
     }
 };
 
@@ -472,8 +450,9 @@ class Record {
     std::map<string, Solid> solids;
     std::map<string, PicturePtr> pictures; // cards and faces
     std::map<string, InkShapePtr> bodies;  // of the set, unless the whole film keeps them
-    std::map<string, int> firstMaterial;   // of a thing that keeps its name through the shot
-    std::map<int, const Json*> firstSeen;  // that thing where it first appears, by its first material
+    std::map<string, InkGroundPtr> grounds;
+    std::map<string, int> firstMaterial;  // of a thing that keeps its name through the shot
+    std::map<int, const Json*> firstSeen; // that thing where it first appears, by its first material
     int materialCount = 0;
     std::set<string> missing;
     Json cards;
@@ -1518,6 +1497,8 @@ class Record {
         const Camera eye = camera(k);
         const Json &scene = item("sceny", entry("scena", k)), &light = item("swiatla", entry("swiatlo", k));
         InkPose& ink = *m.ink;
+        if (gallery)
+            ink.keep = size_t(o.lean ? 256 : 1536) << 20;
         ink.styles.resize(size_t(materials()));
         ink.drawing = entry("chwila", k);
         ink.lamps.push_back(lamp(light, eye.eye + eye.ahead));
@@ -1625,6 +1606,9 @@ class Record {
         const auto& box = list(j.at("B"), "B", 4);
         for (size_t i = 0; i < 4; ++i)
             c.box[i] = float(number(box[i], "B"));
+        if (j.has("C") && j.at("C").type == Json::List)
+            for (size_t i = 0; i < 4; ++i)
+                c.part[i] = float(number(list(j.at("C"), "C", 4)[i], "C"));
         c.tint = vec(j.at("ton"), "ton");
         c.cover = real(j, "kr");
         c.slack = real(j, "tol");
@@ -1638,7 +1622,11 @@ class Record {
         };
         std::vector<P> p, q;
         for (const auto& [i, j] : {std::pair{0, 2}, {1, 2}, {1, 3}, {0, 3}}) {
-            const V d = c.at + c.right * c.box[size_t(i)] + c.up * c.box[size_t(j)] - e.eye;
+            auto edge = [&](int n) {
+                return n & 1 ? std::min(c.box[size_t(n)], c.part[size_t(n)])
+                             : std::max(c.box[size_t(n)], c.part[size_t(n)]);
+            };
+            const V d = c.at + c.right * edge(i) + c.up * edge(j) - e.eye;
             p.push_back(
                 {dot(d, e.right) / (e.tangent * o.aspect), dot(d, e.up) / e.tangent, dot(d, e.ahead)});
         }
@@ -1721,6 +1709,14 @@ class Record {
                 float& w = wanted[j->at("id").text("id")];
                 w = std::max(w, float(o.height) * .25f / e.tangent / nearest(c, e));
             }
+        if (o.drawn)
+            for (int n : works(k))
+                if (const Json& j = item("prace", n); j.at("op").text("op") == "odbicie")
+                    for (const auto& [q, c] :
+                         upsideDown(j.at("param").at("odbite"), real(j.at("param"), "poziom"), e)) {
+                        float& w = wanted[q->at("id").text("id")];
+                        w = std::max(w, float(o.height) * .25f / e.tangent / nearest(c, e));
+                    }
     }
     // Lamps can trace only a set that stands still. It is put together from the whole shot: every card that
     // some frame shows, the way it is in the frame closest to the middle.
@@ -1777,9 +1773,9 @@ class Record {
         if (gallery) {
             slot = gallery->slot(id);
             busy = std::unique_lock<std::mutex>(slot->busy);
-            if (slot->picture &&
-                (slot->full || float(slot->picture->width) / std::max(1e-6f, wide) >= 2 * least))
-                return p = slot->picture;
+            if (auto known = slot->picture.lock();
+                known && (slot->full || float(known->width) / std::max(1e-6f, wide) >= 2 * least))
+                return p = known;
         }
         fs::path file = root / "plotna" / fs::u8path(id + ".webp");
         if (!fs::exists(file))
@@ -1797,11 +1793,11 @@ class Record {
                 all = half(all);
                 full = false;
             }
+        all.passing = bool(slot);
         p = std::make_shared<Picture>(std::move(all));
         if (slot) {
             slot->picture = p;
             slot->full = full;
-            gallery->hung(*slot, p->rgba.size());
         }
         return p;
     }
@@ -1823,8 +1819,9 @@ class Record {
                 }
         return b;
     }
-    // The stone under water, when a card of that height is in the frame. The record says which cards the water
-    // shows and between which lines drops fall. Their paintings are half as sharp as in the frame itself.
+    // The stone under water, when a card of that height is in the frame. The record says which cards the
+    // water shows and between which lines drops fall. Their paintings are half as sharp as in the frame
+    // itself.
     static constexpr int dropCount = 170;
     static float hash(u32 i, u32 j, u32 s) {
         u32 n = i * 374761393u + j * 668265263u + s * 1274126177u;
@@ -1848,10 +1845,14 @@ class Record {
         return nullptr;
     }
     std::vector<std::pair<const Json*, InkCard>> upsideDown(int k, const Camera& e) const {
-        std::vector<std::pair<const Json*, InkCard>> out;
         const Json& where = *site(k).place;
-        const float level = float(number(list(where.at("poziomy"), "poziomy").at(0), "poziomy"));
-        for (const auto& n : list(where.at("bruk").at("odbite"), "odbite")) {
+        return upsideDown(where.at("bruk").at("odbite"),
+                          float(number(list(where.at("poziomy"), "poziomy").at(0), "poziomy")), e);
+    }
+    std::vector<std::pair<const Json*, InkCard>> upsideDown(const Json& cards_, float level,
+                                                            const Camera& e) const {
+        std::vector<std::pair<const Json*, InkCard>> out;
+        for (const auto& n : list(cards_, "odbite")) {
             const Json& j = item("kulisy", n.integer("odbite", 0, 1 << 24));
             InkCard c = card(j, e.eye);
             c.at.z = 2 * level - c.at.z;
@@ -1893,7 +1894,7 @@ class Record {
         const auto& strip = list(where.at("bruk").at("krople"), "krople", 2);
         const double from = number(strip[0], "krople"), to = number(strip[1], "krople"),
                      now = p.has("czas") && p.at("czas").type == Json::Number ? number(p.at("czas"), "czas")
-                                                                           : double(k) / 24;
+                                                                              : double(k) / 24;
         const size_t n = size_t(dropCount * rain);
         Numbers draw(5);
         std::vector<double> x(n), y(n), phase(n), life(n);
@@ -1915,10 +1916,10 @@ class Record {
     }
     void survey(const Actor& a, const string& name) {
         static const std::set<string> known{
-            "id",    "nazwa",      "skala",        "kosci",        "rodzice", "pola", "nazwy_pol", "grupy",
-            "grupa", "wersji_pol", "wyspa_twarzy", "uprosc",       "barwy",   "miny", "rim",       "swieci",
-            "skoki", "blask",      "zastepcza",    "kreski_dloni", "znak_n",  "spis", "malarz",
-            "aktor", "krawedz"},
+            "id",    "nazwa",  "skala",      "kosci",        "rodzice",   "pola",         "nazwy_pol",
+            "grupy", "grupa",  "wersji_pol", "wyspa_twarzy", "uprosc",    "barwy",        "miny",
+            "rim",   "swieci", "skoki",      "blask",        "zastepcza", "kreski_dloni", "znak_n",
+            "spis",  "malarz", "aktor",      "krawedz"},
             neck{"zuchwa", "ile", "kula", "dol", "od_przodu"};
         const Json& info = a.file.info;
         for (const auto& [key, value] : info.fields)
@@ -1941,10 +1942,12 @@ class Record {
     }
     static bool known(const Json& work) {
         const string op = work.at("op").text("op");
-        if (op == "bryly" || op == "swiatla" || op == "lampa" || op == "snop_w" || op == "nakladka")
+        if (op == "bryly" || op == "swiatla" || op == "lampa" || op == "snop_w" || op == "nakladka" ||
+            op == "odbicie" || op == "swieci_karty" || op == "blask" || op == "niebo")
             return true;
         // The second name only keeps the depth for the cards of the first one.
-        return isLate(work) || op == "_przed_wiele.<lambda>" || op == "_przed.<lambda>" || op == "naklej.<lambda>" ||
+        return isLate(work) || op == "_przed_wiele.<lambda>" || op == "_przed.<lambda>" ||
+               op == "naklej.<lambda>" ||
                (op == "plama_za" && work.at("param").at("gdzie").type == Json::Null) || isSheet(work);
     }
     static bool isSheet(const Json& work) {
@@ -1957,10 +1960,9 @@ class Record {
             "typ",     "aktor",  "id",     "odk",        "pola",        "M",         "M8",
             "glowa",   "srodek", "mina",   "skala",      "stan",        "wlasne_sw", "prog",
             "blask",   "kosci",  "ukryte", "konce",      "tony",        "twarz",     "rzuca",
-            "swiatlo", "swieci", "brwi",   "twarz_film", "twarz_uklad", "dokladne",
-            "warstwa"},
-            props{"typ",       "id",    "klucz",  "trzyma", "siatka", "M",    "M8",
-                  "wlasne_sw", "rzuca", "kreska", "swieci", "pol",    "tony", "swiatlo", "warstwa"};
+            "swiatlo", "swieci", "brwi",   "twarz_film", "twarz_uklad", "dokladne",  "warstwa"},
+            props{"typ",   "id",     "klucz",  "trzyma", "siatka", "M",       "M8",     "wlasne_sw",
+                  "rzuca", "kreska", "swieci", "pol",    "tony",   "swiatlo", "warstwa"};
         for (const auto& ob : cast(k)) {
             const bool figure = ob.at("typ").text("typ") == "postac";
             for (const auto& [key, value] : ob.fields)
@@ -1985,7 +1987,8 @@ class Record {
             const Json& j = item("prace", n);
             const string op = j.at("op").text("op");
             if (op == "Plan.do.tlo" || op == "Plan.do.<lambda>" || op == "Plan.do.zaslon" || op == "rozmyj" ||
-                op == "przygas.f" || op == "przycisz_czerwien.f" || (o.drawn && known(j)) || (op == "mokry_bruk" && (site(k).place->has("bruk") || !stone(k, shown(k, camera(k))))))
+                op == "przygas.f" || op == "przycisz_czerwien.f" || (o.drawn && known(j)) ||
+                (op == "mokry_bruk" && (site(k).place->has("bruk") || !stone(k, shown(k, camera(k))))))
                 continue;
             unknown(j.get("faza", "?") + " " + op);
         }
@@ -2043,6 +2046,20 @@ class Record {
 
   private:
   public:
+    static InkGroundPtr groundFrom(const Blob& from, const Json& j) {
+        const auto& q = list(j, "mapy", 4);
+        const auto t = from.get<u8>(q[0].text("mapy"), {-1, -1});
+        auto s = std::make_shared<InkGround>();
+        s->height = t.shape.at(0);
+        s->width = t.shape.at(1);
+        s->x = float(number(q[1], "mapy"));
+        s->y = float(number(q[2], "mapy"));
+        s->cell = float(number(q[3], "mapy"));
+        if (s->width < 1 || s->height < 1 || s->width > 16384 || s->height > 16384 || !(s->cell > 0))
+            throw runtime_error("The map of a floor is broken");
+        s->cover.assign(t.data, t.data + t.count);
+        return s;
+    }
     static InkShapePtr shapeFrom(const Blob& from, const string& name) {
         const auto t = from.get<u32>(name, {-1, 14});
         auto s = std::make_shared<InkShape>();
@@ -2072,10 +2089,26 @@ class Record {
         return s;
     }
     void lampsOf(const Json& p, InkRoom& room) const {
-        const auto table = shot.get<float>(p.at("lampy").text("lampy"), {-1, 20});
-        room.lamps.resize(table.count / 20);
+        const auto table = shot.get<float>(p.at("lampy").text("lampy"), {-1, 24});
+        room.lamps.resize(table.count / 24);
         if (table.count)
             std::memcpy(room.lamps.data(), table.data, table.count * sizeof(float));
+        room.shades.clear();
+        if (p.has("przeslony") && p.at("przeslony").type == Json::Text) {
+            const auto shades = shot.get<float>(p.at("przeslony").text("przeslony"), {-1, 4});
+            room.shades.resize(shades.count / 4);
+            if (shades.count)
+                std::memcpy(room.shades.data(), shades.data, shades.count * sizeof(float));
+        }
+        // A lamp names its shades by numbers, and the shader trusts them.
+        for (const auto& l : room.lamps) {
+            const float most = l[23] > 0 ? l[20] + 2 < float(room.shades.size())
+                                               ? l[20] + 3 + room.shades[size_t(std::max(0.f, l[20]))][3]
+                                               : 1e9f
+                                         : l[20] + l[21] + (l[22] > 0 ? 1.f : 0.f);
+            if (!(l[20] >= 0 && l[21] >= 0 && most <= float(room.shades.size())))
+                throw runtime_error("A lamp of a recorded set asks for shades that are not there");
+        }
     }
     void bodiesOf(const Json& p, InkPose& ink) {
         const auto& names = list(p.at("siatki"), "siatki");
@@ -2110,6 +2143,63 @@ class Record {
             }
         ink.bodies.push_back(std::move(b));
     }
+    InkGroundPtr groundOf(const string& name) {
+        auto& s = grounds[name];
+        if (!s && gallery) {
+            std::lock_guard<std::mutex> lock(gallery->mu);
+            if (const auto i = gallery->grounds.find(name); i != gallery->grounds.end())
+                s = i->second;
+        }
+        if (!s && shot.info.has("mapy"))
+            for (const auto& j : list(shot.info.at("mapy"), "mapy"))
+                if (list(j, "mapy", 4)[0].text("mapy") == name)
+                    s = groundFrom(shot, j);
+        if (!s)
+            throw runtime_error("The map of a floor is missing: " + name);
+        return s;
+    }
+    static V triple(const Json& j, const char* name, size_t from) {
+        const auto& m = list(j, name);
+        return {float(number(m.at(from), name)), float(number(m.at(from + 1), name)),
+                float(number(m.at(from + 2), name))};
+    }
+    void mirrorOf(int k, const Json& p, InkPose& ink) {
+        InkMirror m;
+        m.level = real(p, "poziom");
+        for (auto& [j, c] : upsideDown(p.at("odbite"), m.level, camera(k))) {
+            InkCard q = c;
+            q.picture = painting(j->at("id").text("id"), q.extent);
+            m.cards.push_back(q);
+        }
+        lightOf(p, m.room);
+        if (p.has("swieci") && p.at("swieci").type == Json::List) {
+            m.room.shineFrom = float(number(list(p.at("swieci"), "swieci", 2)[0], "swieci"));
+            m.room.shineAbove = float(number(list(p.at("swieci"), "swieci", 2)[1], "swieci"));
+        }
+        m.bodies = real(p, "bryly", 0) > 0;
+        m.glow = real(p, "blask", 0);
+        m.empty = triple(p.at("niebo"), "niebo", 0);
+        for (const auto& l : list(p.at("poswiaty"), "poswiaty")) {
+            const auto& v = list(l, "poswiaty", 8);
+            InkHalo h{triple(l, "poswiaty", 0), triple(l, "poswiaty", 3), float(number(v[6], "poswiaty")),
+                      float(number(v[7], "poswiaty"))};
+            h.at.z = 2 * m.level - h.at.z;
+            m.halos.push_back(h);
+        }
+        for (const auto& l : list(p.at("warstwy"), "warstwy")) {
+            InkMirror::Sheen s;
+            s.strength = real(l, "ile");
+            s.streak = real(l, "smuga");
+            s.varnish = real(l, "lakier", 0) > 0;
+            if (l.has("gdzie") && l.at("gdzie").type == Json::List)
+                for (size_t i = 0; i < 4; ++i)
+                    s.box[i] = float(number(list(l.at("gdzie"), "gdzie", 4)[i], "gdzie"));
+            if (l.has("mapa") && l.at("mapa").type == Json::Text)
+                s.where = groundOf(l.at("mapa").text("mapa"));
+            m.sheens.push_back(std::move(s));
+        }
+        ink.mirrors.push_back(std::move(m));
+    }
     void lightOf(const Json& p, InkRoom& room) {
         lampsOf(p, room);
         room.lit = true;
@@ -2122,7 +2212,8 @@ class Record {
         }
         if (p.has("mgla") && p.at("mgla").type == Json::List) {
             const auto& m = list(p.at("mgla"), "mgla", 5);
-            room.mist = {float(number(m[0], "mgla")), float(number(m[1], "mgla")), float(number(m[2], "mgla"))};
+            room.mist = {float(number(m[0], "mgla")), float(number(m[1], "mgla")),
+                         float(number(m[2], "mgla"))};
             room.mistReach = float(number(m[3], "mgla"));
             room.mistFrom = float(number(m[4], "mgla"));
         }
@@ -2183,9 +2274,19 @@ class Record {
                 bodiesOf(j.at("param"), ink);
             } else if (op == "swiatla" && o.drawn) {
                 lightOf(j.at("param"), ink.room);
+            } else if (op == "swieci_karty" && o.drawn) {
+                ink.room.shineFrom = real(j.at("param"), "prog");
+                ink.room.shineAbove = real(j.at("param"), "z0");
+            } else if (op == "niebo" && o.drawn) {
+                ink.sky = std::make_shared<Picture>(inside(j.at("param").at("obraz").text("obraz")));
+            } else if (op == "blask" && o.drawn) {
+                ink.glow = real(j.at("param"), "ile");
+            } else if (op == "odbicie" && o.drawn) {
+                mirrorOf(k, j.at("param"), ink);
             } else if (op == "lampa" && o.drawn) {
                 const Json& p = j.at("param");
-                ink.halos.push_back({vec(p.at("P"), "P"), vec(p.at("barwa"), "barwa"), real(p, "r"), real(p, "ile"), true});
+                ink.halos.push_back(
+                    {vec(p.at("P"), "P"), vec(p.at("barwa"), "barwa"), real(p, "r"), real(p, "ile"), true});
             } else if (op == "snop_w" && o.drawn) {
                 const Json& p = j.at("param");
                 InkWash w;
@@ -2205,7 +2306,8 @@ class Record {
                 s->width = size[0].integer("rozmiar", 1, 16384);
                 s->height = size[1].integer("rozmiar", 1, 16384);
                 const auto at = shot.get<std::uint16_t>(p.at("gdzie").text("gdzie"), {-1, 2});
-                const auto tiles = shot.get<u8>(p.at("kafle").text("kafle"), {int(at.count / 2), 8 * InkSheet::side * InkSheet::side});
+                const auto tiles = shot.get<u8>(p.at("kafle").text("kafle"),
+                                                {int(at.count / 2), 8 * InkSheet::side * InkSheet::side});
                 s->at.resize(at.count / 2);
                 std::memcpy(s->at.data(), at.data, at.count * sizeof(std::uint16_t));
                 s->rgba.assign(tiles.data, tiles.data + tiles.count);
@@ -2624,7 +2726,8 @@ std::vector<float> puddles() {
     double all = 0;
     for (int octave = 0; octave < 5; ++octave) {
         const double patch = 120. / (1 << octave), weight = std::pow(.55, octave);
-        const int rows = std::max(2, int(side / patch)) + 3, columns = std::max(2, int(side / patch / 1.8)) + 3;
+        const int rows = std::max(2, int(side / patch)) + 3,
+                  columns = std::max(2, int(side / patch / 1.8)) + 3;
         std::vector<double> knots(size_t(rows) * size_t(columns));
         for (auto& v : knots)
             v = draw();
@@ -2644,13 +2747,15 @@ std::vector<float> puddles() {
             curve(x, columns, at, share);
             for (int y = 0; y < rows; ++y)
                 for (int j = 0; j < 4; ++j)
-                    line[size_t(y) * side + size_t(x)] += share[j] * knots[size_t(y) * size_t(columns) + size_t(at[j])];
+                    line[size_t(y) * side + size_t(x)] +=
+                        share[j] * knots[size_t(y) * size_t(columns) + size_t(at[j])];
         }
         for (int y = 0; y < side; ++y) {
             curve(y, rows, at, share);
             for (int x = 0; x < side; ++x)
                 for (int j = 0; j < 4; ++j)
-                    sum[size_t(y) * side + size_t(x)] += weight * share[j] * line[size_t(at[j]) * side + size_t(x)];
+                    sum[size_t(y) * side + size_t(x)] +=
+                        weight * share[j] * line[size_t(at[j]) * side + size_t(x)];
         }
         all += weight;
     }
@@ -2768,8 +2873,14 @@ class Reel {
                         if (!s)
                             s = Record::shapeFrom(p->blob, name);
                     }
-                p->frames.resize(
-                    list(p->blob.info.at("tory").at(o.track).at("chwila"), "chwila", 1).size());
+                if (p->blob.info.has("mapy")) // and so do the maps of its floors
+                    for (const auto& j : list(p->blob.info.at("mapy"), "mapy")) {
+                        std::lock_guard<std::mutex> lock(gallery->mu);
+                        auto& s = gallery->grounds[list(j, "mapy", 4)[0].text("mapy")];
+                        if (!s)
+                            s = Record::groundFrom(p->blob, j);
+                    }
+                p->frames.resize(list(p->blob.info.at("tory").at(o.track).at("chwila"), "chwila", 1).size());
                 std::unique_lock<std::mutex> lock(mu);
                 cv.wait(lock, [&] { return stop || queue.size() < depth; });
                 if (stop)
@@ -2791,7 +2902,8 @@ class Reel {
             {
                 std::unique_lock<std::mutex> lock(mu);
                 auto idle = [&] {
-                    return std::find_if(queue.begin(), queue.end(), [](const auto& q) { return !q->started; });
+                    return std::find_if(queue.begin(), queue.end(),
+                                        [](const auto& q) { return !q->started; });
                 };
                 cv.wait(lock, [&] { return stop || idle() != queue.end() || ended; });
                 const auto i = idle();
@@ -2807,7 +2919,8 @@ class Reel {
                         // Frames of later pieces wait for their turn, or a fast recorder would fill the
                         // memory. The frame that is wanted next never does.
                         std::unique_lock<std::mutex> lock(mu);
-                        cv.wait(lock, [&] { return stop || ready < ahead || (queue[0] == p && k == p->taken); });
+                        cv.wait(lock,
+                                [&] { return stop || ready < ahead || (queue[0] == p && k == p->taken); });
                         if (stop)
                             return;
                         ++ready;
@@ -2854,8 +2967,6 @@ class Reel {
         const size_t workers = o.lean ? 1 : std::clamp<size_t>(std::thread::hardware_concurrency() / 4, 1, 4);
         depth = workers + 1;
         ahead = 2 * workers + 1;
-        if (o.lean)
-            gallery->limit = size_t(512) << 20;
         threads.emplace_back(&Reel::read, this);
         for (size_t i = 0; i < workers; ++i)
             threads.emplace_back(&Reel::work, this);

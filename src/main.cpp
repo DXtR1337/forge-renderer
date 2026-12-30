@@ -50,8 +50,10 @@ Scene and motion
   --up y|z                 Input OBJ up axis (default y)
   --input FILE             Read a .forge stream or one Stage PNG with an embedded scene
   --record FILE            Read one shot of a recorded, drawn scene (docs/record.md), 24 frames a second
+  --record - --home DIR    Read pieces of such shots from stdin. DIR holds the paintings they share
   --track h|v              Its wide or its upright camera (default h, v for an upright picture)
   --partial                Draw what is known and list what is not, instead of stopping
+  --lean                   With --record -: prepare fewer frames ahead, in about half the memory
   --orbit DEGREES          Rotate each camera about its focus point, Z up
   --distance RATIO         Multiply the camera distance to its focus point, 0.01..100
   --effect none|horizon|embers|jet  Volume or lens effect for a scene stream
@@ -133,11 +135,11 @@ u32 maskBits(const string& s) {
 struct Command {
     Options o;
     string action, scene = "meridian", filter = "guided", mode = "packed", up = "y", effect;
-    fs::path out, input, obj, pfm, stats, sums, json, negative, inkStyle, record;
+    fs::path out, input, obj, pfm, stats, sums, json, negative, inkStyle, record, home;
     string track;
     std::set<string> given;
     float orbit = 0, distance = 1;
-    bool discard = false, force = false, sceneFlag = false, staticHub = false, partial = false;
+    bool discard = false, force = false, sceneFlag = false, staticHub = false, partial = false, lean = false;
 };
 Command parse(const std::vector<string>& args) {
     Command c;
@@ -206,10 +208,14 @@ Command parse(const std::vector<string>& args) {
             throw runtime_error("Unexpected export option " + key);
         else if (key == "--record")
             c.record = fs::u8path(value());
+        else if (key == "--home")
+            c.home = fs::u8path(value());
         else if (key == "--track")
             c.track = value();
         else if (key == "--partial")
             c.partial = true;
+        else if (key == "--lean")
+            c.lean = true;
         else if (key == "--width")
             o.width = number(1, 16384);
         else if (key == "--height")
@@ -338,7 +344,7 @@ Command parse(const std::vector<string>& args) {
         c.scene != "kite")
         throw runtime_error("Unknown scene " + c.scene);
     if (c.record.empty()) {
-        for (auto key : {"--track", "--partial"})
+        for (auto key : {"--track", "--partial", "--home", "--lean"})
             if (seen.count(key))
                 throw runtime_error(string(key) + " requires --record");
     } else {
@@ -348,6 +354,10 @@ Command parse(const std::vector<string>& args) {
             c.track = o.height > o.width ? "v" : "h";
         if (c.staticHub)
             throw runtime_error("Choose only one scene source");
+        if ((c.record == "-") != !c.home.empty())
+            throw runtime_error("--record - and --home belong together");
+        if (c.record == "-" && (o.start != 0 || c.orbit || c.distance != 1))
+            throw runtime_error("A stream of records is drawn from its first frame, by its own camera");
     }
     if (c.up != "y" && c.up != "z")
         throw runtime_error("Expected y or z for --up");
@@ -632,7 +642,7 @@ int run(const std::vector<string>& args) {
         return 0;
     }
 #ifdef _WIN32
-    if (c.input == "-")
+    if (c.input == "-" || c.record == "-")
         _setmode(_fileno(stdin), _O_BINARY);
     if (c.out == "-")
         _setmode(_fileno(stdout), _O_BINARY);
@@ -683,6 +693,7 @@ int run(const std::vector<string>& args) {
         RecordOptions r;
         r.drawn = o.path == Path::Ink;
         r.partial = c.partial;
+        r.lean = c.lean;
         r.track = c.track;
         r.aspect = float(o.width) / float(o.height);
         r.height = o.height;
@@ -690,7 +701,7 @@ int run(const std::vector<string>& args) {
         r.frames = o.frames;
         r.decode = film::decodePicture;
         r.notes = &std::cerr;
-        world = readRecord(c.record, r);
+        world = c.record == "-" ? readRecords(std::cin, c.home, r) : readRecord(c.record, r);
     } else if (!photo && !c.input.empty()) {
         if (c.input != "-") {
             input.open(c.input, std::ios::binary);

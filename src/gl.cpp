@@ -302,7 +302,7 @@ void Texture::make(int i, int width, int height, GLenum fmt, int layers, bool mi
     target = layers ? GL_TEXTURE_2D_ARRAY : GL_TEXTURE_2D;
     glGenTextures(1, &id);
     unit(i);
-    bool integer = fmt == GL_R32I || fmt == GL_R32UI || fmt == GL_RGBA32UI || fmt == GL_RGBA16UI || fmt == GL_RG32UI ||
+    bool integer = fmt == GL_R32I || fmt == GL_R8UI || fmt == GL_R32UI || fmt == GL_RGBA32UI || fmt == GL_RGBA16UI || fmt == GL_RG32UI ||
                    fmt == GL_RGBA8UI;
     glTexParameteri(target, GL_TEXTURE_MAG_FILTER, integer ? GL_NEAREST : GL_LINEAR);
     glTexParameteri(target, GL_TEXTURE_MIN_FILTER,

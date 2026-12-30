@@ -27,6 +27,7 @@ struct InkCard {
     V tint{1, 1, 1};
     float cover = 1, slack = .03f; // slack: how far behind another card it may lie and still show
     bool solid = true;             // hides what stands behind it
+    bool late = false;             // painted last: no wash and no wet floor reaches it
     PicturePtr picture;
 };
 struct InkHalo {
@@ -35,10 +36,11 @@ struct InkHalo {
 };
 // A change of the finished set, before the figures stand in front of it.
 struct InkWash {
-    enum Kind { Dim, Calm } kind = Dim;
+    enum Kind { Dim, Calm, Spot } kind = Dim;
     V color{1, 1, 1};
     float amount = 0, blur = 0, x = .5f, y = .5f; // blur in pixels at 1080 lines, x and y in frame widths
     V beyond{};                                   // Calm: only where dot(place, beyond) > from
+                                                  // Spot: its middle, and `blur` is a radius in metres
     float from = -1;
 };
 // A stroke that is part of a body, such as the fold of a knuckle. Widths are pixels at 1080 lines.
@@ -71,6 +73,32 @@ struct InkView {
     int map = 0; // in InkPose::maps
 };
 
+// Wet stone: horizontal floors that show the set upside down, with puddles and with the rings of drops.
+struct InkWet {
+    std::vector<float> floors; // heights, the first one is the mirror. None: a dry frame
+    float below = 0;           // wet only where y is smaller
+    float strength = 1;
+    std::array<float, 4> puddle{}; // the large one: middle and half axes
+    V sky{}, edge{};               // what the water shows where no card stands, and the light on its border
+    std::vector<InkCard> cards;    // already upside down, from the first painted to the last
+    std::vector<InkHalo> halos;
+    struct Drop {
+        V at{};
+        float age = 0; // from 0 to 1
+    };
+    std::vector<Drop> drops;
+};
+
+struct Pose;
+// Something between the drawing and the lens, or between the drawing and its set: figures out of focus, which
+// are a drawing of their own, or a sheet of paint as large as the frame.
+struct InkLayer {
+    std::shared_ptr<const Pose> pose;
+    PicturePtr picture;
+    float blur = 0; // pixels at 1080 lines
+    bool front = true;
+};
+
 struct InkPose {
     int drawing = 0;                       // changes when the figures are drawn anew
     std::vector<InkStyle> styles;          // one per material
@@ -80,8 +108,8 @@ struct InkPose {
     std::vector<std::vector<float>> pairs; // see InkStyle::pairs
     std::vector<InkMark> marks;            // one per vertex of the mesh
     // One number per face. 1 a palm, 2 to 7 its fingers, 9 the other palm, 10 to 14 the fingers of that.
-    // 15 throws no shadow. Faces with the same number from 16 up throw none on each other.
-    std::vector<u8> parts;
+    // 15 throws no shadow. Faces with the same number from 16 up throw none on each other. The head adds 256.
+    std::vector<std::uint16_t> parts;
     std::vector<InkPen> pens;
     std::vector<InkEye> eyes;
     V zenith{}, middle{}, horizon{};
@@ -91,6 +119,8 @@ struct InkPose {
     std::vector<InkCard> cards; // from the first painted to the last
     std::vector<InkHalo> halos;
     std::vector<InkWash> washes;
+    InkWet wet; // before the washes
+    std::vector<InkLayer> layers; // from the farthest to the closest
     float farFrom = 0, farBlur = 0;       // what stands farther is blurred, pixels at 1080 lines
     float line = 1;                       // width of all strokes
     float shortest = 0;                   // strokes from a step in depth that cover less are dropped
@@ -103,6 +133,8 @@ struct InkPose {
 };
 // Normal numbers, the same ones NumPy's RandomState(seed) draws. A record keeps only the seed.
 std::vector<float> pressure(unsigned seed, size_t count);
+// Where small puddles stand on wet stone: 512 by 512 numbers from 0 to 1.
+std::vector<float> puddles();
 // The grain of the film: one sheet, 256 pixels wider and higher than the picture. Each frame shows another
 // part of it, so computers that share a film leave the same grain.
 std::vector<float> paper(int width, int height);

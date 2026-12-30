@@ -7,7 +7,8 @@ struct Trait {
     uvec4 map;  // 1 + map by UV, 1 + map over it, first field they name, first view and 65536 * views
     vec4 feel;  // blur of its tone, smallest patch, step in depth that draws a stroke, fixed tone above -5
     vec4 span;  // heights at rest, body whose patches are measured together, how much deeper a step between those heights is
-};
+    vec4 edge;  // where the front of the face begins at rest, reach of the head behind it or 0 for no rim of its
+};              // own, 1 for skin, which always belongs to the head
 struct Lamp {
     vec4 key;   // direction, 1 when the figure takes shadows
     vec4 rim;   // direction, width in pixels

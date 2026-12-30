@@ -13,6 +13,7 @@ layout(binding = 0) uniform sampler2D seen;
 layout(binding = 1) uniform usampler2DArray maps;
 layout(binding = 2) uniform sampler2D pens;
 layout(r32ui, binding = 0) writeonly uniform uimage2D painted; // field, bit 15: no stroke from depth, tone, stroke
+layout(r8ui, binding = 1) writeonly uniform uimage2D heads;    // 1 the head, 2 the front of the face, 4 skin
 
 struct Paint { uint name; bool bare; float tone, stroke; }; // tone above 1: none
 // Sixteen texels under a smooth bell vote for the field, so an enlarged map keeps round borders. With a
@@ -69,12 +70,14 @@ void main() {
     vec2 s = texelFetch(seen, c, 0).rg;
     if (s.x <= 0.) {
         imageStore(painted, c, uvec4(0u));
+        imageStore(heads, c, uvec4(0u));
         return;
     }
     uvec4 f = face[int(s.x) - 1];
     uint field = f.w & 32767u;
     Trait t = trait[field];
     Paint p = Paint(0u, false, 9., 0.);
+    uint head = f.w >> 24 & 1u;
     if (t.map.x + t.map.y + t.map.w > 0u) {
         Point a = point[f.x], b = point[f.y], d = point[f.z];
         vec2 u = vec2(b.at - a.at) / UNIT, v = vec2(d.at - a.at) / UNIT, r = vec2(sampleAt(c) - a.at) / UNIT;
@@ -83,6 +86,9 @@ void main() {
         w.x = 1. - w.y - w.z;
         w *= vec3(a.q, b.q, d.q);
         w /= w.x + w.y + w.z;
+        float front = mark[f.x].rest.y * w.x + mark[f.y].rest.y * w.y + mark[f.z].rest.y * w.z;
+        if (head > 0u && front < t.edge.x)
+            head |= 2u;
         float share;
         if (t.map.x > 0u) {
             vec2 uv = vertex[f.x].b.zw * w.x + vertex[f.y].b.zw * w.y + vertex[f.z].b.zw * w.z;
@@ -113,6 +119,9 @@ void main() {
         if (p.name > 0u)
             field = t.map.z + p.name - 1u;
     }
+    if (trait[field].edge.z > 0.)
+        head |= 4u;
+    imageStore(heads, c, uvec4(head));
     float stroke = max(p.stroke, texelFetch(pens, c, 0).r);
     uint tone = p.tone > 8. ? 0u : uint(clamp((p.tone + 1.) * 126.5 + 1.5, 1., 255.));
     imageStore(painted, c, uvec4(field | uint(p.bare) << 15 | tone << 16 | uint(stroke * 255. + .5) << 24));

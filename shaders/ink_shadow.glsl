@@ -10,7 +10,7 @@ layout(location = 0) flat out uint body;
 void main() {
     uvec4 f = face[gl_VertexID / 3];
 #ifdef PAINTED
-    body = f.w >> 16;
+    body = f.w >> 16 & 255u;
 #endif
     gl_Position = vec4(2., 2., 0., 1.);
     if (f.w == 0u)

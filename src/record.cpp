@@ -2,11 +2,16 @@
 #include "record.hpp"
 #include "json.hpp"
 #include "print.hpp"
+#include <condition_variable>
 #include <cstring>
+#include <deque>
 #include <fstream>
+#include <istream>
+#include <mutex>
 #include <ostream>
 #include <random>
 #include <set>
+#include <thread>
 #include <unordered_map>
 
 // Reader of recorded scenes. The keys are those of the format, which has Polish names. docs/record.md
@@ -17,6 +22,15 @@ using film::Json;
 using std::runtime_error;
 using std::string;
 namespace {
+// Even numbers from 0 to 1, the same ones NumPy's RandomState(seed) draws.
+struct Numbers {
+    std::mt19937 bits;
+    explicit Numbers(unsigned seed) : bits(seed) {}
+    double operator()() {
+        const double high = double(bits() >> 5), low = double(bits() >> 6);
+        return (high * 67108864 + low) / 9007199254740992.;
+    }
+};
 constexpr int fieldsPerFigure = 64, layersPerFigure = 8, block = fieldsPerFigure + layersPerFigure;
 
 template <class T> struct View {
@@ -136,10 +150,10 @@ Place place(const Json& j, const char* what) { // four by four, row after row
 // One JSON file and the block of numbers next to it.
 class Blob {
     string bytes;
-    Blob() = default;
 
   public:
     Json info;
+    Blob() = default;
     Blob(const fs::path& json) : info(Json::parse(readFile(json), 64)) {
         bytes = readFile(fs::path(json).replace_extension(".bin"));
     }
@@ -157,6 +171,31 @@ class Blob {
         b.info = Json::parse(all.substr(4, length), 64);
         b.bytes = all.substr(block);
         return b;
+    }
+    // The same two things out of a stream: "FRP1", the length of the JSON in four bytes, that of the block in
+    // eight, the JSON, zeros up to a multiple of 16, the block. False at the end of the stream.
+    static bool next(std::istream& in, Blob& b) {
+        struct {
+            char mark[4];
+            u32 text;
+            std::uint64_t block;
+        } head;
+        static_assert(sizeof head == 16);
+        in.read(reinterpret_cast<char*>(&head), sizeof head);
+        if (!in.gcount() && in.eof())
+            return false;
+        const size_t padded = (size_t(head.text) + 15) / 16 * 16;
+        if (in.gcount() != sizeof head || std::memcmp(head.mark, "FRP1", 4) || head.text > 1u << 28 ||
+            head.block > std::uint64_t(1) << 33)
+            throw runtime_error("The stream of records is broken");
+        string text(padded, '\0');
+        b.bytes.resize(size_t(head.block));
+        if (!in.read(text.data(), std::streamsize(padded)) ||
+            !in.read(b.bytes.data(), std::streamsize(b.bytes.size())))
+            throw runtime_error("The stream of records ends inside of a piece");
+        text.resize(head.text);
+        b.info = Json::parse(text, 64);
+        return true;
     }
     bool has(const string& name) const { return info.at("spis").has(name); }
     template <class T> View<T> get(const string& name, std::initializer_list<int> shape) const {
@@ -197,7 +236,8 @@ struct Actor {
     std::vector<PicturePtr> layers;   // the table of fields painted by UV
     int boneCount = 0;
 
-    explicit Actor(const fs::path& path) : file(path) {
+    explicit Actor(const fs::path& path) : Actor(Blob(path)) {}
+    explicit Actor(Blob&& from) : file(std::move(from)) {
         const Json& j = file.info;
         for (const auto& n : list(j.at("pola"), "pola"))
             names.push_back(n.text("pola"));
@@ -308,7 +348,8 @@ int paintAt(const Picture& p, float u, float v) {
 struct Build {
     Mesh mesh;
     std::vector<InkMark> marks;
-    std::vector<u8> parts;
+    std::vector<std::uint16_t> parts;
+    int extra = 0; // what the faces add to the number of their part
     u32 add(const Vertex& v, const InkMark& m) {
         mesh.vertices.push_back(v);
         marks.push_back(m);
@@ -316,7 +357,7 @@ struct Build {
     }
     void face(u32 a, u32 b, u32 c, int material, int part) {
         mesh.faces.push_back({a, b, c, u32(material)});
-        parts.push_back(u8(part));
+        parts.push_back(std::uint16_t(part | extra));
     }
     void fan(const std::vector<Corner>& p, int material, int part) {
         if (p.size() < 3)
@@ -370,6 +411,50 @@ struct Camera {
     float perMetre(V p) const { return 540.f / tangent / std::max(.05f, dot(p - eye, ahead)); }
 };
 
+// What the pieces of a film share: its actors, and the paintings that were on the easel most recently.
+struct Gallery {
+    struct Slot {
+        std::mutex busy;
+        PicturePtr picture;
+        bool full = false; // nothing was left out of it
+        std::uint64_t used = 0;
+        size_t bytes = 0;
+    };
+    std::mutex mu;
+    std::map<string, std::shared_ptr<Actor>> actors;
+    std::map<string, std::shared_ptr<Slot>> slots;
+    std::set<string> told; // notes that were already given
+    std::uint64_t clock = 0;
+    size_t limit = size_t(1536) << 20;
+
+    std::shared_ptr<Slot> slot(const string& id) {
+        std::lock_guard<std::mutex> lock(mu);
+        auto& s = slots[id];
+        if (!s)
+            s = std::make_shared<Slot>();
+        s->used = ++clock;
+        return s;
+    }
+    void hung(Slot& s, size_t bytes) { // the oldest ones leave, whoever still looks at one keeps it
+        std::lock_guard<std::mutex> lock(mu);
+        s.bytes = bytes;
+        size_t all = 0;
+        for (const auto& [id, q] : slots)
+            all += q->bytes;
+        while (all > limit) {
+            auto oldest = slots.end();
+            for (auto i = slots.begin(); i != slots.end(); ++i)
+                if (i->second->bytes && i->second.get() != &s &&
+                    (oldest == slots.end() || i->second->used < oldest->second->used))
+                    oldest = i;
+            if (oldest == slots.end())
+                break;
+            all -= oldest->second->bytes;
+            slots.erase(oldest);
+        }
+    }
+};
+
 class Record {
     fs::path root;
     RecordOptions o;
@@ -387,6 +472,7 @@ class Record {
     int materialCount = 0;
     std::set<string> missing;
     Json cards;
+    std::shared_ptr<Gallery> gallery; // of the film this is a piece of
 
     // Something the reader has no answer to. Leaving it out has to be a decision of whoever asks.
     void unknown(const string& what) { missing.insert(what); }
@@ -403,6 +489,12 @@ class Record {
     }
     const Actor& actor(const string& name) {
         auto& a = actors[name];
+        if (!a && gallery) {
+            std::lock_guard<std::mutex> lock(gallery->mu);
+            const auto known = gallery->actors.find(name);
+            if (known != gallery->actors.end())
+                a = known->second;
+        }
         if (!a)
             a = std::make_shared<Actor>(root / "aktorzy" / fs::u8path(name + ".json"));
         return *a;
@@ -432,6 +524,17 @@ class Record {
         return p;
     }
     Picture inside(const string& name, const Blob& from) const {
+        // A record that never leaves the memory of a computer keeps its pictures open: rows of RGBA.
+        if (list(list(from.info.at("spis").at(name), "spis", 3)[2], "spis").size() == 3) {
+            const auto v = from.get<u8>(name, {-1, -1, 4});
+            if (!v.count || v.shape[0] > 32768 || v.shape[1] > 32768)
+                throw runtime_error("Unexpected size of " + name);
+            Picture p;
+            p.width = int(v.shape[1]);
+            p.height = int(v.shape[0]);
+            p.rgba.assign(v.data, v.data + v.count);
+            return p;
+        }
         const auto v = from.get<u8>(name, {-1});
         return decode({v.data, v.data + v.count}, name);
     }
@@ -468,6 +571,17 @@ class Record {
   public:
     Record(const fs::path& path, const RecordOptions& options)
         : root(fs::absolute(path).parent_path().parent_path()), o(options), shot(path) {
+        read(path);
+    }
+    Record(Blob&& piece, const fs::path& home, const RecordOptions& options, std::shared_ptr<Gallery> film)
+        : root(home), o(options), shot(std::move(piece)), gallery(std::move(film)) {
+        o.start = 0;
+        o.frames = int(list(shot.info.at("tory").at(o.track).at("chwila"), "chwila", 1).size());
+        read({});
+    }
+
+  private:
+    void read(const fs::path& path) {
         const Json& j = shot.info;
         if (j.at("wersja").integer("wersja", 0, 1000) != 2)
             throw runtime_error("Expected a record of version 2");
@@ -482,7 +596,8 @@ class Record {
             throw runtime_error("This shot has frames 0 to " + std::to_string(frameCount - 1));
         if (!(o.aspect > .05f && o.aspect < 20))
             throw runtime_error("Unexpected shape of the frame");
-        supplement(path);
+        if (!path.empty())
+            supplement(path);
         const auto& left = list(j.at("nieznane"), "nieznane");
         for (const auto& n : left)
             unknown("not recorded: " + n.dump().substr(0, 80));
@@ -506,15 +621,21 @@ class Record {
             survey(k);
         if (!missing.empty()) {
             string all;
+            std::unique_lock<std::mutex> lock;
+            if (gallery)
+                lock = std::unique_lock<std::mutex>(gallery->mu);
             for (const auto& m : missing)
-                all += "\n  " + m;
+                if (!gallery || !o.partial || gallery->told.insert(m).second)
+                    all += "\n  " + m;
             if (!o.partial)
                 throw runtime_error("This shot uses what Forge cannot draw yet:" + all +
                                     "\nAdd --partial to see it without them.");
-            if (o.notes)
+            if (o.notes && !all.empty())
                 *o.notes << "Left out of the picture:" << all << '\n';
         }
     }
+
+  public:
     int materials() const { return std::max(1, materialCount); }
     int frame(double seconds) const { return std::clamp(int(std::lround(seconds * 24)), 0, frameCount - 1); }
 
@@ -685,6 +806,22 @@ class Record {
     // Bones and shapes to places and normals, one for every welded vertex.
     void pose(const Json& ob, const Actor& a, std::vector<V>& at, std::vector<V>& normals) {
         const string name = ob.at("aktor").text("aktor");
+        if (ob.has("dokladne") && ob.at("dokladne").type == Json::List) { // the mesh as it stood in the film
+            const auto& exact = list(ob.at("dokladne"), "dokladne", 2);
+            const int all = int(a.rest.shape[0]);
+            const auto p = shot.get<float>(exact[0].text("dokladne"), {all, 4}),
+                       d = shot.get<float>(exact[1].text("dokladne"), {all, 4});
+            at.resize(a.first.count);
+            normals.resize(a.first.count);
+            for (size_t i = 0; i < a.first.count; ++i) {
+                const size_t k = 4 * size_t(a.first[i]);
+                at[i] = {p[k], p[k + 1], p[k + 2]};
+                const V r{d[k], d[k + 1], d[k + 2]};
+                const float l = length(r);
+                normals[i] = l > 1e-9f ? r / l : V{0, 0, 1};
+            }
+            return;
+        }
         const Shapes& s = shape(name);
         const size_t n = a.first.count;
         if (s.mean.shape[0] != n)
@@ -1013,6 +1150,21 @@ class Record {
             return jaw[i] + (jaw[i + 1] - jaw[i]) * (x - float(i)) - r.z - .0005f;
         };
 
+        // The rim of light on a face that is close follows the head and not the whole figure.
+        if (o.drawn && info.has("krawedz") && info.at("krawedz").type == Json::Object) {
+            const Json& e = info.at("krawedz");
+            const float scale = real(ob, "skala", 1);
+            const bool close = eye.perMetre(vec(ob.at("srodek"), "srodek")) * scale >= 300;
+            for (const auto& f : list(e.at("skora"), "skora"))
+                m.ink->styles[size_t(t.base + f.integer("skora", 0, fieldsPerFigure - 1))].skin = true;
+            if (close)
+                for (const auto& f : list(e.at("twarz"), "twarz")) {
+                    InkStyle& s = m.ink->styles[size_t(t.base + f.integer("twarz", 0, fieldsPerFigure - 1))];
+                    s.front = real(e, "przod");
+                    s.head = real(e, "luz") * scale;
+                }
+        }
+
         Build& b = m.build;
         std::vector<u32> plain(a.weld.count, ~0u), masked(wrapped ? a.weld.count : 0, ~0u);
         auto corner = [&](u32 i, bool onFace) {
@@ -1035,6 +1187,7 @@ class Record {
                 continue;
             const u32* v = &a.triangles.data[3 * i];
             const bool onFace = a.face[i] && egg > 0;
+            b.extra = a.head[i] ? 256 : 0;
             const int f = fields[i], layer = f < 0 ? -f - 1 : -1;
             if (f >= fieldsPerFigure || layer >= int(a.layers.size()))
                 throw runtime_error("A triangle of an actor has no field");
@@ -1129,15 +1282,24 @@ class Record {
             each(clip(upper, false), false);
             each(clip(upper, true), true);
         }
+        b.extra = 0;
         if (ob.has("brwi") && ob.at("brwi").type == Json::Text)
             brows(b, t, index, eye, head, round);
         InkPose& ink = *m.ink;
         if (info.has("kreski_dloni") && a.file.has("kreski_dloni.punkty"))
             strokes(ink, a, at, eye);
-        if (wrapped) {
-            const Json& eyes = ob.at("twarz").at(ob.at("twarz_film").text("twarz_film")).at("oczy");
-            if (info.has("blask") && info.at("blask").type != Json::Null)
-                for (const auto& e : list(eyes, "oczy")) {
+        // The eyes come with the drawing of the face: on its map, or in the view of the camera of the film.
+        std::vector<const Json*> looks;
+        if (wrapped)
+            looks.push_back(&ob.at("twarz").at(ob.at("twarz_film").text("twarz_film")));
+        else if (ob.has("widoki") && ob.at("widoki").type == Json::List)
+            for (const auto& set : ob.at("widoki").list)
+                for (const auto& j : list(set.at("L"), "widoki"))
+                    if (j.at("nazwa").text("nazwa") == "film")
+                        looks.push_back(&j);
+        for (const Json* look : looks) {
+            if (look->has("oczy") && info.has("blask") && info.at("blask").type != Json::Null)
+                for (const auto& e : list(look->at("oczy"), "oczy")) {
                     const auto& v = list(e, "oczy", 5);
                     InkEye g;
                     g.at = head(vec(e, "oczy"));
@@ -1330,8 +1492,23 @@ class Record {
         }
         return most * float(o.height) / 1080;
     }
-    // Everything that stands in the set in one frame.
-    Moment moment(int k) {
+    // Figures out of focus: how soft, and whether they stand between the lens and the others. One entry for
+    // each kind, in the order in which the film lays them over the picture.
+    using Softness = std::pair<float, bool>;
+    static Softness softness(const Json& ob) {
+        if (!ob.has("warstwa") || ob.at("warstwa").type != Json::Object)
+            return {0.f, false};
+        return {real(ob.at("warstwa"), "rozm"), truth(ob.at("warstwa"), "przod", false)};
+    }
+    std::vector<Softness> soft(int k) const {
+        std::vector<Softness> out;
+        for (const auto& ob : cast(k))
+            if (const auto s = softness(ob); s.first > 0 && std::find(out.begin(), out.end(), s) == out.end())
+                out.push_back(s);
+        return out;
+    }
+    // Everything that stands in the set in one frame, or only the things of one softness, without the set.
+    Moment moment(int k, const Softness* only = nullptr) {
         Moment m;
         const Camera eye = camera(k);
         const Json &scene = item("sceny", entry("scena", k)), &light = item("swiatla", entry("swiatlo", k));
@@ -1342,6 +1519,8 @@ class Record {
         ink.lamps[0].shadows = truth(light, "rzucony", true);
         int index = 0;
         for (const auto& ob : cast(k)) {
+            if (o.drawn && softness(ob) != (only ? *only : Softness{0.f, false}))
+                continue;
             Thing t = describe(ob);
             const Json& own = item("swiatla", ob.at("swiatlo").integer("swiatlo", 0, 1 << 24));
             const V centre = t.actor ? vec(ob.at("srodek"), "srodek") : place(ob.at("M"), "M").at;
@@ -1391,7 +1570,8 @@ class Record {
         ink.grain = real(scene, "ziarno");
         ink.vignette = real(scene, "winieta");
         ink.time = float(k) / 24;
-        paintSet(k, eye, ink);
+        if (!only)
+            paintSet(k, eye, ink);
         return m;
     }
 
@@ -1497,12 +1677,45 @@ class Record {
         }
         return out;
     }
+    // Cards the film lays over the finished picture, hidden only by what stands closer.
+    static bool isLate(const Json& work) {
+        const string op = work.at("op").text("op");
+        return op == "_przed_wiele.w" || op == "_przed.w" || op == "naklej.w";
+    }
+    std::vector<std::pair<const Json*, InkCard>> late(int k, const Camera& e) const {
+        std::vector<std::pair<const Json*, InkCard>> out;
+        auto add = [&](const Json& n) {
+            const Json& j = item("kulisy", n.at("kulisa").integer("kulisa", 0, 1 << 24));
+            InkCard c = card(j, e.eye);
+            c.late = true;
+            if (c.cover > .002f && nearest(c, e) > 0)
+                out.emplace_back(&j, c);
+        };
+        for (int n : works(k))
+            if (const Json& j = item("prace", n); isLate(j)) {
+                if (j.at("param").has("q"))
+                    add(j.at("param").at("q"));
+                else
+                    for (const auto& q : list(j.at("param").at("L"), "L"))
+                        add(q);
+            }
+        return out;
+    }
     void want(int k) {
         const Camera e = camera(k);
-        for (const auto& [j, c] : shown(k, e)) {
+        auto all = shown(k, e);
+        if (o.drawn)
+            for (auto& q : late(k, e))
+                all.push_back(q);
+        for (const auto& [j, c] : all) {
             float& w = wanted[j->at("id").text("id")];
             w = std::max(w, float(o.height) * .5f / e.tangent / nearest(c, e));
         }
+        if (o.drawn && stone(k, shown(k, e)))
+            for (const auto& [j, c] : upsideDown(k, e)) {
+                float& w = wanted[j->at("id").text("id")];
+                w = std::max(w, float(o.height) * .25f / e.tangent / nearest(c, e));
+            }
     }
     // Lamps can trace only a set that stands still. It is put together from the whole shot: every card that
     // some frame shows, the way it is in the frame closest to the middle.
@@ -1540,15 +1753,29 @@ class Record {
         }
     }
     PicturePtr painting(const string& id, std::array<float, 4>& extent) {
-        if (cards.type == Json::Null)
+        Json own; // a film paints its cards while it goes, so there each of them comes with its own notes
+        if (gallery)
+            own = Json::parse(readFile(root / "plotna" / fs::u8path(safe(id) + ".json")), 64);
+        else if (cards.type == Json::Null)
             cards = Json::parse(readFile(root / "plotna.json"), 64);
-        const Json& j = cards.at(safe(id));
+        const Json& j = gallery ? own : cards.at(safe(id));
         const auto& w = list(j.at("W"), "W", 4);
         for (size_t i = 0; i < 4; ++i)
             extent[i] = float(number(w[i], "W"));
+        const auto need = wanted.find(id);
+        const float wide = extent[1] - extent[0], least = need == wanted.end() ? 0 : need->second;
         auto& p = pictures["card:" + id];
         if (p)
             return p;
+        std::shared_ptr<Gallery::Slot> slot;
+        std::unique_lock<std::mutex> busy;
+        if (gallery) {
+            slot = gallery->slot(id);
+            busy = std::unique_lock<std::mutex>(slot->busy);
+            if (slot->picture &&
+                (slot->full || float(slot->picture->width) / std::max(1e-6f, wide) >= 2 * least))
+                return p = slot->picture;
+        }
         fs::path file = root / "plotna" / fs::u8path(id + ".webp");
         if (!fs::exists(file))
             file.replace_extension(".png");
@@ -1558,12 +1785,20 @@ class Record {
             for (size_t c = 0; c < 3; ++c)
                 all.rgba[i + c] = u8((all.rgba[i + c] * all.rgba[i + 3] + 127) / 255);
         // A street of paintings in full size fills the memory of a card. Two samples to a pixel are enough.
-        const auto need = wanted.find(id);
-        const float dense = float(all.width) / std::max(1e-6f, extent[1] - extent[0]);
+        const float dense = float(all.width) / std::max(1e-6f, wide);
+        bool full = true;
         if (need != wanted.end())
-            for (float have = dense; have > 4 * need->second && all.width > 8 && all.height > 8; have /= 2)
+            for (float have = dense; have > 4 * least && all.width > 8 && all.height > 8; have /= 2) {
                 all = half(all);
-        return p = std::make_shared<Picture>(std::move(all));
+                full = false;
+            }
+        p = std::make_shared<Picture>(std::move(all));
+        if (slot) {
+            slot->picture = p;
+            slot->full = full;
+            gallery->hung(*slot, p->rgba.size());
+        }
+        return p;
     }
     static Picture half(const Picture& a) {
         Picture b;
@@ -1583,52 +1818,102 @@ class Record {
                 }
         return b;
     }
-    // Whether the camera sees a floor that stands under water. Rays through the opaque parts of the cards.
-    bool wet(int k) {
-        const Camera e = camera(k);
+    // The stone under water, when a card of that height is in the frame. The record says which cards the water
+    // shows and between which lines drops fall. Their paintings are half as sharp as in the frame itself.
+    static constexpr int dropCount = 170;
+    static float hash(u32 i, u32 j, u32 s) {
+        u32 n = i * 374761393u + j * 668265263u + s * 1274126177u;
+        n = (n ^ (n >> 13)) * 1274126177u;
+        n = (n ^ (n >> 16)) * 2246822519u;
+        return float((n ^ (n >> 15)) & 0xffffff) / 16777216;
+    }
+    const Json* stone(int k, const std::vector<std::pair<const Json*, InkCard>>& cards_) const {
+        const Json* work = nullptr;
+        for (int n : works(k))
+            if (item("prace", n).at("op").text("op") == "mokry_bruk")
+                work = &item("prace", n);
         const Json& where = *site(k).place;
-        if (!where.has("poziomy") || real(where, "mokro", 0) <= 0)
-            return false;
-        InkPose ink;
-        paintCards(k, e, ink);
-        for (int y = 0; y < 54; ++y)
-            for (int x = 0; x < 96; ++x) {
-                const V way = e.ahead + e.right * ((float(x) + .5f) / 48 - 1) * (e.tangent * o.aspect) +
-                              e.up * (1 - (float(y) + .5f) / 27) * e.tangent;
-                float best = 1e30f;
-                bool floor = false;
-                for (const auto& c : ink.cards) {
-                    const V n = cross(c.right, c.up);
-                    const float d = dot(way, n), t = std::abs(d) > 1e-9f ? dot(c.at - e.eye, n) / d : -1;
-                    if (t < .05f || t >= best)
-                        continue;
-                    const V p = e.eye + way * t;
-                    const float u = dot(p - c.at, c.right), v = dot(p - c.at, c.up);
-                    if (u < c.box[0] || u > c.box[1] || v < c.box[2] || v > c.box[3])
-                        continue;
-                    const Picture& q = *c.picture;
-                    const float across = (u - c.extent[0]) / (c.extent[1] - c.extent[0]),
-                                down = (c.extent[3] - v) / (c.extent[3] - c.extent[2]);
-                    const int i = std::clamp(int(across * float(q.width)), 0, q.width - 1),
-                              j = std::clamp(int(down * float(q.height)), 0, q.height - 1);
-                    if (q.rgba[4 * (size_t(j) * size_t(q.width) + size_t(i)) + 3] < 128)
-                        continue;
-                    best = t;
-                    floor = false;
-                    for (const auto& h : list(where.at("poziomy"), "poziomy"))
-                        floor |= std::abs(p.z - float(number(h, "poziomy"))) < .012f &&
-                                 p.y < real(where, "mokro_do", 99);
-                }
-                if (floor)
-                    return true;
-            }
-        return false;
+        if (!work || !where.has("bruk") || !where.has("poziomy") || real(where, "mokro", 0) <= 0)
+            return nullptr;
+        for (const auto& [j, c] : cards_)
+            if (std::abs(cross(c.right, c.up).z) > .99f)
+                for (const auto& h : list(where.at("poziomy"), "poziomy"))
+                    if (std::abs(c.at.z - float(number(h, "poziomy"))) < .012f)
+                        return work;
+        return nullptr;
+    }
+    std::vector<std::pair<const Json*, InkCard>> upsideDown(int k, const Camera& e) const {
+        std::vector<std::pair<const Json*, InkCard>> out;
+        const Json& where = *site(k).place;
+        const float level = float(number(list(where.at("poziomy"), "poziomy").at(0), "poziomy"));
+        for (const auto& n : list(where.at("bruk").at("odbite"), "odbite")) {
+            const Json& j = item("kulisy", n.integer("odbite", 0, 1 << 24));
+            InkCard c = card(j, e.eye);
+            c.at.z = 2 * level - c.at.z;
+            c.right.z = -c.right.z;
+            c.up.z = -c.up.z;
+            if (c.cover > .002f && nearest(c, e) > 0)
+                out.emplace_back(&j, c);
+        }
+        return out;
+    }
+    void soak(int k, const Camera& e, const Json& work, InkPose& ink) {
+        const Json &where = *site(k).place, &p = work.at("param");
+        InkWet& w = ink.wet;
+        for (const auto& h : list(where.at("poziomy"), "poziomy"))
+            w.floors.push_back(float(number(h, "poziomy")));
+        if (w.floors.size() > 4)
+            throw runtime_error("A wet place has more than four floors");
+        const float rain = real(where, "mokro"), level = w.floors[0];
+        w.below = real(where, "mokro_do", 99);
+        w.strength = rain * real(p, "sila", 1);
+        w.puddle = {1.1f, -5.95f, 2.3f, 1.05f};
+        if (where.has("kaluza") && where.at("kaluza").type == Json::Object) {
+            size_t i = 0;
+            for (auto key : {"x", "y", "rx", "ry"})
+                w.puddle[i++] = real(where.at("kaluza"), key);
+        }
+        w.sky = ink.middle * .8f;
+        w.edge = ink.horizon;
+        for (auto& [j, c] : upsideDown(k, e)) {
+            InkCard q = c;
+            q.picture = painting(j->at("id").text("id"), q.extent);
+            w.cards.push_back(q);
+        }
+        w.halos = ink.halos;
+        for (auto& l : w.halos)
+            l.at.z = 2 * level - l.at.z;
+        if (rain <= .5f || !where.at("bruk").has("krople"))
+            return;
+        const auto& strip = list(where.at("bruk").at("krople"), "krople", 2);
+        const double from = number(strip[0], "krople"), to = number(strip[1], "krople"),
+                     now = p.has("czas") && p.at("czas").type == Json::Number ? number(p.at("czas"), "czas")
+                                                                           : double(k) / 24;
+        const size_t n = size_t(dropCount * rain);
+        Numbers draw(5);
+        std::vector<double> x(n), y(n), phase(n), life(n);
+        for (auto& v : x)
+            v = -9 + 18 * draw();
+        for (auto& v : y)
+            v = from + (to - from) * draw();
+        for (auto& v : phase)
+            v = draw();
+        for (auto& v : life)
+            v = .45 + .3 * draw();
+        for (size_t i = 0; i < n; ++i) {
+            const double turn = now / life[i] + phase[i], whole = std::floor(turn);
+            const u32 at = u32(std::int64_t(whole));
+            w.drops.push_back({{float(x[i]) + 2 * (hash(u32(i), at, 9) - .5f),
+                                float(y[i]) + 1.6f * (hash(u32(i), at, 10) - .5f), level},
+                               float(turn - whole)});
+        }
     }
     void survey(const Actor& a, const string& name) {
         static const std::set<string> known{
             "id",    "nazwa",      "skala",        "kosci",        "rodzice", "pola", "nazwy_pol", "grupy",
             "grupa", "wersji_pol", "wyspa_twarzy", "uprosc",       "barwy",   "miny", "rim",       "swieci",
-            "skoki", "blask",      "zastepcza",    "kreski_dloni", "znak_n",  "spis", "malarz"},
+            "skoki", "blask",      "zastepcza",    "kreski_dloni", "znak_n",  "spis", "malarz",
+            "aktor", "krawedz"},
             neck{"zuchwa", "ile", "kula", "dol", "od_przodu"};
         const Json& info = a.file.info;
         for (const auto& [key, value] : info.fields)
@@ -1649,15 +1934,26 @@ class Record {
                         unknown(name + ".malarz.szyja." + part);
         }
     }
+    static bool known(const Json& work) {
+        const string op = work.at("op").text("op");
+        // The second name only keeps the depth for the cards of the first one.
+        return isLate(work) || op == "_przed_wiele.<lambda>" || op == "_przed.<lambda>" || op == "naklej.<lambda>" ||
+               (op == "plama_za" && work.at("param").at("gdzie").type == Json::Null) || isSheet(work);
+    }
+    static bool isSheet(const Json& work) {
+        return work.at("op").text("op") == "obraz" && work.get("faza", "") == "przod" &&
+               work.at("param").has("obraz");
+    }
     // Every name in a frame that the reader has to understand.
     void survey(int k) {
         static const std::set<string> figures{
             "typ",     "aktor",  "id",     "odk",        "pola",        "M",         "M8",
             "glowa",   "srodek", "mina",   "skala",      "stan",        "wlasne_sw", "prog",
             "blask",   "kosci",  "ukryte", "konce",      "tony",        "twarz",     "rzuca",
-            "swiatlo", "swieci", "brwi",   "twarz_film", "twarz_uklad", "dokladne"},
+            "swiatlo", "swieci", "brwi",   "twarz_film", "twarz_uklad", "dokladne",
+            "warstwa"},
             props{"typ",       "id",    "klucz",  "trzyma", "siatka", "M",    "M8",
-                  "wlasne_sw", "rzuca", "kreska", "swieci", "pol",    "tony", "swiatlo"};
+                  "wlasne_sw", "rzuca", "kreska", "swieci", "pol",    "tony", "swiatlo", "warstwa"};
         for (const auto& ob : cast(k)) {
             const bool figure = ob.at("typ").text("typ") == "postac";
             for (const auto& [key, value] : ob.fields)
@@ -1682,7 +1978,7 @@ class Record {
             const Json& j = item("prace", n);
             const string op = j.at("op").text("op");
             if (op == "Plan.do.tlo" || op == "Plan.do.<lambda>" || op == "Plan.do.zaslon" || op == "rozmyj" ||
-                op == "przygas.f" || op == "przycisz_czerwien.f" || (op == "mokry_bruk" && !wet(k)))
+                op == "przygas.f" || op == "przycisz_czerwien.f" || (o.drawn && known(j)) || (op == "mokry_bruk" && (site(k).place->has("bruk") || !stone(k, shown(k, camera(k))))))
                 continue;
             unknown(j.get("faza", "?") + " " + op);
         }
@@ -1711,6 +2007,12 @@ class Record {
             q.picture = painting(j->at("id").text("id"), q.extent);
             ink.cards.push_back(q);
         }
+        if (o.drawn)
+            for (auto& [j, c] : late(k, eye)) {
+                InkCard q = c;
+                q.picture = painting(j->at("id").text("id"), q.extent);
+                ink.cards.push_back(q);
+            }
     }
 
   public:
@@ -1728,6 +2030,8 @@ class Record {
     void paintSet(int k, const Camera& eye, InkPose& ink) {
         paintCards(k, eye, ink);
         paintAir(k, ink);
+        if (const Json* work = o.drawn ? stone(k, shown(k, eye)) : nullptr)
+            soak(k, eye, *work, ink);
     }
 
   private:
@@ -1774,6 +2078,20 @@ class Record {
                 w.x = float(number(c[0], "srodek"));
                 w.y = float(number(c[1], "srodek"));
                 ink.washes.push_back(w);
+            } else if (op == "plama_za" && o.drawn) {
+                const Json& p = j.at("param");
+                InkWash w;
+                w.kind = InkWash::Spot;
+                w.beyond = vec(p.at("P"), "P");
+                w.blur = real(p, "r");
+                w.amount = real(p, "ile");
+                w.color = color(p.at("barwa"), "barwa");
+                ink.washes.push_back(w);
+            } else if (isSheet(j) && o.drawn) {
+                const string name = j.at("param").at("obraz").text("obraz");
+                InkLayer l;
+                l.picture = std::make_shared<Picture>(inside(name));
+                ink.layers.push_back(l);
             } else if (op == "przycisz_czerwien.f") {
                 InkWash w;
                 w.kind = InkWash::Calm;
@@ -2174,12 +2492,51 @@ class Traced {
 };
 } // namespace
 
+std::vector<float> puddles() {
+    // Five lattices of random numbers, each one finer and weaker, laid over the sheet as cubic curves.
+    constexpr int side = 512;
+    Numbers draw(77);
+    std::vector<double> sum(size_t(side) * side);
+    double all = 0;
+    for (int octave = 0; octave < 5; ++octave) {
+        const double patch = 120. / (1 << octave), weight = std::pow(.55, octave);
+        const int rows = std::max(2, int(side / patch)) + 3, columns = std::max(2, int(side / patch / 1.8)) + 3;
+        std::vector<double> knots(size_t(rows) * size_t(columns));
+        for (auto& v : knots)
+            v = draw();
+        auto curve = [](int i, int n, int* at, double* share) {
+            const double x = (i + .5) * n / side - .5, f = x - std::floor(x), a = -.75;
+            share[0] = ((a * (f + 1) - 5 * a) * (f + 1) + 8 * a) * (f + 1) - 4 * a;
+            share[1] = ((a + 2) * f - (a + 3)) * f * f + 1;
+            share[2] = ((a + 2) * (1 - f) - (a + 3)) * (1 - f) * (1 - f) + 1;
+            share[3] = 1 - share[0] - share[1] - share[2];
+            for (int j = 0; j < 4; ++j)
+                at[j] = std::clamp(int(std::floor(x)) - 1 + j, 0, n - 1);
+        };
+        std::vector<double> line(size_t(rows) * side);
+        int at[4];
+        double share[4];
+        for (int x = 0; x < side; ++x) {
+            curve(x, columns, at, share);
+            for (int y = 0; y < rows; ++y)
+                for (int j = 0; j < 4; ++j)
+                    line[size_t(y) * side + size_t(x)] += share[j] * knots[size_t(y) * size_t(columns) + size_t(at[j])];
+        }
+        for (int y = 0; y < side; ++y) {
+            curve(y, rows, at, share);
+            for (int x = 0; x < side; ++x)
+                for (int j = 0; j < 4; ++j)
+                    sum[size_t(y) * side + size_t(x)] += weight * share[j] * line[size_t(at[j]) * side + size_t(x)];
+        }
+        all += weight;
+    }
+    std::vector<float> out;
+    for (double v : sum)
+        out.push_back(float(std::clamp((v / all - .5) * 1.9 + .5, 0., 1.)));
+    return out;
+}
 std::vector<float> pressure(unsigned seed, size_t count) {
-    std::mt19937 bits(seed);
-    const auto uniform = [&] {
-        const double high = double(bits() >> 5), low = double(bits() >> 6);
-        return (high * 67108864 + low) / 9007199254740992.;
-    };
+    Numbers uniform(seed);
     std::vector<float> out;
     while (out.size() < count) {
         double a, b, r;
@@ -2243,6 +2600,181 @@ std::array<int, 2> paperShift(int frame) {
     const int y = int(bits() & 255), x = int(bits() & 255);
     return {x, y};
 }
+namespace {
+// A film that arrives in pieces. One thread reads them, a few prepare their frames, and whoever draws takes
+// the frames in the order in which they came. The queue is short, so the writer waits with the drawing.
+class Reel {
+    struct Piece {
+        Blob blob;
+        std::vector<std::unique_ptr<Pose>> frames;
+        size_t taken = 0;
+        bool started = false;
+        std::exception_ptr failure;
+    };
+    std::istream& in;
+    fs::path home;
+    RecordOptions o;
+    std::shared_ptr<Gallery> gallery = std::make_shared<Gallery>();
+    std::mutex mu;
+    std::condition_variable cv;
+    std::deque<std::shared_ptr<Piece>> queue;
+    bool ended = false, stop = false;
+    std::exception_ptr failure;
+    std::vector<std::thread> threads;
+    size_t depth, ahead, ready = 0; // pieces in the queue, frames that may wait, frames that do
+
+    void read() {
+        try {
+            for (;;) {
+                auto p = std::make_shared<Piece>();
+                if (!Blob::next(in, p->blob))
+                    break;
+                if (p->blob.info.has("aktor")) {
+                    const string name = p->blob.info.at("aktor").text("aktor");
+                    auto a = std::make_shared<Actor>(std::move(p->blob));
+                    std::lock_guard<std::mutex> lock(gallery->mu);
+                    gallery->actors[name] = std::move(a);
+                    continue;
+                }
+                p->frames.resize(
+                    list(p->blob.info.at("tory").at(o.track).at("chwila"), "chwila", 1).size());
+                std::unique_lock<std::mutex> lock(mu);
+                cv.wait(lock, [&] { return stop || queue.size() < depth; });
+                if (stop)
+                    return;
+                queue.push_back(std::move(p));
+                cv.notify_all();
+            }
+        } catch (...) {
+            std::lock_guard<std::mutex> lock(mu);
+            failure = std::current_exception();
+        }
+        std::lock_guard<std::mutex> lock(mu);
+        ended = true;
+        cv.notify_all();
+    }
+    void work() {
+        for (;;) {
+            std::shared_ptr<Piece> p;
+            {
+                std::unique_lock<std::mutex> lock(mu);
+                auto idle = [&] {
+                    return std::find_if(queue.begin(), queue.end(), [](const auto& q) { return !q->started; });
+                };
+                cv.wait(lock, [&] { return stop || idle() != queue.end() || ended; });
+                const auto i = idle();
+                if (stop || i == queue.end())
+                    return;
+                p = *i;
+                p->started = true;
+            }
+            try {
+                Record record(std::move(p->blob), home, o, gallery);
+                for (size_t k = 0; k < p->frames.size(); ++k) {
+                    {
+                        // Frames of later pieces wait for their turn, or a fast recorder would fill the
+                        // memory. The frame that is wanted next never does.
+                        std::unique_lock<std::mutex> lock(mu);
+                        cv.wait(lock, [&] { return stop || ready < ahead || (queue[0] == p && k == p->taken); });
+                        if (stop)
+                            return;
+                        ++ready;
+                    }
+                    auto pose = std::make_unique<Pose>();
+                    drawn(record, int(k), o.aspect, *pose);
+                    std::lock_guard<std::mutex> lock(mu);
+                    p->frames[k] = std::move(pose);
+                    cv.notify_all();
+                }
+            } catch (...) {
+                std::lock_guard<std::mutex> lock(mu);
+                p->failure = std::current_exception();
+                cv.notify_all();
+            }
+        }
+    }
+
+  public:
+    static void drawn(Record& record, int k, float aspect, Pose& pose) {
+        auto m = record.moment(k);
+        const Camera c = record.camera(k);
+        aim(pose.stage, c, aspect, std::max(.2f, dot(m.focus - c.eye, c.ahead)), 0);
+        pose.stage.rows[8] = {{float(k) / 24, 1, 0}, 0};
+        pose.moving = std::move(m.build.mesh);
+        std::vector<InkLayer> layers;
+        for (const auto& s : record.soft(k)) {
+            auto part = record.moment(k, &s);
+            auto drawing = std::make_shared<Pose>();
+            drawing->stage = pose.stage;
+            drawing->moving = std::move(part.build.mesh);
+            drawing->ink = part.ink;
+            layers.push_back({drawing, nullptr, s.first, s.second});
+        }
+        m.ink->layers.insert(m.ink->layers.begin(), layers.begin(), layers.end());
+        pose.ink = m.ink;
+    }
+    Reel(std::istream& from, const fs::path& at, const RecordOptions& options)
+        : in(from), home(fs::absolute(at)), o(options) {
+        const size_t workers = o.lean ? 1 : std::clamp<size_t>(std::thread::hardware_concurrency() / 4, 1, 4);
+        depth = workers + 1;
+        ahead = 2 * workers + 1;
+        if (o.lean)
+            gallery->limit = size_t(512) << 20;
+        threads.emplace_back(&Reel::read, this);
+        for (size_t i = 0; i < workers; ++i)
+            threads.emplace_back(&Reel::work, this);
+    }
+    ~Reel() {
+        {
+            std::lock_guard<std::mutex> lock(mu);
+            stop = true;
+        }
+        cv.notify_all();
+        // A reader that still waits for its writer cannot be woken. The process ends without it.
+        if (ended)
+            threads[0].join();
+        else
+            threads[0].detach();
+        for (size_t i = 1; i < threads.size(); ++i)
+            threads[i].join();
+    }
+    void next(Pose& pose) {
+        std::unique_lock<std::mutex> lock(mu);
+        cv.wait(lock, [&] {
+            return queue.empty() ? ended : queue[0]->failure || queue[0]->frames[queue[0]->taken];
+        });
+        if (queue.empty()) {
+            if (failure)
+                std::rethrow_exception(failure);
+            throw runtime_error("The stream of records has fewer frames than --frames asks for");
+        }
+        const auto p = queue[0];
+        if (!p->frames[p->taken])
+            std::rethrow_exception(p->failure);
+        pose = std::move(*p->frames[p->taken]);
+        p->frames[p->taken].reset();
+        --ready;
+        if (++p->taken == p->frames.size())
+            queue.pop_front();
+        cv.notify_all();
+    }
+};
+} // namespace
+World readRecords(std::istream& in, const fs::path& home, const RecordOptions& options) {
+    if (!options.drawn)
+        throw runtime_error("A stream of records needs --path ink");
+    auto reel = std::make_shared<Reel>(in, home, options);
+    World world;
+    world.drawn = true;
+    world.materials.resize(8192); // as many as a face can name, each frame brings the ones it has
+    world.animate = [reel, options, seen = -1](Pose& pose, double seconds) mutable {
+        const int k = int(std::lround(seconds * 24));
+        if (k != ++seen)
+            throw runtime_error("A stream of records can only be drawn from its first frame on");
+        reel->next(pose);
+    };
+    return world;
+}
 World readRecord(const fs::path& shot, const RecordOptions& options) {
     auto record = std::make_shared<Record>(shot, options);
     World world;
@@ -2255,12 +2787,7 @@ World readRecord(const fs::path& shot, const RecordOptions& options) {
     world.materials.resize(size_t(record->materials()));
     world.animate = [record, options](Pose& pose, double seconds) {
         const int k = record->frame(seconds);
-        auto m = record->moment(k);
-        const Camera c = record->camera(k);
-        aim(pose.stage, c, options.aspect, std::max(.2f, dot(m.focus - c.eye, c.ahead)), 0);
-        pose.stage.rows[8] = {{float(seconds), 1, 0}, 0};
-        pose.moving = std::move(m.build.mesh);
-        pose.ink = m.ink;
+        Reel::drawn(*record, k, options.aspect, pose);
     };
     return world;
 }

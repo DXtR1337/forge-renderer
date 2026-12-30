@@ -63,9 +63,10 @@ void main() {
     float radius = lamp.w / max(z, 1e-3) * eye.w;
     // The part of a small disc around the lamp that no card hides.
     float seen_ = 0.;
+    vec2 share = vec2(textureSize(depth, 0)) / size.xy;
     for (int i = 0; i < 25; ++i) {
         vec2 p = middle + (vec2(i % 5, i / 5) - 2.) * .06 * radius + .5 * size.xy;
-        seen_ += float(texelFetch(depth, clamp(ivec2(p), ivec2(0), ivec2(size.xy) - 1), 0).r <= size.z / max(z - .05, .02));
+        seen_ += float(texelFetch(depth, clamp(ivec2(p * share), ivec2(0), textureSize(depth, 0) - 1), 0).r <= size.z / max(z - .05, .02));
     }
     open = tint.w * seen_ / 25.;
     at = (vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2. - 1.) * 1.6;
@@ -90,7 +91,7 @@ layout(location = 3) uniform vec4 box;    // left, right, bottom, top of what sh
 layout(location = 4) uniform vec4 extent; // the same of the whole picture
 layout(location = 5) uniform vec4 tint;   // factor, cover
 layout(location = 6) uniform float slack;
-layout(location = 7) uniform int mode; // 1 before the figures, 2 depth alone
+layout(location = 7) uniform int mode; // 1 before the figures, 2 depth alone, 4 without figures
 layout(location = 8) uniform vec4 fog; // colour, share per metre
 layout(location = 9) uniform float fogFrom;
 layout(binding = 0) uniform sampler2D picture;
@@ -116,14 +117,18 @@ layout(location = 1) in float away;
 layout(location = 0) out vec4 color;
 void main() {
     vec2 wide = fwidth(card) + 1e-9, a = (card - box.xz) / wide, b = (box.yw - card) / wide;
-    vec4 c = texture(picture, vec2(card.x - extent.x, extent.w - card.y) / vec2(extent.y - extent.x, extent.w - extent.z));
+    // A floor seen at a low angle: between the sharpness of its short side and that of its long one.
+    vec2 whole = vec2(extent.y - extent.x, extent.w - extent.z), dense = vec2(textureSize(picture, 0)) / whole;
+    vec2 across = dFdx(card) * dense, down = dFdy(card) * dense;
+    float major = sqrt(max(dot(across, across), dot(down, down))), area = abs(across.x * down.y - across.y * down.x);
+    vec4 c = textureLod(picture, vec2(card.x - extent.x, extent.w - card.y) / whole, .5 * log2(sqrt(area) * major + 1e-18));
     c *= clamp(min(min(a.x, b.x), min(a.y, b.y)) + .75, 0., 1.) * tint.w;
     if (c.a <= .002)
         discard;
     // The nearest figure in this pixel decides whether the card belongs before or behind it.
     float figure = 0.;
     ivec2 p = 2 * ivec2(gl_FragCoord.xy);
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 4 && mode < 4; ++i) {
         vec2 s = texelFetch(seen, p + ivec2(i & 1, i >> 1), 0).rg;
         figure = max(figure, s.x > 0. ? s.y : 0.);
     }

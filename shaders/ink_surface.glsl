@@ -86,7 +86,7 @@ bool stepTo(ivec2 p, ivec2 o, vec2 s, uint look) {
     uint mine = face[int(s.x) - 1].w, theirs = face[int(t.x) - 1].w;
     if (max(trait[mine & 32767u].feel.z, trait[theirs & 32767u].feel.z) > 1e6)
         return false; // a brow hovers over the skin, and a view may have painted skin on it
-    uint part = mine >> 16, beside = theirs >> 16;
+    uint part = mine >> 16 & 255u, beside = theirs >> 16 & 255u;
     float z = 1. / s.y, far = 1. / t.y, wide = 3.5 * z / (2. * eye.w);
     vec3 rest = restAt(s.x, p);
     if (part > 0u && beside > 0u && max(part, beside) < 15u) {
@@ -171,7 +171,7 @@ void main() {
 #endif
         float tone = dot(n, toKey);
 #ifdef PAINTED
-        own = f.w >> 16 > 15u ? f.w >> 16 : 0u;
+        own = (f.w >> 16 & 255u) > 15u ? f.w >> 16 & 255u : 0u;
         if (rimColor.w * lamp_.key.w > 0. && tone > -.35 && ink[found[i]].more.y < .5)
             tone = mix(-.35, tone, light(at, n));
         if ((look >> 16 & 255u) > 0u)

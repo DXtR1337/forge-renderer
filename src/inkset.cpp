@@ -22,6 +22,9 @@ void PaintedSet::compile(const std::filesystem::path& d) {
     card.compile(d, {"ink.glsl", "ink_frame.glsl", "ink_set.glsl"}, "", true);
     halo.compile(d, {"ink.glsl", "ink_frame.glsl", "ink_set.glsl"}, "#define HALO 1\n", true);
     wash.compile(d, {"ink_frame.glsl", "ink_wash.glsl"});
+    layer.compile(d, {"ink_layer.glsl"});
+    wet.compile(d, {"ink_frame.glsl", "ink_wet.glsl"});
+    ring.compile(d, {"ink_frame.glsl", "ink_wet.glsl"}, "#define RINGS 1\n", true);
 }
 void PaintedSet::make(int width, int height) {
     w = width;
@@ -30,10 +33,19 @@ void PaintedSet::make(int width, int height) {
         t->make(15, w, h, GL_RGBA16F);
     for (Texture* t : {&depth, &nearDepth})
         t->make(15, w, h, GL_DEPTH_COMPONENT32F);
-    glGenFramebuffers(3, targets);
+    const int w2 = (w + 1) / 2, h2 = (h + 1) / 2;
+    for (Texture* t : {&mirror, &sharp[0], &sharp[1], &soft[0], &soft[1], &streak})
+        t->make(15, w2, h2, GL_RGBA16F);
+    for (Texture* t : {&bright[0], &bright[1]})
+        t->make(15, w2, h2, GL_R16F);
+    mirrorDepth.make(15, w2, h2, GL_DEPTH_COMPONENT32F);
+    pools.make(15, w, h, GL_R16F);
+    rings.make(15, w, h, GL_R16F);
+    glGenFramebuffers(6, targets);
     const std::pair<const Texture*, const Texture*> parts[]{
-        {&behind, &depth}, {&before, &nearDepth}, {&behind, nullptr}}; // the last one may read the depth
-    for (int i = 0; i < 3; ++i) {
+        {&behind, &depth}, {&before, &nearDepth}, {&behind, nullptr}, // that one may read the depth
+        {&mirror, &mirrorDepth}, {&mirror, nullptr}, {&rings, nullptr}};
+    for (int i = 0; i < 6; ++i) {
         glBindFramebuffer(GL_FRAMEBUFFER, targets[i]);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, parts[i].first->id, 0);
         if (parts[i].second)
@@ -46,11 +58,15 @@ void PaintedSet::make(int width, int height) {
 }
 PaintedSet::~PaintedSet() {
     if (targets[0])
-        glDeleteFramebuffers(3, targets);
+        glDeleteFramebuffers(6, targets);
 }
-const Texture& PaintedSet::texture(const Picture& p) {
-    auto& t = pictures[&p];
+const Texture& PaintedSet::texture(const PicturePtr& from) {
+    const Picture& p = *from;
+    auto& hung = pictures[&p];
+    auto& t = hung.texture;
+    hung.used = drawn;
     if (!t) {
+        hung.picture = from;
         t = std::make_unique<Texture>();
         t->make(0, p.width, p.height, GL_RGBA8, 0, true);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
@@ -66,6 +82,32 @@ void PaintedSet::swap() {
     glMemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT | GL_TEXTURE_UPDATE_BARRIER_BIT |
                     GL_FRAMEBUFFER_BARRIER_BIT);
 }
+void PaintedSet::blurred(size_t number, const Texture& drawn_, float sigma) {
+    while (soft_.size() <= number) {
+        soft_.push_back(std::make_unique<Texture>());
+        soft_.back()->make(15, w, h, GL_RGBA16F);
+    }
+    layer.use();
+    glUniform1f(1, std::max(.01f, sigma));
+    glUniform1i(0, 0);
+    drawn_.unit(1);
+    spare.image(0);
+    dispatch(w, h);
+    glUniform1i(0, 1);
+    spare.unit(1);
+    soft_[number]->image(0);
+    dispatch(w, h);
+}
+void PaintedSet::over(Texture& target, const Texture& sheet) {
+    layer.use();
+    glUniform1i(0, 2);
+    target.unit(0);
+    sheet.unit(1);
+    spare.image(0);
+    dispatch(w, h);
+    glCopyImageSubData(spare.id, GL_TEXTURE_2D, 0, 0, 0, 0, target.id, GL_TEXTURE_2D, 0, 0, 0, 0, w, h, 1);
+    glMemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT | GL_TEXTURE_UPDATE_BARRIER_BIT | GL_FRAMEBUFFER_BARRIER_BIT);
+}
 void PaintedSet::blur(float sigma) {
     if (sigma < .3f)
         return;
@@ -79,13 +121,159 @@ void PaintedSet::blur(float sigma) {
         swap();
     }
 }
+// One card into the bound target. Layers as `mode` in ink_set.glsl.
+void PaintedSet::hang(const InkCard& c, const InkPose& pose, int layer) {
+    texture(c.picture).unit(0);
+    place(0, c.at);
+    place(1, c.right);
+    place(2, c.up);
+    place(3, c.box);
+    place(4, c.extent);
+    place(5, c.tint, c.cover);
+    glUniform1f(6, c.slack);
+    glUniform1i(7, layer);
+    place(8, pose.mist, pose.mistDensity);
+    glUniform1f(9, pose.mistFrom);
+    glDepthMask(0);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    glDepthMask(1);
+    if (!c.solid)
+        return;
+    glUniform1i(7, layer | 2);
+    glColorMask(0, 0, 0, 0);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    glColorMask(1, 1, 1, 1);
+}
+void PaintedSet::glow(const InkHalo& l) {
+    place(0, l.at, l.radius);
+    place(1, l.color, l.strength);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+}
+// Reflections of the set in a wet floor. Figures have none.
+void PaintedSet::soak(const InkPose& pose, const Stage& stage, float unit) {
+    const InkWet& q = pose.wet;
+    const V eye = stage.rows[0].xyz;
+    const float zero[4]{}, sky_[4]{q.sky.x, q.sky.y, q.sky.z, 1};
+    const int w2 = mirror.w, h2 = mirror.h;
+    if (!noise.id) {
+        const auto numbers = puddles();
+        noise.make(15, 512, 512, GL_R32F);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 512, 512, GL_RED, GL_FLOAT, numbers.data());
+    }
+    auto ready = [] {
+        glMemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT | GL_FRAMEBUFFER_BARRIER_BIT |
+                        GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
+    };
+    glBindFramebuffer(GL_FRAMEBUFFER, targets[3]);
+    glViewport(0, 0, w2, h2);
+    glClearBufferfv(GL_COLOR, 0, sky_);
+    glClearBufferfv(GL_DEPTH, 0, zero);
+    glEnable(GL_BLEND);
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_GEQUAL);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    card.use();
+    for (const auto& c : q.cards)
+        hang(c, pose, 4);
+    glDisable(GL_DEPTH_TEST);
+    ready();
+    glBindFramebuffer(GL_FRAMEBUFFER, targets[4]);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_COLOR);
+    halo.use();
+    mirrorDepth.unit(0);
+    for (const auto& l : q.halos)
+        glow(l);
+    if (!q.drops.empty()) {
+        glBindFramebuffer(GL_FRAMEBUFFER, targets[5]);
+        glViewport(0, 0, w, h);
+        glClearBufferfv(GL_COLOR, 0, zero);
+        glBlendEquation(GL_MAX);
+        ring.use();
+        for (const auto& d : q.drops)
+            if (dot(d.at - eye, stage.rows[3].xyz) > .4f) {
+                place(0, d.at, d.age);
+                glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+            }
+        glBlendEquation(GL_FUNC_ADD);
+    }
+    glDisable(GL_BLEND);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    ready();
+    wet.use();
+    auto step = [&](int n, int width, int height) {
+        glUniform1i(0, n);
+        dispatch(width, height);
+        ready();
+    };
+    const float u = unit / 2;
+    glUniform4f(1, std::max(.6f, 1.2f * u), std::max(.8f, 2.2f * u), float(int(95 * u)),
+                float(std::max(3, (2 * int(95 * u) + 1) / 4) / 2));
+    glUniform4f(2, q.floors[0], q.floors[std::min(size_t(1), q.floors.size() - 1)],
+                q.floors[std::min(size_t(2), q.floors.size() - 1)], q.floors[std::min(size_t(3), q.floors.size() - 1)]);
+    glUniform4f(3, float(std::min(size_t(4), q.floors.size())), q.below, q.strength, q.drops.empty() ? 0.f : 1.f);
+    place(4, q.puddle);
+    place(5, q.edge);
+    mirror.unit(0);
+    sharp[0].image(0);
+    soft[0].image(1);
+    step(0, w2, h2);
+    sharp[0].unit(0);
+    soft[0].unit(1);
+    sharp[1].image(0);
+    soft[1].image(1);
+    step(1, w2, h2);
+    mirror.unit(0);
+    soft[1].unit(1);
+    streak.image(0);
+    step(2, w2, h2);
+    glUniform4f(1, std::max(1.f, std::round(31 * unit / 4)), 0, 0, 0);
+    behind.unit(0);
+    bright[0].image(0);
+    step(3, w2, h2);
+    bright[0].unit(0);
+    bright[1].image(0);
+    step(4, w2, h2);
+    depth.unit(2);
+    noise.unit(3);
+    pools.image(0);
+    step(5, w, h);
+    behind.unit(0);
+    sharp[1].unit(1);
+    rings.unit(3);
+    streak.unit(4);
+    pools.unit(5);
+    bright[1].unit(6);
+    spare.image(0);
+    step(6, w, h);
+    swap();
+}
 void PaintedSet::draw(const InkPose& pose, const Stage& stage, const Texture& seen, float unit) {
     const V eye = stage.rows[0].xyz, ahead = stage.rows[3].xyz;
-    std::set<const Picture*> used;
-    for (const auto& c : pose.cards)
-        used.insert(c.picture.get());
-    for (auto it = pictures.begin(); it != pictures.end();)
-        it = used.count(it->first) ? std::next(it) : pictures.erase(it);
+    // The set of the last frames stays, because a film may go back and forth between a few places. Beyond
+    // a gigabyte whatever was not seen for the longest time leaves.
+    ++drawn;
+    size_t all = 0;
+    for (const auto* list : {&pose.cards, &pose.wet.cards})
+        for (const auto& c : *list) {
+        const auto known = pictures.find(c.picture.get());
+        if (known == pictures.end())
+            all += c.picture->rgba.size();
+        else
+            known->second.used = drawn;
+    }
+    for (const auto& [id, h] : pictures)
+        all += id->rgba.size();
+    while (all > size_t(768) << 20) {
+        auto oldest = pictures.end();
+        for (auto i = pictures.begin(); i != pictures.end(); ++i)
+            if (i->second.used != drawn && (oldest == pictures.end() || i->second.used < oldest->second.used))
+                oldest = i;
+        if (oldest == pictures.end())
+            break;
+        all -= oldest->first->rgba.size();
+        pictures.erase(oldest);
+    }
 
     glViewport(0, 0, w, h);
     glDisable(GL_DEPTH_TEST);
@@ -120,35 +308,16 @@ void PaintedSet::draw(const InkPose& pose, const Stage& stage, const Texture& se
                     y = std::clamp(dot(eye - c.at, c.up), c.box[2], c.box[3]);
         return pose.farBlur > 0 && distance(c.at + c.right * x + c.up * y) > pose.farFrom;
     };
-    auto cards = [&](int layer, bool distant, bool every) {
+    auto cards = [&](int layer, bool distant, bool every, bool late = false) {
         glBindFramebuffer(GL_FRAMEBUFFER, targets[layer]);
         glEnable(GL_DEPTH_TEST);
         glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
         card.use();
         seen.unit(1);
         for (const auto& c : pose.cards) {
-            if (!every && isFar(c) != distant)
+            if (!every && (c.late != late || (!late && isFar(c) != distant)))
                 continue;
-            texture(*c.picture).unit(0);
-            place(0, c.at);
-            place(1, c.right);
-            place(2, c.up);
-            place(3, c.box);
-            place(4, c.extent);
-            place(5, c.tint, c.cover);
-            glUniform1f(6, c.slack);
-            glUniform1i(7, layer);
-            place(8, pose.mist, pose.mistDensity);
-            glUniform1f(9, pose.mistFrom);
-            glDepthMask(0);
-            glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-            glDepthMask(1);
-            if (!c.solid)
-                continue;
-            glUniform1i(7, layer | 2);
-            glColorMask(0, 0, 0, 0);
-            glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-            glColorMask(1, 1, 1, 1);
+            hang(c, pose, layer);
         }
         glDisable(GL_DEPTH_TEST);
     };
@@ -162,9 +331,7 @@ void PaintedSet::draw(const InkPose& pose, const Stage& stage, const Texture& se
             const bool isFar = pose.farBlur > 0 && dot(l.at - eye, ahead) > pose.farFrom;
             if (isFar != distant)
                 continue;
-            place(0, l.at, l.radius);
-            place(1, l.color, l.strength);
-            glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+            glow(l);
         }
     };
     if (pose.farBlur > 0) {
@@ -181,19 +348,45 @@ void PaintedSet::draw(const InkPose& pose, const Stage& stage, const Texture& se
     glEnable(GL_DEPTH_TEST);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glMemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT | GL_FRAMEBUFFER_BARRIER_BIT);
+    if (!pose.wet.floors.empty())
+        soak(pose, stage, unit);
     for (const auto& c : pose.washes) {
         if (c.kind == InkWash::Dim)
             blur(c.blur * unit);
+        InkWash at = c;
+        if (c.kind == InkWash::Spot) {
+            const V d = c.beyond - eye;
+            const float z = dot(d, ahead), focal = stage.rows[0].w * float(w) / 36.f;
+            if (z < .05f)
+                continue;
+            at.x = float(w) / 2 + dot(d, stage.rows[1].xyz) / z * focal;
+            at.y = float(h) / 2 - dot(d, stage.rows[2].xyz) / z * focal;
+            at.blur = c.blur * focal / z;
+        }
         wash.use();
-        glUniform1i(0, c.kind == InkWash::Dim ? 2 : 3);
+        glUniform1i(0, c.kind == InkWash::Dim ? 2 : c.kind == InkWash::Calm ? 3 : 4);
         place(1, c.color, c.amount);
-        glUniform4f(2, c.x, c.y, 0, 0);
+        glUniform4f(2, at.x, at.y, at.blur, 0);
         place(3, c.beyond, c.from);
         behind.unit(0);
         depth.unit(1);
         spare.image(0);
         dispatch(w, h);
         swap();
+    }
+    for (size_t i = 0; i < pose.layers.size(); ++i)
+        if (!pose.layers[i].front)
+            over(behind, pose.layers[i].pose ? kept(i) : texture(pose.layers[i].picture));
+    if (std::any_of(pose.cards.begin(), pose.cards.end(), [](const InkCard& c) { return c.late; })) {
+        glViewport(0, 0, w, h);
+        glEnable(GL_BLEND);
+        glDepthFunc(GL_GEQUAL);
+        cards(0, false, false, true);
+        glDisable(GL_BLEND);
+        glDepthFunc(GL_GREATER);
+        glEnable(GL_DEPTH_TEST);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glMemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT);
     }
     check("painted set");
 }

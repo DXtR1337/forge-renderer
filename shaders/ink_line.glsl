@@ -15,6 +15,9 @@ layout(std430, binding = 6) readonly buffer Press { vec2 nodes; float node[]; };
 layout(binding = 5) uniform usampler2D painted;
 layout(binding = 6) uniform sampler2D behind; // the set, and the part of it before the figures
 layout(binding = 7) uniform sampler2D before;
+layout(binding = 8) uniform sampler2D seen;    // twice as fine as the picture, like the next one
+layout(location = 0) uniform int cutout;       // 1 a drawing for a layer: no set, and its cover in alpha
+layout(binding = 9) uniform usampler2D heads;  // 1 the head, 2 the front of the face, 4 skin
 #endif
 layout(rgba16f, binding = 0) writeonly uniform image2D drawn;
 ivec2 extent;
@@ -86,15 +89,49 @@ float cast_(vec2 p, uint field) {
     }
     return sum;
 }
-vec3 sky(vec2 p) {
 #ifdef PAINTED
-    return textureLod(behind, (p + .5) / size.xy, 0.).rgb;
+// The same for the head alone. Nose, lips and chin stand out against the collar and the chest of their own
+// figure, so there a rim of light needs less than the end of the figure. What lies close behind the head, as it
+// is on average within three centimetres, still counts.
+float headCover(vec2 p, uint field, float scale) {
+    vec2 at = 2. * p + .5;
+    ivec2 i = ivec2(floor(at + .5)), last = 2 * extent - 1;
+    float sum = 0., total = 0., reach = 0., wide = max(6., .06 * scale) * .6;
+    for (int y = -3; y <= 3; ++y)
+        for (int x = -3; x <= 3; ++x) {
+            ivec2 q = clamp(ivec2(floor(at + vec2(x, y) * wide + .5)), ivec2(0), last);
+            if ((texelFetch(heads, q, 0).r & 1u) == 0u)
+                continue;
+            float w = exp(-.18 * float(x * x + y * y));
+            reach += w / texelFetch(seen, q, 0).g;
+            total += w;
+        }
+    reach = total > 0. ? reach / total + trait[field].edge.y : 0.;
+    total = 0.;
+    for (int y = -2; y <= 2; ++y)
+        for (int x = -2; x <= 2; ++x) {
+            ivec2 q = clamp(i + ivec2(x, y), ivec2(0), last);
+            vec2 d = (vec2(q) - at) / (2. * up.w);
+            float w = exp(-.5 * dot(d, d));
+            total += w;
+            vec2 s = texelFetch(seen, q, 0).rg;
+            uint other = texelFetch(painted, q, 0).r & 32767u;
+            if (s.x > 0. && trait[other].kin.z == trait[field].kin.z &&
+                ((texelFetch(heads, q, 0).r & 5u) > 0u || s.y * reach > 1.))
+                sum += w;
+        }
+    return sum / total;
+}
+#endif
+vec4 sky(vec2 p) {
+#ifdef PAINTED
+    return cutout == 1 ? vec4(0.) : vec4(textureLod(behind, (p + .5) / size.xy, 0.).rgb, 1.);
 #endif
     vec3 d = ahead.xyz + right.xyz * ((p.x + .5 - .5 * size.x) / eye.w) + up.xyz * ((.5 * size.y - p.y - .5) / eye.w);
     float h = clamp(d.z / length(d) * 1.9 + .08, 0., 1.);
-    return mix(horizon.rgb, zenith.rgb, h * (2. - h));
+    return vec4(mix(horizon.rgb, zenith.rgb, h * (2. - h)), 1.);
 }
-vec3 paint(uint field, vec2 p, vec2 pixel, float noise, Near n) {
+vec4 paint(uint field, vec2 p, vec2 pixel, float noise, Near n) {
     if (field == 0u)
         return sky(pixel);
     Ink c = ink[field];
@@ -128,11 +165,18 @@ vec3 paint(uint field, vec2 p, vec2 pixel, float noise, Near n) {
             float w = rimWidth(side.w * c.more.x * wide, n.tone.y, noise);
             vec2 way = vec2(dot(side.xyz, right.xyz), -dot(side.xyz, up.xyz));
             float l = length(way);
-            if (w > .4 && l > .05)
-                color = mix(color, edge, rimCover(cast_(p + way / l * w, field), up.w));
+            if (w > .4 && l > .05) {
+                float q = cast_(p + way / l * w, field);
+#ifdef PAINTED
+                ivec2 own_ = 2 * clamp(ivec2(floor(p + .5)), ivec2(0), extent - 1);
+                if (trait[field].edge.y > 0. && (texelFetch(heads, own_, 0).r & 2u) > 0u)
+                    q = min(q, headCover(p + way / l * w, field, n.scale));
+#endif
+                color = mix(color, edge, rimCover(q, up.w));
+            }
         }
     }
-    return mix(color, mist.rgb, mistAmount(depth, mist.w, 0.));
+    return vec4(mix(color, mist.rgb, mistAmount(depth, mist.w, 0.)), 1.);
 }
 #ifdef PAINTED
 // How hard the pen presses here, -1 to 1: normal numbers on a coarse grid with a cubic between them.
@@ -164,10 +208,10 @@ void main() {
         return;
     uvec4 f = texelFetch(ids, pixel, 0);
     vec4 w = texelFetch(weights, pixel, 0);
-    vec3 color = vec3(0.);
+    vec4 color = vec4(0.);
 #ifdef PAINTED
     float noise = mapSpan.z * press(vec2(pixel));
-    vec4 veil = texelFetch(before, pixel, 0);
+    vec4 veil = cutout == 1 ? vec4(0.) : texelFetch(before, pixel, 0);
     bool plain = fixedStroke(pixel, 0) + fixedStroke(pixel, 1) + fixedStroke(pixel, 2) + fixedStroke(pixel, 3) == 0.;
 #else
     float noise = mapSpan.z * inkNoise(vec2(pixel) / (46. * size.w), int(ahead.w));
@@ -176,7 +220,7 @@ void main() {
 #endif
     if (plain && w.x > .9999 && texelFetch(steps, pixel, 0).r < .02) {
         color = paint(f.x, vec2(pixel), vec2(pixel), noise, f.x == 0u ? Near(vec2(1.), vec2(1.), 0.) : read(f.x, vec2(pixel)));
-        imageStore(drawn, pixel, vec4(color * (1. - veil.a) + veil.rgb, 1.));
+        imageStore(drawn, pixel, vec4(color.rgb * (1. - veil.a) + veil.rgb, color.a));
         return;
     }
     for (int s = 0; s < 4; ++s) {
@@ -215,7 +259,7 @@ void main() {
                 second = k;
         uint a = id[first], b = second < 0 ? a : id[second];
         Near n = a == 0u ? Near(vec2(1.), vec2(1.), 0.) : read(a, at);
-        vec3 c = paint(a, at, at, noise, n);
+        vec4 c = paint(a, at, at, noise, n);
         float stroke = 0.;
         Ink A = ink[a], B = ink[b];
         float size1 = n.scale > 0. ? inkSize(n.scale / size.w) : 0.;
@@ -246,13 +290,13 @@ void main() {
             // The darker of the two inks draws the border. The sky has none.
             uint owner = A.light.w <= 0. ? b : B.light.w <= 0. ? a : dot(B.line.rgb, vec3(1.)) < dot(A.line.rgb, vec3(1.)) ? b : a;
             float depth = eye.w / max(owner == a ? n.scale : read(b, at).scale, 1e-3);
-            c = mix(c, mix(ink[owner].line.rgb, mist.rgb, mistAmount(depth, mist.w, 0.)), stroke * COVER);
+            c = mix(c, vec4(mix(ink[owner].line.rgb, mist.rgb, mistAmount(depth, mist.w, 0.)), 1.), stroke * COVER);
         }
 #ifdef PAINTED
         if (a != 0u)
-            c = mix(c, A.line.rgb, fixedStroke(pixel, s));
+            c = mix(c, vec4(A.line.rgb, 1.), fixedStroke(pixel, s));
 #endif
         color += .25 * c;
     }
-    imageStore(drawn, pixel, vec4(color * (1. - veil.a) + veil.rgb, 1.));
+    imageStore(drawn, pixel, vec4(color.rgb * (1. - veil.a) + veil.rgb, color.a));
 }

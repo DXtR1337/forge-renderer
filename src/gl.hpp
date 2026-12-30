@@ -89,6 +89,9 @@ using GLsync = struct SyncHandle*;
 #ifndef GL_R8
 #define GL_R8 0x8229
 #endif
+#ifndef GL_R8UI
+#define GL_R8UI 0x8232
+#endif
 #define GL_RGBA32F 0x8814
 #define GL_RGB10_A2 0x8059
 #define GL_TEXTURE_2D_ARRAY 0x8C1A

@@ -115,6 +115,10 @@ struct InkStyle {
     float gap = 1;       // step in depth that draws a stroke
     float relief = 1;    // times this where the body at rest is between these heights
     float gapLow = -1e9f, gapHigh = 1e9f;
+    // Where the face at rest lies in front of `front` its rim follows the head alone, with whatever is less
+    // than `head` metres behind it. 0: the rim follows the whole figure. Skin always counts as the head.
+    float front = 0, head = 0;
+    bool skin = false;
 };
 struct World {
     std::array<std::vector<std::vector<u8>>, 6> textures;

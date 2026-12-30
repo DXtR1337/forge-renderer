@@ -5,12 +5,12 @@ layout(binding = 0) uniform sampler2D source;
 layout(binding = 1) uniform sampler2D depth;
 layout(rgba16f, binding = 0) writeonly uniform image2D dest;
 layout(location = 0) uniform int kind;  // 0 blur rows, 1 blur columns, 2 dim, 3 calm the reds, 4 a spot of light or dark, 5 a beam in the air,
-                                       // 6 a shadow, 7 light through a picture, 8 a lamp, 9 a mirror, 10 a band of light
+                                       // 6 a shadow, 7 light through a picture, 8 a lamp, 9 a mirror, 10 a band of light, 11 a pool of light
 layout(location = 1) uniform vec4 tint; // colour, amount
 layout(location = 2) uniform vec4 at;   // sigma in pixels, the centre in frame widths, or that and a radius in pixels
 layout(location = 3) uniform vec4 plane; // only what lies beyond it, or where a beam starts
 layout(location = 4) uniform vec3 end;   // where it ends; `at` has its radii in metres
-layout(location = 5) uniform vec4 lens[6]; // two corners of the box of a band; for a map see InkCast: eye and scale; right, up, ahead with middle and reach; corner, whole; grows, nearest, fades, level
+layout(location = 5) uniform vec4 lens[6]; // two corners of the box of a band; the shape of a pool; for a map see InkCast: eye and scale; right, up, ahead with middle and reach; corner, whole; grows, nearest, fades, level
 layout(binding = 2) uniform sampler2D cover;
 layout(binding = 3) uniform sampler2D far_;
 vec3 bend(vec3 c, float from) { // bright paint comes close to white and keeps its hue
@@ -126,6 +126,21 @@ void main() {
             c *= mix(end, tint.rgb, m * m * (3. - 2. * m));
         }
         c = bend(c, tint.w);
+    } else if (kind == 11) { // around a place on the floor, out of a door, or on whatever is far
+        float d = texelFetch(depth, p, 0).r, m;
+        vec3 w = placeOf(p, max(d, 1e-9));
+        vec4 a = lens[0], b = lens[1];
+        if (plane.w == 2.)
+            m = clamp((a.x - d / size.z) / a.y, 0., 1.);
+        else if (plane.w == 0.)
+            m = d > 0. && w.z < b.x ? 1. / (1. + exp(min((length(w.xy - a.xy) - a.z) / a.w, 60.))) : 0.;
+        else {
+            float q = clamp(a.y - w.y, 0., 9.);
+            m = d > 0. && abs(w.z) < .2 ? clamp((q - .02) / .2, 0., 1.) * exp(-q / b.y) /
+                                              (1. + exp(min((abs(w.x - a.x) - a.z - q * a.w) / b.x, 60.)))
+                                        : 0.;
+        }
+        c = c * mix(end, tint.rgb, m) + plane.xyz * m;
     } else {
         vec2 q = (vec2(p) + .5 - aim.xy) / eye.w;
         float d = texelFetch(depth, p, 0).r;

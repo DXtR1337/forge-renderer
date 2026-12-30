@@ -2047,7 +2047,7 @@ class Record {
         const string op = work.at("op").text("op");
         if (op == "bryly" || op == "swiatla" || op == "lampa" || op == "snop_w" || op == "nakladka" ||
             op == "odbicie" || op == "swieci_karty" || op == "blask" || op == "niebo" || op == "szyba" ||
-            op == "lustro" || op == "pas")
+            op == "lustro" || op == "pas" || op == "rozjasnij")
             return true;
         const Json& p = work.at("param");
         if (op == "cienie" || op == "rzutnik") // with the map of what the lamp sees
@@ -2519,6 +2519,20 @@ class Record {
                 w.end = vec(p.at("ciemno"), "ciemno");
                 w.blur = std::max(1e-4f, real(p, "miek"));
                 w.amount = real(p, "ramie");
+                for (size_t i = 0; i < 6; ++i)
+                    w.box[i] = float(number(list(p.at("gdzie"), "gdzie", 6)[i], "gdzie"));
+                ink.washes.push_back(w);
+            } else if (op == "rozjasnij" && o.drawn) {
+                const Json& p = j.at("param");
+                const string shape = p.at("ksztalt").text("ksztalt");
+                InkWash w;
+                w.kind = InkWash::Pool;
+                w.from = shape == "krag" ? 0.f : shape == "drzwi" ? 1.f : 2.f;
+                if (w.from == 2 && shape != "dal")
+                    throw runtime_error("Unknown shape of light: " + shape);
+                w.color = vec(p.at("jasno"), "jasno");
+                w.end = vec(p.at("ciemno"), "ciemno");
+                w.beyond = vec(p.at("dodaj"), "dodaj");
                 for (size_t i = 0; i < 6; ++i)
                     w.box[i] = float(number(list(p.at("gdzie"), "gdzie", 6)[i], "gdzie"));
                 ink.washes.push_back(w);

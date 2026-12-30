@@ -484,6 +484,47 @@ class Record(unittest.TestCase):
         self.assertLess(abs(there[0] - bare[0]), .05 * bare[0])  # bright paint on this floor is held back a little
         self.assertEqual(elsewhere, bare, "this light lies only on a floor of another height")
 
+    def test_a_pool_of_light(self):
+        plain = ("--ink", "grain=0,boil=0,bloom=0,vignette=0")
+
+        def table(name, shape=None, *numbers, inside=(1, 1, 1)):
+            shot = self.room(name, ("light",))
+            if shape:
+                info = json.loads(shot.read_text("utf-8"))
+                info["prace"].append(dict(faza="tlo", op="rozjasnij", param=dict(
+                    ksztalt=shape, gdzie=numbers, jasno=inside, ciemno=[.2] * 3, dodaj=[0, 0, 0])))
+                info["listy"][0].append(len(info["prace"]) - 1)
+                shot.write_text(json.dumps(info), "utf-8")
+            seen = self.render(shot, 40, *plain)
+            return [sum(self.pixel(seen, *self.project((x, -.7, .8)))) for x in (-.6, .6)]
+        bare = table("no pool")
+        left = table("pool", "krag", -.6, -.7, .4, .02, 1, 0)
+        self.assertLess(abs(left[0] - bare[0]), 4)
+        self.assertLess(left[1], .4 * bare[1], "outside of the circle it is dark")
+        low = table("pool below", "krag", -.6, -.7, .4, .02, .5, 0)
+        self.assertLess(low[0], .4 * bare[0], "the table is higher than this floor")
+        self.assertLess(max(abs(a - b) for a, b in zip(bare, table("pool far", "dal", 1e3, .1, 0, 0, 0, 0))), 4)
+        self.assertLess(max(table("pool near", "dal", 0, .1, 0, 0, 0, 0)), .4 * max(bare))
+
+    def test_a_label_lies_on_what_she_holds(self):
+        def label(name, y, slack=.03):
+            def change(j):
+                box = next(o for c in j["chwile"] for o in c["ob"] if o["typ"] == "bryla")
+                at = box["M"][3:12:4]
+                j["kulisy"].append(dict(next(c for c in j["kulisy"] if c["id"] == "snow"), O=[at[0], at[1] + y, at[2]],
+                                        U=[1, 0, 0], V=[0, 0, 1], B=[-.3, .3, -.3, .3], ton=[0, 3, 0], tol=slack))
+                j["prace"].append(dict(faza="przod", op="naklej.w", param=dict(q=dict(kulisa=len(j["kulisy"]) - 1))))
+                j["listy"][0].append(len(j["prace"]) - 1)
+                self.held_at = at
+            shot = self.variant(name, change)
+            picture = self.render(shot, 0, "--ink", "grain=0,boil=0,bloom=0,vignette=0")
+            return self.pixel(picture, *self.project(self.held_at, 0))
+        before, behind = label("label", -.3), label("label behind", .3)
+        self.assertGreater(before[1], 1.5 * max(before[0], before[2]), "the label covers the lantern")
+        self.assertLess(behind[1], 1.5 * max(behind[0], behind[2]), "and not from behind")
+        sunk = label("label sunk", .3, .7)
+        self.assertGreater(sunk[1], 1.5 * max(sunk[0], sunk[2]), "it may sink into what it lies on")
+
     def test_a_mirror_shows_the_other_side(self):
         plain, wall = ("--ink", "grain=0,boil=0,bloom=0,vignette=0"), 1.1
 

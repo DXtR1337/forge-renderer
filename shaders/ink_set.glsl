@@ -99,7 +99,8 @@ layout(location = 3) uniform vec4 box;    // left, right, bottom, top of what sh
 layout(location = 4) uniform vec4 extent; // the same of the whole picture
 layout(location = 5) uniform vec4 tint;   // factor, cover
 layout(location = 6) uniform float slack;
-layout(location = 7) uniform int mode; // 1 before the figures, 2 depth alone, 4 without figures, 8 a reflection, half as sharp
+layout(location = 7) uniform int mode; // 1 before the figures, 2 depth alone, 4 without figures, 8 a reflection, half as sharp,
+                                    // 16 painted last, may sink into a figure by `slack`
 layout(location = 8) uniform vec4 fog; // colour, share per metre
 layout(location = 9) uniform float fogFrom;
 layout(location = 10) uniform vec4 part; // see InkCard::part
@@ -139,8 +140,8 @@ void main() {
         discard;
     // The nearest figure in this pixel decides whether the card belongs before or behind it. It may sink a
     // little: a saucer lies on a floor that is flat only in the painting.
-    float figure = mode < 4 ? texelFetch(near, ivec2(gl_FragCoord.xy), 0).r : 0.;
-    bool front = figure > 0. && 1. / (away + .03) > figure;
+    float figure = (mode & 12) == 0 ? texelFetch(near, ivec2(gl_FragCoord.xy), 0).r : 0.;
+    bool front = figure > 0. && 1. / max((mode & 16) == 16 ? away - slack : away + .03, 1e-3) > figure;
     if (front != ((mode & 1) == 1))
         discard;
     if ((mode & 2) == 2) {

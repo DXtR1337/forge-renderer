@@ -42,8 +42,7 @@ void PaintedSet::make(int width, int height) {
         t->make(15, w, h, GL_RGBA16F);
     for (Texture* t : {&figures[0], &figures[1]})
         t->make(15, w, h, GL_R32F);
-    for (Texture* t : {&depth, &nearDepth})
-        t->make(15, w, h, GL_DEPTH_COMPONENT32F);
+    depth.make(15, w, h, GL_DEPTH_COMPONENT32F);
     glGenFramebuffers(6, targets);
     attach(0, 3);
 }
@@ -64,8 +63,8 @@ void PaintedSet::makeWet() {
 }
 void PaintedSet::attach(int first, int last) {
     const std::pair<const Texture*, const Texture*> parts[]{
-        {&behind, &depth},       {&before, &nearDepth}, {&behind, nullptr}, // that one may read the depth
-        {&mirror, &mirrorDepth}, {&mirror, nullptr},    {&rings, nullptr}};
+        {&behind, &depth},       {&before, &depth},  {&behind, nullptr}, // that one may read the depth
+        {&mirror, &mirrorDepth}, {&mirror, nullptr}, {&rings, nullptr}};
     for (int i = first; i < last; ++i) {
         glBindFramebuffer(GL_FRAMEBUFFER, targets[i]);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, parts[i].first->id, 0);
@@ -737,11 +736,16 @@ void PaintedSet::change(const InkPose& pose, const Stage& stage, float unit, boo
                        : c.kind == InkWash::Beam ? 5
                        : c.kind == InkWash::Lamp ? 8
                        : c.kind == InkWash::Band ? 10
+                       : c.kind == InkWash::Pool ? 11
                        : c.cast->away.empty()    ? 7
                                                  : 6);
         if (c.kind == InkWash::Band) {
             place(5, {c.box[0], c.box[2], c.box[4]}, 0);
             place(6, {c.box[1], c.box[3], c.box[5]}, 0);
+        }
+        if (c.kind == InkWash::Pool) {
+            place(5, {c.box[0], c.box[1], c.box[2]}, c.box[3]);
+            place(6, {c.box[4], c.box[5], 0}, 0);
         }
         place(4, c.end);
         place(1, c.color, c.amount);
@@ -862,7 +866,7 @@ void PaintedSet::draw(const InkPose& pose, const Stage& stage, const Texture& se
         for (const auto& c : pose.cards) {
             if (!every && (c.late != late || (!late && isFar(c) != distant)))
                 continue;
-            hang(c, pose, 4);
+            hang(c, pose, layer ? 17 : 4);
         }
         glDisable(GL_DEPTH_TEST);
     };
@@ -931,7 +935,9 @@ void PaintedSet::draw(const InkPose& pose, const Stage& stage, const Texture& se
             mirrored(*pose.layers[i].mirror, i);
         else if (!pose.layers[i].front)
             over(behind, pose.layers[i], i);
-    if (std::any_of(pose.cards.begin(), pose.cards.end(), [](const InkCard& c) { return c.late; })) {
+    const bool onTop =
+        std::any_of(pose.cards.begin(), pose.cards.end(), [](const InkCard& c) { return c.late; });
+    if (onTop) {
         glViewport(0, 0, w, h);
         glEnable(GL_BLEND);
         glDepthFunc(GL_GEQUAL);
@@ -943,6 +949,16 @@ void PaintedSet::draw(const InkPose& pose, const Stage& stage, const Texture& se
         glMemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT);
     }
     bodies.before(1, before, behind, depth, seen, figures[0]);
+    if (onTop) { // a label on a thing somebody holds
+        glEnable(GL_BLEND);
+        glDepthFunc(GL_GEQUAL);
+        cards(1, false, false, true);
+        glDepthFunc(GL_GREATER);
+        glDisable(GL_BLEND);
+        glEnable(GL_DEPTH_TEST);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glMemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT);
+    }
     check("painted set");
 }
 } // namespace forge

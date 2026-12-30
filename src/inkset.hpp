@@ -10,7 +10,7 @@ namespace forge {
 // the figures stand in front of. `before` holds, with its cover, what stands in front of them.
 class PaintedSet {
     gl::Program sky, card, halo, wash, wet, ring, layer, reach, glow_, sheen, pane, trail, drop;
-    gl::Texture spare, depth, nearDepth, figures[2]; // figures: how close they stand, see ink_near.glsl
+    gl::Texture spare, depth, figures[2]; // figures: how close they stand, see ink_near.glsl
     // The wet floor: the mirrored set and its blurs in half the size, brightness, places of water, rings.
     gl::Texture mirror, mirrorDepth, sharp[2], soft[2], streak, bright[2], pools, rings, noise;
     gl::Texture shine[3]; // light around bodies, in a quarter of the size

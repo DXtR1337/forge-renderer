@@ -57,7 +57,7 @@ struct InkCast {
     V dark{1, 1, 1}, light{1, 1, 1}; // factors where the cover is 0 and 1
 };
 struct InkWash {
-    enum Kind { Dim, Calm, Spot, Beam, Cast, Lamp, Band } kind = Dim;
+    enum Kind { Dim, Calm, Spot, Beam, Cast, Lamp, Band, Pool } kind = Dim;
     V color{1, 1, 1};
     float amount = 0, blur = 0, x = .5f, y = .5f; // blur in pixels at 1080 lines, x and y in frame widths
     V beyond{};                                   // Calm: only where dot(place, beyond) > from
@@ -67,6 +67,9 @@ struct InkWash {
              // Lamp: `end` far away and `color` close to `beyond`, `blur` metres wide
              // Band: factors `color` where dot(place, beyond) > from and `end` elsewhere, `blur` metres of
              // passage, only inside of `box`; paint brighter than `amount` bends towards white everywhere
+             // Pool: factors `end` outside and `color` inside, and `beyond` is added there; `from` names the
+             // shape: 0 a circle on a floor, 1 what falls out of a door, 2 all that is far. `box` has its
+             // numbers.
     std::array<float, 6> box{};
     bool early = false; // before a floor shows the set
     std::shared_ptr<const InkCast> cast;

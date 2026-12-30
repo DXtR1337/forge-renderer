@@ -266,7 +266,7 @@ struct Shapes {
 struct Solid { // a prop: a closed mesh that only moves as a whole
     View<float> p, n;
     View<u32> t;
-    View<std::int16_t> field;
+    View<u8> field;
 };
 
 struct Corner {
@@ -908,9 +908,11 @@ class Record {
         const int version = ob.at("pola").integer("pola", 0, 99);
         const auto fields =
             a.file.get<std::int16_t>(version ? "pole." + std::to_string(version) : "pole", {int(faces)});
+        // Which triangles hide may differ between the tracks, and the list may name none.
         const Json* ends = ob.has("konce") && ob.at("konce").type == Json::Object ? &ob.at("konce") : nullptr;
-        const string& mask = ends ? ends->at(ends->has(o.track) ? o.track : "h").text("konce")
-                                  : ob.at("ukryte").text("ukryte");
+        const string track = ends && ends->has(o.track) ? o.track : "h";
+        const string& mask =
+            ends && ends->has(track) ? ends->at(track).text("konce") : ob.at("ukryte").text("ukryte");
         const auto hidden = shot.get<u8>(mask, {int((faces + 7) / 8)});
         const Place head = place(ob.at("glowa"), "glowa"), back = head.inverse();
         const bool casts = truth(ob, "rzuca", true);
@@ -1241,7 +1243,7 @@ class Record {
             s.n = shot.get<float>(name + ".N", {int(s.p.shape[0]), 3});
             s.t = shot.get<u32>(name + ".T", {-1, 3});
             if (shot.has(name + ".pole"))
-                s.field = shot.get<std::int16_t>(name + ".pole", {int(s.t.shape[0])});
+                s.field = shot.get<u8>(name + ".pole", {int(s.t.shape[0])});
             for (size_t i = 0; i < s.t.count; ++i)
                 if (s.t[i] >= s.p.shape[0])
                     throw runtime_error("A triangle of a prop points past its vertices");
@@ -1258,7 +1260,7 @@ class Record {
         (void)index;
         for (size_t i = 0; i < s.t.shape[0]; ++i) {
             const int f = s.field ? s.field[i] : 0;
-            if (f < 0 || f >= fieldsPerFigure)
+            if (f >= fieldsPerFigure)
                 throw runtime_error("A prop takes at most 64 fields");
             b.face(base + s.t[3 * i], base + s.t[3 * i + 1], base + s.t[3 * i + 2], t.base + f, part);
         }

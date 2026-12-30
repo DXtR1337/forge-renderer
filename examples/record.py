@@ -594,7 +594,7 @@ def write(folder, frames=FRAMES):
     shot.put("lantern.P", "f", (len(prop.points), 3), (x for p in prop.points for x in p))
     shot.put("lantern.N", "f", (len(prop.points), 3), (x for w in weld for x in normals[w]))
     shot.put("lantern.T", "I", (len(prop.faces), 3), (q for f in prop.faces for q in f[0]))
-    shot.put("lantern.pole", "h", (len(prop.faces),), (parts.index(f[1]) for f in prop.faces))
+    shot.put("lantern.pole", "B", (len(prop.faces),), (parts.index(f[1]) for f in prop.faces))
 
     # Light: hers comes from the lantern, the set has the moon behind it.
     def tones(colours, light, shade, deep, shines=()):

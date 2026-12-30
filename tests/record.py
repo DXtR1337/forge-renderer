@@ -204,6 +204,34 @@ class Record(unittest.TestCase):
         self.assertLessEqual(lost(every, some)[0], lighter)
         self.assertGreater(lost(some, none)[0], .5 * lighter, "the long ones stay")
 
+    def test_half_light_and_half_shade_become_one(self):
+        def side(j):  # light from her left, and a border that runs down the middle of the coat
+            for light in j["swiatla"]:
+                light.update(kier=[-.98, -.2, 0], prog=.6)
+        shot = self.variant("side", side)
+        info, numbers = json.loads(shot.read_text("utf-8")), shot.with_suffix(".bin").read_bytes()
+        at = info["spis"]["tony.figure"][0] + 9 * record.NR["plaszcz"]
+        light, shade = numbers[at:at + 3], numbers[at + 3:at + 6]
+
+        def count(patch):
+            seen = self.render(shot, 40, "--ink", f"patch={patch},grain=0,bloom=0,vignette=0,boil=0")
+            pixels = [seen[i:i + 3] for i in range(0, len(seen), 4)]
+            return [sum(max(abs(a - b) for a, b in zip(p, c)) < 4 for p in pixels) for c in (light, shade)]
+        self.assertGreater(min(count(0)), 3000)
+        # Both halves are now smaller than the smallest patch. The light one goes, and shade is all there is:
+        # judged at the same time they would only trade places.
+        lit, shaded = count(100)
+        self.assertLess(lit, 50)
+        self.assertGreater(shaded, 12000)
+
+    def test_a_track_without_a_list_of_its_own_hides_the_usual_triangles(self):
+        for ends in ({}, {"v": "hidden"}, {"h": "hidden"}):
+            with self.subTest(ends=ends):
+                def change(j):
+                    for m in j["chwile"]:
+                        m["ob"][0]["konce"] = ends
+                self.assertEqual(self.render(self.variant(f"ends{''.join(ends)}", change), 40), self.drawn)
+
     def test_what_is_not_known_has_a_name(self):
         def add(j):
             j["prace"].append(dict(faza="napost", op="rainbow.f", param={}))

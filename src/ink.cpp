@@ -998,8 +998,9 @@ void renderInk(World& world, const Options& o, const Submit& submit) {
             glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 5, state.id);
             glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 6, drawing.palette().id);
             tones[2].unit(0);
+            fields.unit(1);
             tones[0].image(0);
-            for (int kind = 0; kind < 3; ++kind) {
+            for (int kind = 0; kind < (ink ? 5 : 3); ++kind) {
                 glUniform1i(1, kind);
                 for (int step = 0; step < 4; ++step) {
                     glUniform1i(0, step);

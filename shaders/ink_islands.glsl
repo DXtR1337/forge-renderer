@@ -9,6 +9,26 @@ layout(std430, binding = 4) buffer Side { uint side[]; };
 layout(std430, binding = 6) readonly buffer Inks { Ink ink[]; };
 layout(location = 0) uniform int step_; // 0 runs, 1 join, 2 count, 3 apply, 4 write
 layout(location = 1) uniform int kind;  // 0 the whole field, 1 light, 2 deep shade
+#ifdef PAINTED
+// A record takes away the light patches first. Where they were, shade has grown, and only then its patches
+// are measured: a lock of hair that is half light and half shade becomes one of them, and does not swap.
+// Kinds 3 and 4 are that second look at 1 and 2.
+layout(binding = 1) uniform usampler2D fields; // of the four samples of a pixel
+#define EDGE (kind > 2 ? kind - 2 : kind)
+#else
+#define EDGE kind
+#endif
+// The field a pixel connects, 0 for none. In a record a pixel that two fields share connects neither:
+// a chin and the neck behind a strap would touch at its tip and count as one patch.
+uint fieldOf(ivec2 p, uint name) {
+    uint field = leadOf(name);
+#ifdef PAINTED
+    uvec4 f = texelFetch(fields, p, 0) & 32767u;
+    if (int(leadOf(f.x) == field) + int(leadOf(f.y) == field) + int(leadOf(f.z) == field) + int(leadOf(f.w) == field) < 3)
+        return 0u;
+#endif
+    return field;
+}
 
 void main() {
     int i = int(gl_GlobalInvocationID.y * gl_NumWorkGroups.x * gl_WorkGroupSize.x + gl_GlobalInvocationID.x);
@@ -22,20 +42,27 @@ void main() {
             int at = i * w + x;
             uvec2 v = texelFetch(source, ivec2(x, i), 0).rg;
             uint field = leadOf(v.y & 65535u), mark = field * 2u;
+#ifdef PAINTED
+            mark |= uint(fieldOf(ivec2(x, i), v.y & 65535u) == 0u) << 31;
+#endif
             float s = unpackSnorm2x16(v.x).x;
-            if (kind == 1)
+            if (EDGE == 1)
                 mark |= uint(s > ink[field].shade.w);
-            if (kind == 2)
+            if (EDGE == 2)
                 mark |= uint(s > ink[field].deep.w);
+#ifdef PAINTED
+            if (kind > 2 && (side[at] & (4u << EDGE)) != 0u)
+                mark &= ~1u;
+#endif
             if (x == 0 || mark != before) {
                 run = at;
                 parent[at] = at;
                 count[at] = 0;
             }
             start[at] = run;
-            // Bits: 1 light, 2 open, 8 and 16 the patches of each that change sides. The first pass clears
-            // them all, the later ones leave the decisions of the pass before alone.
-            side[at] = kind == 0 ? 0u : kind == 1 ? (side[at] & ~1u) | (mark & 1u) : (side[at] & ~2u) | ((mark & 1u) << 1);
+            // Bits: 1 light, 2 open, 8 and 16 the patches of each that change sides, 64 and 128 those of the
+            // second look. The first pass clears them all, the later ones leave earlier decisions alone.
+            side[at] = kind == 0 ? 0u : EDGE == 1 ? (side[at] & ~1u) | (mark & 1u) : (side[at] & ~2u) | ((mark & 1u) << 1);
             before = mark;
         }
         return;
@@ -48,8 +75,9 @@ void main() {
         int up = i - w;
         if (up < 0 || (i != a && up != start[up]))
             return;
-        uint f = leadOf(texelFetch(source, p, 0).g & 65535u), g = leadOf(texelFetch(source, p - ivec2(0, 1), 0).g & 65535u);
-        uint bit = kind == 0 ? 0u : uint(kind);
+        uint f = fieldOf(p, texelFetch(source, p, 0).g & 65535u),
+             g = fieldOf(p - ivec2(0, 1), texelFetch(source, p - ivec2(0, 1), 0).g & 65535u);
+        uint bit = uint(EDGE);
         if (f == g && f != 0u && (side[i] & bit) == (side[up] & bit))
             join(a, start[up]);
     } else if (step_ == 2) {
@@ -78,17 +106,29 @@ void main() {
 #else
         float edge = mapSpan.w * unpackHalf2x16(v.y >> 16).x, least = edge * edge;
 #endif
-        if (field != 0u && least > 0. && float(area) < max(20. * size.w * size.w, least) && 5 * whole[i] >= 7 * area)
+        if (fieldOf(p, field) != 0u && least > 0. && float(area) < max(20. * size.w * size.w, least) && 5 * whole[i] >= 7 * area)
+#ifdef PAINTED
+            if (((side[i] & uint(EDGE)) != 0u) != (kind > 2)) // light patches, then those of shade
+                side[i] |= (kind > 2 ? 32u : 4u) << EDGE;
+#else
             side[i] |= 4u << kind; // decided now, applied when nobody reads the old side any more
+#endif
     } else {
         uvec2 v = texelFetch(source, p, 0).rg;
         uint field = leadOf(v.y & 65535u), bits = side[i];
         vec2 s = vec2(unpackSnorm2x16(v.x).x);
         s = vec2(toneSign(s.x, ink[field].shade.w), toneSign(s.y, ink[field].deep.w));
+#ifdef PAINTED
+        if ((bits & 72u) != 0u)
+            s.x = (bits & 64u) != 0u ? .42 : -.42;
+        if ((bits & 144u) != 0u)
+            s.y = (bits & 128u) != 0u ? .42 : -.42;
+#else
         if ((bits & 8u) != 0u)
             s.x = (bits & 1u) != 0u ? -.42 : .42;
         if ((bits & 16u) != 0u)
             s.y = (bits & 2u) != 0u ? -.42 : .42;
+#endif
         imageStore(dest, p, uvec4(packSnorm2x16(s), v.y, 0u, 0u));
     }
 }

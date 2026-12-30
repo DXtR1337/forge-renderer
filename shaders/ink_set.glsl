@@ -62,11 +62,11 @@ void main() {
     vec2 middle = vec2(dot(d, right.xyz), -dot(d, up.xyz)) / max(z, 1e-3) * eye.w;
     float radius = lamp.w / max(z, 1e-3) * eye.w;
     // The part of a small disc around the lamp that no card hides.
-    float seen_ = 0.;
+    float seen_ = 0., slack = max(.05, .025 * z);
     vec2 share = vec2(textureSize(depth, 0)) / size.xy;
     for (int i = 0; i < 25; ++i) {
         vec2 p = middle + (vec2(i % 5, i / 5) - 2.) * .06 * radius + .5 * size.xy;
-        seen_ += float(texelFetch(depth, clamp(ivec2(p * share), ivec2(0), textureSize(depth, 0) - 1), 0).r <= size.z / max(z - .05, .02));
+        seen_ += float(texelFetch(depth, clamp(ivec2(p * share), ivec2(0), textureSize(depth, 0) - 1), 0).r <= size.z / max(z - slack, .02));
     }
     open = tint.w * seen_ / 25.;
     at = (vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2. - 1.) * 1.6;
@@ -95,7 +95,7 @@ layout(location = 7) uniform int mode; // 1 before the figures, 2 depth alone, 4
 layout(location = 8) uniform vec4 fog; // colour, share per metre
 layout(location = 9) uniform float fogFrom;
 layout(binding = 0) uniform sampler2D picture;
-layout(binding = 1) uniform sampler2D seen;
+layout(binding = 1) uniform sampler2D near; // see ink_near.glsl
 #ifdef VERTEX_PASS
 layout(location = 0) out vec2 card;
 layout(location = 1) out float away;
@@ -127,12 +127,7 @@ void main() {
         discard;
     // The nearest figure in this pixel decides whether the card belongs before or behind it. It may sink a
     // little: a saucer lies on a floor that is flat only in the painting.
-    float figure = 0.;
-    ivec2 p = 2 * ivec2(gl_FragCoord.xy);
-    for (int i = 0; i < 4 && mode < 4; ++i) {
-        vec2 s = texelFetch(seen, p + ivec2(i & 1, i >> 1), 0).rg;
-        figure = max(figure, s.x > 0. ? s.y : 0.);
-    }
+    float figure = mode < 4 ? texelFetch(near, ivec2(gl_FragCoord.xy), 0).r : 0.;
     bool front = figure > 0. && 1. / (away + .03) > figure;
     if (front != ((mode & 1) == 1))
         discard;

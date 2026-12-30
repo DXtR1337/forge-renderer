@@ -49,6 +49,11 @@ using GLsync = struct SyncHandle*;
 #define GL_FRAGMENT_SHADER 0x8B30
 #define GL_FRAMEBUFFER 0x8D40
 #define GL_COLOR_ATTACHMENT0 0x8CE0
+#define GL_RGBA16_SNORM 0x8F9B
+#define GL_RG8 0x822B
+#ifndef GL_ALWAYS
+#define GL_ALWAYS 0x0207
+#endif
 #define GL_DEPTH_ATTACHMENT 0x8D00
 #define GL_FRAMEBUFFER_COMPLETE 0x8CD5
 #define GL_DEPTH_COMPONENT32F 0x8CAC
@@ -151,6 +156,7 @@ using GLsync = struct SyncHandle*;
     X(void, FramebufferTextureLayer, GLenum, GLenum, GLuint, GLint, GLint)                                    \
     X(GLenum, CheckFramebufferStatus, GLenum)                                                                \
     X(void, DeleteFramebuffers, GLsizei, const GLuint*)                                                      \
+    X(void, DrawBuffers, GLsizei, const GLenum*)                                                             \
     X(void, Viewport, GLint, GLint, GLsizei, GLsizei)                                                        \
     X(void, ClearBufferfv, GLenum, GLint, const float*)                                                      \
     X(void, ClipControl, GLenum, GLenum)                                                                     \

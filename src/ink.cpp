@@ -1090,7 +1090,7 @@ void renderInk(World& world, const Options& o, const Submit& submit) {
                 painter->set.blurred(part, drawn, film->layers[part].blur * unitLine);
             for (size_t i = 0; !cutout && i < layers; ++i)
                 if (const auto& l = film->layers[i]; l.front)
-                    painter->set.over(drawn, l.pose ? painter->set.kept(i) : painter->set.texture(l.picture));
+                    painter->set.over(drawn, l.pose ? painter->set.kept(i) : painter->set.texture(l.picture), l.veil ? &painter->set.texture(l.veil) : nullptr);
         } else
             for (int i = 1; i < 6; ++i)
                 times.stamp(i);

@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+#include "drawing.hpp"
+#include "gl.hpp"
+#include <map>
+
+namespace forge {
+// Bodies of a painted set and the light of its lamps. Works on the pictures of PaintedSet: colour and depth.
+class SetBodies {
+    gl::Program body, edge, spread, front, light;
+    gl::Texture depth, paint, shape, pen, marks, strokes, cards, noise;
+    gl::Buffer lamps;
+    unsigned target = 0;
+    int w = 0, h = 0;
+    struct Kept {
+        InkShapePtr shape;
+        std::unique_ptr<gl::Buffer> triangles;
+        unsigned used = 0;
+    };
+    std::map<const InkShape*, Kept> kept;
+    unsigned drawn = 0;
+    void make();
+    const Kept& triangles(const InkShapePtr& p);
+
+  public:
+    void compile(const std::filesystem::path& shaders);
+    void size(int width, int height) {
+        w = width;
+        h = height;
+    }
+    void begin(const InkPose& pose);
+    // Bodies on the doubled map, unless a card hides them, and where their strokes run.
+    void trace(const InkBodies& bodies, const Stage& stage, const gl::Texture& far_);
+    // One layer of the set: its cards in the light of the lamps and the bodies traced last. `color` and `far_`
+    // are attached to `frame`, `spare` takes a copy of the colour.
+    void draw(const InkPose& pose, const InkBodies* bodies, unsigned frame, const gl::Texture& color,
+              const gl::Texture& far_, const gl::Texture& spare);
+    // The part of the set before the figures. 0 marks it after the bodies were drawn, 1 colours it in the end.
+    void before(int kind, const gl::Texture& picture, const gl::Texture& behind, const gl::Texture& far_,
+                const gl::Texture& seen, const gl::Texture& figures);
+    ~SetBodies() {
+        if (target)
+            gl::glDeleteFramebuffers(1, &target);
+    }
+};
+} // namespace forge

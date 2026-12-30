@@ -2,14 +2,15 @@
 #pragma once
 #include "drawing.hpp"
 #include "gl.hpp"
+#include "inkbody.hpp"
 #include <unordered_map>
 
 namespace forge {
 // Paints the set of a recorded drawing into two pictures of the size of the frame. `behind` is everything
 // the figures stand in front of. `before` holds, with its cover, what stands in front of them.
 class PaintedSet {
-    gl::Program sky, card, halo, wash, wet, ring, layer;
-    gl::Texture spare, depth, nearDepth;
+    gl::Program sky, card, halo, wash, wet, ring, layer, reach;
+    gl::Texture spare, depth, nearDepth, figures[2]; // figures: how close they stand, see ink_near.glsl
     // The wet floor: the mirrored set and its blurs in half the size, brightness, places of water, rings.
     gl::Texture mirror, mirrorDepth, sharp[2], soft[2], streak, bright[2], pools, rings, noise;
     unsigned targets[6]{};
@@ -21,6 +22,7 @@ class PaintedSet {
         unsigned used = 0;
     };
     std::unordered_map<const Picture*, Hung> pictures;
+    SetBodies bodies;
     unsigned drawn = 0;
     void blur(float sigma);
     void swap();
@@ -34,7 +36,7 @@ class PaintedSet {
     void make(int width, int height);
     // Layers are kept by their number. blurred() takes a picture out of `drawn`, over() lays one on `target`.
     void blurred(size_t number, const gl::Texture& drawn, float sigma);
-    void over(gl::Texture& target, const gl::Texture& sheet);
+    void over(gl::Texture& target, const gl::Texture& sheet, const gl::Texture* veil = nullptr);
     const gl::Texture& kept(size_t number) const { return *soft_.at(number); }
     const gl::Texture& texture(const PicturePtr& p);
     void draw(const InkPose& pose, const Stage& stage, const gl::Texture& seen, float unit);

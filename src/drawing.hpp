@@ -33,15 +33,51 @@ struct InkCard {
 struct InkHalo {
     V at{}, color{};
     float radius = 1, strength = 0;
+    bool late = false; // over the light of the room, see InkRoom
 };
 // A change of the finished set, before the figures stand in front of it.
 struct InkWash {
-    enum Kind { Dim, Calm, Spot } kind = Dim;
+    enum Kind { Dim, Calm, Spot, Beam } kind = Dim;
     V color{1, 1, 1};
     float amount = 0, blur = 0, x = .5f, y = .5f; // blur in pixels at 1080 lines, x and y in frame widths
     V beyond{};                                   // Calm: only where dot(place, beyond) > from
                                                   // Spot: its middle, and `blur` is a radius in metres
     float from = -1;
+    V end{}; // Beam: light in the air from `beyond` to here, x and y are its radii in metres
+};
+// A body of the set. Fourteen numbers of four bytes for each triangle: three places, three normals folded into
+// an octahedron, the paint with 255 as alpha when it shines by itself, and two halves: the weight of its
+// strokes and the grain of the brush.
+struct InkShape {
+    std::vector<u32> triangles;
+    V low{}, high{};
+};
+using InkShapePtr = std::shared_ptr<const InkShape>;
+struct InkBody {
+    InkShapePtr shape;
+    std::array<Row, 3> rows{}; // place = dot(xyz, rest) + w
+    V tint{1, 1, 1};
+};
+struct InkBodies {
+    std::vector<InkBody> list;
+    V pen{};
+    float line = .013f, grain = 1; // width of a stroke in metres
+    float ghost = 0;               // above 0: the set shows through, and no lamp reaches them
+    V mist{};
+    float mistReach = 0, mistFrom = 0; // metres until it is thick, 0 for clear air, and metres without it
+};
+// Lamps that light the set itself, cards and bodies. Without `lit` they only give the bodies their tones.
+struct InkRoom {
+    // Place, reach; colour, strength; direction of a cone, cosine of its rim; cosine where the cone is full (0
+    // for no cone), then a box that the light does not leave: x, x, y, y, z, z, and 1 when there is one.
+    std::vector<std::array<float, 20>> lamps;
+    V ambient{};
+    bool lit = false, walled = false;
+    std::array<float, 6> walls{}; // what lies outside keeps its own light
+    float shoulder = .72f;        // from this brightness on paint bends towards white
+    float shineFrom = 0, shineAbove = 0; // cards brighter than this and higher than that shine by themselves
+    V mist{};
+    float mistReach = 0, mistFrom = 0;
 };
 // A stroke that is part of a body, such as the fold of a knuckle. Widths are pixels at 1080 lines.
 struct InkPen {
@@ -95,7 +131,8 @@ struct Pose;
 struct InkLayer {
     std::shared_ptr<const Pose> pose;
     PicturePtr picture;
-    float blur = 0; // pixels at 1080 lines
+    PicturePtr veil; // what is left of everything below, for each colour. Without it, the cover of the picture
+    float blur = 0;  // pixels at 1080 lines
     bool front = true;
 };
 
@@ -118,6 +155,8 @@ struct InkPose {
     float moonRadius = 0, moonPhase = .5f;
     std::vector<InkCard> cards; // from the first painted to the last
     std::vector<InkHalo> halos;
+    std::vector<InkBodies> bodies;
+    InkRoom room;
     std::vector<InkWash> washes;
     InkWet wet; // before the washes
     std::vector<InkLayer> layers; // from the farthest to the closest

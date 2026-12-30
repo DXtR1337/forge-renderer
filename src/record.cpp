@@ -423,6 +423,7 @@ struct Gallery {
     std::mutex mu;
     std::map<string, std::shared_ptr<Actor>> actors;
     std::map<string, std::shared_ptr<Slot>> slots;
+    std::map<string, InkShapePtr> shapes; // of the bodies of a set
     std::set<string> told; // notes that were already given
     std::uint64_t clock = 0;
     size_t limit = size_t(1536) << 20;
@@ -467,6 +468,7 @@ class Record {
     std::map<string, std::shared_ptr<Shapes>> shapes;
     std::map<string, Solid> solids;
     std::map<string, PicturePtr> pictures; // cards and faces
+    std::map<string, InkShapePtr> bodies;  // of the set, unless the whole film keeps them
     std::map<string, int> firstMaterial;   // of a thing that keeps its name through the shot
     std::map<int, const Json*> firstSeen;  // that thing where it first appears, by its first material
     int materialCount = 0;
@@ -1936,6 +1938,8 @@ class Record {
     }
     static bool known(const Json& work) {
         const string op = work.at("op").text("op");
+        if (op == "bryly" || op == "swiatla" || op == "lampa" || op == "snop_w" || op == "nakladka")
+            return true;
         // The second name only keeps the depth for the cards of the first one.
         return isLate(work) || op == "_przed_wiele.<lambda>" || op == "_przed.<lambda>" || op == "naklej.<lambda>" ||
                (op == "plama_za" && work.at("param").at("gdzie").type == Json::Null) || isSheet(work);
@@ -2035,6 +2039,91 @@ class Record {
     }
 
   private:
+  public:
+    static InkShapePtr shapeFrom(const Blob& from, const string& name) {
+        const auto t = from.get<u32>(name, {-1, 14});
+        auto s = std::make_shared<InkShape>();
+        s->triangles.assign(t.data, t.data + t.count);
+        s->low = {1e30f, 1e30f, 1e30f};
+        s->high = {-1e30f, -1e30f, -1e30f};
+        for (size_t i = 0; i < t.count; i += 14)
+            for (size_t c = 0; c < 3; ++c) {
+                V p;
+                std::memcpy(&p, &s->triangles[i + 3 * c], 12);
+                s->low = {std::min(s->low.x, p.x), std::min(s->low.y, p.y), std::min(s->low.z, p.z)};
+                s->high = {std::max(s->high.x, p.x), std::max(s->high.y, p.y), std::max(s->high.z, p.z)};
+            }
+        return s;
+    }
+
+  private:
+    InkShapePtr shapeOf(const string& name) {
+        auto& s = bodies[name];
+        if (!s && gallery) {
+            std::lock_guard<std::mutex> lock(gallery->mu);
+            if (const auto i = gallery->shapes.find(name); i != gallery->shapes.end())
+                s = i->second;
+        }
+        if (!s)
+            s = shapeFrom(shot, name);
+        return s;
+    }
+    void lampsOf(const Json& p, InkRoom& room) const {
+        const auto table = shot.get<float>(p.at("lampy").text("lampy"), {-1, 20});
+        room.lamps.resize(table.count / 20);
+        if (table.count)
+            std::memcpy(room.lamps.data(), table.data, table.count * sizeof(float));
+    }
+    void bodiesOf(const Json& p, InkPose& ink) {
+        const auto& names = list(p.at("siatki"), "siatki");
+        const auto table = shot.get<float>(p.at("M").text("M"), {int(names.size()), 16});
+        InkBodies b;
+        for (size_t i = 0; i < names.size(); ++i) {
+            InkBody q;
+            q.shape = shapeOf(names[i].text("siatki"));
+            const float* m = table.data + 16 * i;
+            for (size_t r = 0; r < 3; ++r)
+                q.rows[r] = {{m[4 * r], m[4 * r + 1], m[4 * r + 2]}, m[4 * r + 3]};
+            q.tint = {m[12], m[13], m[14]};
+            b.list.push_back(std::move(q));
+        }
+        b.pen = vec(p.at("kreska"), "kreska");
+        b.line = real(p, "gr");
+        b.grain = real(p, "ziarno");
+        b.ghost = real(p, "duch", 0);
+        if (p.has("mgla") && p.at("mgla").type == Json::List) {
+            const auto& m = list(p.at("mgla"), "mgla", 5);
+            b.mistReach = float(number(m[0], "mgla"));
+            b.mistFrom = float(number(m[1], "mgla"));
+            b.mist = {float(number(m[2], "mgla")), float(number(m[3], "mgla")), float(number(m[4], "mgla"))};
+        }
+        if (ink.room.lamps.empty())
+            lampsOf(p, ink.room);
+        // The bodies of one frame are one drawing, except for the ghosts.
+        for (auto& known : ink.bodies)
+            if (b.ghost <= 0 && known.ghost <= 0) {
+                known.list.insert(known.list.end(), b.list.begin(), b.list.end());
+                return;
+            }
+        ink.bodies.push_back(std::move(b));
+    }
+    void lightOf(const Json& p, InkRoom& room) {
+        lampsOf(p, room);
+        room.lit = true;
+        room.ambient = vec(p.at("otoczenie"), "otoczenie");
+        room.shoulder = real(p, "ramie");
+        if (p.has("wnetrze") && p.at("wnetrze").type == Json::List) {
+            room.walled = true;
+            for (size_t i = 0; i < 6; ++i)
+                room.walls[i] = float(number(list(p.at("wnetrze"), "wnetrze", 6)[i], "wnetrze"));
+        }
+        if (p.has("mgla") && p.at("mgla").type == Json::List) {
+            const auto& m = list(p.at("mgla"), "mgla", 5);
+            room.mist = {float(number(m[0], "mgla")), float(number(m[1], "mgla")), float(number(m[2], "mgla"))};
+            room.mistReach = float(number(m[3], "mgla"));
+            room.mistFrom = float(number(m[4], "mgla"));
+        }
+    }
     void paintAir(int k, InkPose& ink) {
         const Site s = site(k);
         if (const Json* j = s.sky()) {
@@ -2087,6 +2176,37 @@ class Record {
                 w.amount = real(p, "ile");
                 w.color = color(p.at("barwa"), "barwa");
                 ink.washes.push_back(w);
+            } else if (op == "bryly" && o.drawn) {
+                bodiesOf(j.at("param"), ink);
+            } else if (op == "swiatla" && o.drawn) {
+                lightOf(j.at("param"), ink.room);
+            } else if (op == "lampa" && o.drawn) {
+                const Json& p = j.at("param");
+                ink.halos.push_back({vec(p.at("P"), "P"), vec(p.at("barwa"), "barwa"), real(p, "r"), real(p, "ile"), true});
+            } else if (op == "snop_w" && o.drawn) {
+                const Json& p = j.at("param");
+                InkWash w;
+                w.kind = InkWash::Beam;
+                w.beyond = vec(p.at("A"), "A");
+                w.end = vec(p.at("B"), "B");
+                w.color = vec(p.at("barwa"), "barwa");
+                w.amount = real(p, "ile");
+                w.x = float(number(list(p.at("r"), "r", 2)[0], "r"));
+                w.y = float(number(list(p.at("r"), "r", 2)[1], "r"));
+                ink.washes.push_back(w);
+            } else if (op == "nakladka" && o.drawn) { // what somebody painted over the finished frame
+                InkLayer l;
+                auto sheet = [&](const char* key) {
+                    const auto t = shot.get<u8>(j.at("param").at(key).text(key), {-1, -1, 4});
+                    auto p = std::make_shared<Picture>();
+                    p->height = int(t.shape[0]);
+                    p->width = int(t.shape[1]);
+                    p->rgba.assign(t.data, t.data + t.count);
+                    return p;
+                };
+                l.picture = sheet("dodaj");
+                l.veil = sheet("mnoz");
+                ink.layers.push_back(l);
             } else if (isSheet(j) && o.drawn) {
                 const string name = j.at("param").at("obraz").text("obraz");
                 InkLayer l;
@@ -2636,6 +2756,14 @@ class Reel {
                     gallery->actors[name] = std::move(a);
                     continue;
                 }
+                if (p->blob.info.has("bryly")) // the bodies of a set come once for the whole film
+                    for (const auto& n : list(p->blob.info.at("bryly"), "bryly")) {
+                        const string name = n.text("bryly");
+                        std::lock_guard<std::mutex> lock(gallery->mu);
+                        auto& s = gallery->shapes[name];
+                        if (!s)
+                            s = Record::shapeFrom(p->blob, name);
+                    }
                 p->frames.resize(
                     list(p->blob.info.at("tory").at(o.track).at("chwila"), "chwila", 1).size());
                 std::unique_lock<std::mutex> lock(mu);
@@ -2708,7 +2836,7 @@ class Reel {
             drawing->stage = pose.stage;
             drawing->moving = std::move(part.build.mesh);
             drawing->ink = part.ink;
-            layers.push_back({drawing, nullptr, s.first, s.second});
+            layers.push_back({drawing, nullptr, nullptr, s.first, s.second});
         }
         m.ink->layers.insert(m.ink->layers.begin(), layers.begin(), layers.end());
         pose.ink = m.ink;

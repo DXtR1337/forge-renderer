@@ -936,14 +936,17 @@ class Record {
         }
         auto round = [&](V rest, V n) {
             const V e = rest - middle;
-            const float share = egg * smooth(0, .05f, rest.z - chin);
+            float share = (o.drawn ? egg : 1) * smooth(0, .05f, rest.z - chin);
             if (share <= 0)
                 return n;
-            const V r = blend(
-                n,
-                head.normal(unit(V{e.x / square_(radii.x), e.y / square_(radii.y), e.z / square_(radii.z)} +
-                                 V{0, -1e-9f, 0})),
-                share);
+            const V even = head.normal(unit(
+                V{e.x / square_(radii.x), e.y / square_(radii.y), e.z / square_(radii.z)} + V{0, -1e-9f, 0}));
+            // Traced light keeps the shape of a nose. Only what is turned inwards, like the inner side of
+            // lips that are pressed together, takes the light of the egg, and only at the front: by the ears
+            // such a side belongs in the shade.
+            if (!o.drawn)
+                share *= (1 - smooth(.1f, .5f, dot(n, even))) * smooth(0, .3f, -e.y / radii.y);
+            const V r = blend(n, even, share);
             const float l = length(r);
             return l > 1e-6f ? r / l : n;
         };
@@ -1018,8 +1021,7 @@ class Record {
             c.m.rest = {a.rest[3 * i], a.rest[3 * i + 1], a.rest[3 * i + 2]};
             c.v = {at[w], normals[w], a.uv[2 * i], a.uv[2 * i + 1]};
             if (onFace) {
-                if (o.drawn)
-                    c.v.n = round(c.m.rest, c.v.n);
+                c.v.n = round(c.m.rest, c.v.n);
                 c.m.over = wrapped ? wrap(around, back(c.v.p)) : 0;
             }
             return c;
@@ -1036,13 +1038,18 @@ class Record {
             const int f = fields[i], layer = f < 0 ? -f - 1 : -1;
             if (f >= fieldsPerFigure || layer >= int(a.layers.size()))
                 throw runtime_error("A triangle of an actor has no field");
-            const int material = t.base + (f < 0 ? fieldsPerFigure + layer : f);
             const int part = !casts      ? 15
                              : a.hand[i] ? std::min<int>(a.hand[i], 14)
                              : onFace    ? 16 + index % 239
                                          : 0;
             const Corner corners[3] = {corner(v[0], onFace), corner(v[1], onFace), corner(v[2], onFace)};
             const int own = layer < 0 ? f : painted(layer, corners);
+            // Folds of a face can show a side that no camera of the film saw, deep inside the egg. A table
+            // that calls it cloth is wrong.
+            const V deepIn = (corners[0].m.rest + corners[1].m.rest + corners[2].m.rest) / 3 - middle;
+            const bool inside = !o.drawn && wrapped && onFace && skin >= 0 && a.group[size_t(own)] == cloth &&
+                                length(V{deepIn.x / radii.x, deepIn.y / radii.y, deepIn.z / radii.z}) < .75f;
+            const int material = t.base + (inside ? skin : f < 0 ? fieldsPerFigure + layer : f);
             auto put = [&](const Corner* c, bool shared) {
                 const V centre = (c[0].m.rest + c[1].m.rest + c[2].m.rest) / 3;
                 const bool nearNeck =

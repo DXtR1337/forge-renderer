@@ -139,6 +139,33 @@ class Record(unittest.TestCase):
         both = sum((x - ma) * (y - mb) for x, y in zip(a, b))
         self.assertGreater(both / (sum((x - ma) ** 2 for x in a) * sum((y - mb) ** 2 for y in b)) ** .5, .75)
 
+    def test_the_inner_side_of_lips_stays_lit(self):
+        # Pressed lips show the side that lay on the teeth. Its normals point along the face, here to the top, and
+        # the light must not follow them: the patch was five times darker than the skin around it.
+        shot = self.variant("lips", lambda j: None)
+        actors = shot.parents[1] / "aktorzy"
+        table = json.loads((actors / "lamplighter.json").read_text("utf-8"))["spis"]
+        numbers = (actors / "lamplighter.bin").read_bytes()
+        shapes = json.loads((actors / "lamplighter-example.baza.json").read_text("utf-8"))["spis"]
+        normals = actors / "lamplighter-example.baza.bin"
+        changed, turned = bytearray(normals.read_bytes()), set()
+        for i in range(table["spoczynek"][2][0]):
+            x, y, z = record.struct.unpack_from("<3f", numbers, table["spoczynek"][0] + 12 * i)
+            if abs(x) < .06 and y < -.10 and 1.12 < z < 1.20:
+                turned.add(record.struct.unpack_from("<I", numbers, table["spaw"][0] + 4 * i)[0])
+        self.assertGreater(len(turned), 8)
+        for w in turned:
+            record.struct.pack_into("<3f", changed, shapes["normalne_srednia"][0] + 16 * w, 0, 0, 1)
+        normals.write_bytes(changed)
+        x, y = (int(v * s) for v, s in zip(self.project((0, -.155, 1.16)), (W, H)))
+
+        def light(source):
+            seen = self.render(source, 40, "--spp", 64, path="packed")
+            return sum(seen[4 * ((y + j) * W + x + i) + 1] for j in range(-5, 6) for i in range(-6, 7)) / 143
+        plain = light(self.shot)
+        self.assertGreater(plain, 40)
+        self.assertLess(abs(light(shot) - plain), .1 * plain)
+
     def test_paint_that_came_later(self):
         # A file next to the shot adds what the camera saw in frame 41 to a drawing that frame 40 shares.
         def bend(j):

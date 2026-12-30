@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <fstream>
 #include <cstdlib>
+#include <mutex>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -10,6 +11,7 @@
 #else
 #include <cerrno>
 #include <csignal>
+#include <fcntl.h>
 #include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -90,6 +92,10 @@ struct Encoder::Impl {
     bool running = false;
     // With `listen` the output of the child comes back through receive().
     explicit Impl(const std::vector<string>& args, bool listen = false) {
+        // Children that start at the same time must not get the pipes of each other: a pipe ends only when
+        // nobody holds it any more, and two decoders would wait for each other for ever.
+        static std::mutex one;
+        const std::lock_guard<std::mutex> lock(one);
 #ifdef _WIN32
         auto exe = ffmpeg();
         auto command = quote(exe.wstring());
@@ -134,6 +140,9 @@ struct Encoder::Impl {
             ::close(ends[1]);
             throw runtime_error("Cannot initialize the FFmpeg pipe");
         }
+        for (int end : {ends[1], back[0]})
+            if (end >= 0)
+                fcntl(end, F_SETFD, FD_CLOEXEC);
         posix_spawn_file_actions_t actions;
         int ec = posix_spawn_file_actions_init(&actions);
         if (!ec) {

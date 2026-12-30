@@ -20,10 +20,17 @@ class PaintedSet {
         PicturePtr picture; // held, so that no other picture can take its address
         std::unique_ptr<gl::Texture> texture;
         unsigned used = 0;
+        bool passing = false; // each frame brings another one
     };
     std::unordered_map<const Picture*, Hung> pictures;
     SetBodies bodies;
     unsigned drawn = 0;
+    gl::Texture sheet[2]; // what an InkSheet adds, and what it leaves
+    std::vector<std::array<std::uint16_t, 2>> laid;
+    void lay(const InkSheet& s);
+    const gl::Texture& texture(const PicturePtr& p, bool passing = false);
+    void makeWet();
+    void attach(int first, int last);
     void blur(float sigma);
     void swap();
     void soak(const InkPose& pose, const Stage& stage, float unit);
@@ -36,9 +43,7 @@ class PaintedSet {
     void make(int width, int height);
     // Layers are kept by their number. blurred() takes a picture out of `drawn`, over() lays one on `target`.
     void blurred(size_t number, const gl::Texture& drawn, float sigma);
-    void over(gl::Texture& target, const gl::Texture& sheet, const gl::Texture* veil = nullptr);
-    const gl::Texture& kept(size_t number) const { return *soft_.at(number); }
-    const gl::Texture& texture(const PicturePtr& p);
+    void over(gl::Texture& target, const InkLayer& l, size_t number);
     void draw(const InkPose& pose, const Stage& stage, const gl::Texture& seen, float unit);
     ~PaintedSet();
 };

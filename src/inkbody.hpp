@@ -7,7 +7,7 @@
 namespace forge {
 // Bodies of a painted set and the light of its lamps. Works on the pictures of PaintedSet: colour and depth.
 class SetBodies {
-    gl::Program body, edge, spread, front, light;
+    gl::Program body, edge, spread, front, shade, light;
     gl::Texture depth, paint, shape, pen, marks, strokes, cards, noise;
     gl::Buffer lamps;
     unsigned target = 0;
@@ -19,6 +19,7 @@ class SetBodies {
     };
     std::map<const InkShape*, Kept> kept;
     unsigned drawn = 0;
+    bool traced = false; // bodies stand in this frame
     void make();
     const Kept& triangles(const InkShapePtr& p);
 

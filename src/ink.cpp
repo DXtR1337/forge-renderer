@@ -608,9 +608,6 @@ struct Painter {
         }
         const int count = std::max<int>(1, int(ink.maps.size()));
         if (most > side || count > layers) {
-            if (maps.id)
-                glDeleteTextures(1, &maps.id);
-            maps.id = 0;
             side = most;
             layers = count;
             maps.make(1, side, side, GL_RGBA8UI, layers);
@@ -1090,7 +1087,7 @@ void renderInk(World& world, const Options& o, const Submit& submit) {
                 painter->set.blurred(part, drawn, film->layers[part].blur * unitLine);
             for (size_t i = 0; !cutout && i < layers; ++i)
                 if (const auto& l = film->layers[i]; l.front)
-                    painter->set.over(drawn, l.pose ? painter->set.kept(i) : painter->set.texture(l.picture), l.veil ? &painter->set.texture(l.veil) : nullptr);
+                    painter->set.over(drawn, l, i);
         } else
             for (int i = 1; i < 6; ++i)
                 times.stamp(i);

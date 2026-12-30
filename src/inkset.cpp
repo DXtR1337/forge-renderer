@@ -38,6 +38,11 @@ void PaintedSet::make(int width, int height) {
         t->make(15, w, h, GL_R32F);
     for (Texture* t : {&depth, &nearDepth})
         t->make(15, w, h, GL_DEPTH_COMPONENT32F);
+    glGenFramebuffers(6, targets);
+    attach(0, 3);
+}
+// Half the size, and only for a film with water in it.
+void PaintedSet::makeWet() {
     const int w2 = (w + 1) / 2, h2 = (h + 1) / 2;
     for (Texture* t : {&mirror, &sharp[0], &sharp[1], &soft[0], &soft[1], &streak})
         t->make(15, w2, h2, GL_RGBA16F);
@@ -46,11 +51,13 @@ void PaintedSet::make(int width, int height) {
     mirrorDepth.make(15, w2, h2, GL_DEPTH_COMPONENT32F);
     pools.make(15, w, h, GL_R16F);
     rings.make(15, w, h, GL_R16F);
-    glGenFramebuffers(6, targets);
+    attach(3, 6);
+}
+void PaintedSet::attach(int first, int last) {
     const std::pair<const Texture*, const Texture*> parts[]{
         {&behind, &depth}, {&before, &nearDepth}, {&behind, nullptr}, // that one may read the depth
         {&mirror, &mirrorDepth}, {&mirror, nullptr}, {&rings, nullptr}};
-    for (int i = 0; i < 6; ++i) {
+    for (int i = first; i < last; ++i) {
         glBindFramebuffer(GL_FRAMEBUFFER, targets[i]);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, parts[i].first->id, 0);
         if (parts[i].second)
@@ -65,11 +72,12 @@ PaintedSet::~PaintedSet() {
     if (targets[0])
         glDeleteFramebuffers(6, targets);
 }
-const Texture& PaintedSet::texture(const PicturePtr& from) {
+const Texture& PaintedSet::texture(const PicturePtr& from, bool passing) {
     const Picture& p = *from;
     auto& hung = pictures[&p];
     auto& t = hung.texture;
     hung.used = drawn;
+    hung.passing = passing;
     if (!t) {
         hung.picture = from;
         t = std::make_unique<Texture>();
@@ -103,13 +111,49 @@ void PaintedSet::blurred(size_t number, const Texture& drawn_, float sigma) {
     soft_[number]->image(0);
     dispatch(w, h);
 }
-void PaintedSet::over(Texture& target, const Texture& sheet, const Texture* veil) {
+// The tiles of a sheet into its two textures. Those of the last sheet become clear again.
+void PaintedSet::lay(const InkSheet& s) {
+    constexpr int side = InkSheet::side;
+    const bool fresh = sheet[0].w != s.width || sheet[0].h != s.height;
+    if (fresh) {
+        laid.clear();
+        for (Texture& t : sheet)
+            t.make(15, s.width, s.height, GL_RGBA8);
+        for (int y = 0; y < (s.height + side - 1) / side; ++y)
+            for (int x = 0; x < (s.width + side - 1) / side; ++x)
+                laid.push_back({std::uint16_t(x), std::uint16_t(y)});
+    }
+    const std::vector<std::uint8_t> clear[2]{std::vector<std::uint8_t>(side * side * 4, 0),
+                                             std::vector<std::uint8_t>(side * side * 4, 255)};
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, side);
+    for (int k = 0; k < 2; ++k) {
+        sheet[k].unit(15);
+        auto put = [&](const std::array<std::uint16_t, 2>& at, const std::uint8_t* from) {
+            const int x = at[0] * side, y = at[1] * side;
+            if (x < s.width && y < s.height)
+                glTexSubImage2D(GL_TEXTURE_2D, 0, x, y, std::min(side, s.width - x), std::min(side, s.height - y),
+                                GL_RGBA, GL_UNSIGNED_BYTE, from);
+        };
+        for (const auto& at : laid)
+            put(at, clear[k].data());
+        for (size_t i = 0; i < s.at.size(); ++i)
+            put(s.at[i], s.rgba.data() + (2 * i + size_t(k)) * side * side * 4);
+    }
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+    laid = s.at;
+    check("sheet over a drawing");
+}
+void PaintedSet::over(Texture& target, const InkLayer& l, size_t number) {
+    if (l.sheet)
+        lay(*l.sheet);
+    const Texture& top = l.sheet ? sheet[0] : l.pose ? *soft_.at(number) : texture(l.picture, true);
     layer.use();
-    glUniform1i(0, veil ? 3 : 2);
-    if (veil)
-        veil->unit(2);
+    glUniform1i(0, l.sheet ? 3 : 2);
+    if (l.sheet)
+        sheet[1].unit(2);
     target.unit(0);
-    sheet.unit(1);
+    top.unit(1);
     spare.image(0);
     dispatch(w, h);
     glCopyImageSubData(spare.id, GL_TEXTURE_2D, 0, 0, 0, 0, target.id, GL_TEXTURE_2D, 0, 0, 0, 0, w, h, 1);
@@ -158,6 +202,8 @@ void PaintedSet::glow(const InkHalo& l) {
 }
 // Reflections of the set in a wet floor. Figures have none.
 void PaintedSet::soak(const InkPose& pose, const Stage& stage, float unit) {
+    if (!mirror.id)
+        makeWet();
     const InkWet& q = pose.wet;
     const V eye = stage.rows[0].xyz;
     const float zero[4]{}, sky_[4]{q.sky.x, q.sky.y, q.sky.z, 1};
@@ -269,8 +315,11 @@ void PaintedSet::draw(const InkPose& pose, const Stage& stage, const Texture& se
         else
             known->second.used = drawn;
     }
-    for (const auto& [id, h] : pictures)
-        all += id->rgba.size();
+    for (auto i = pictures.begin(); i != pictures.end();)
+        if (i->second.passing && i->second.used + 1 < drawn)
+            i = pictures.erase(i);
+        else
+            all += (i++)->first->rgba.size();
     while (all > size_t(768) << 20) {
         auto oldest = pictures.end();
         for (auto i = pictures.begin(); i != pictures.end(); ++i)
@@ -421,7 +470,7 @@ void PaintedSet::draw(const InkPose& pose, const Stage& stage, const Texture& se
     }
     for (size_t i = 0; i < pose.layers.size(); ++i)
         if (!pose.layers[i].front)
-            over(behind, pose.layers[i].pose ? kept(i) : texture(pose.layers[i].picture));
+            over(behind, pose.layers[i], i);
     if (std::any_of(pose.cards.begin(), pose.cards.end(), [](const InkCard& c) { return c.late; })) {
         glViewport(0, 0, w, h);
         glEnable(GL_BLEND);

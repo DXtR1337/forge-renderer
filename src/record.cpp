@@ -53,6 +53,9 @@ template <> struct Name<std::int8_t> {
 template <> struct Name<std::int16_t> {
     static constexpr const char* text = "int16";
 };
+template <> struct Name<std::uint16_t> {
+    static constexpr const char* text = "uint16";
+};
 template <> struct Name<u32> {
     static constexpr const char* text = "uint32";
 };
@@ -2196,16 +2199,17 @@ class Record {
                 ink.washes.push_back(w);
             } else if (op == "nakladka" && o.drawn) { // what somebody painted over the finished frame
                 InkLayer l;
-                auto sheet = [&](const char* key) {
-                    const auto t = shot.get<u8>(j.at("param").at(key).text(key), {-1, -1, 4});
-                    auto p = std::make_shared<Picture>();
-                    p->height = int(t.shape[0]);
-                    p->width = int(t.shape[1]);
-                    p->rgba.assign(t.data, t.data + t.count);
-                    return p;
-                };
-                l.picture = sheet("dodaj");
-                l.veil = sheet("mnoz");
+                const Json& p = j.at("param");
+                auto s = std::make_shared<InkSheet>();
+                const auto& size = list(p.at("rozmiar"), "rozmiar", 2);
+                s->width = size[0].integer("rozmiar", 1, 16384);
+                s->height = size[1].integer("rozmiar", 1, 16384);
+                const auto at = shot.get<std::uint16_t>(p.at("gdzie").text("gdzie"), {-1, 2});
+                const auto tiles = shot.get<u8>(p.at("kafle").text("kafle"), {int(at.count / 2), 8 * InkSheet::side * InkSheet::side});
+                s->at.resize(at.count / 2);
+                std::memcpy(s->at.data(), at.data, at.count * sizeof(std::uint16_t));
+                s->rgba.assign(tiles.data, tiles.data + tiles.count);
+                l.sheet = s;
                 ink.layers.push_back(l);
             } else if (isSheet(j) && o.drawn) {
                 const string name = j.at("param").at("obraz").text("obraz");
@@ -2836,7 +2840,11 @@ class Reel {
             drawing->stage = pose.stage;
             drawing->moving = std::move(part.build.mesh);
             drawing->ink = part.ink;
-            layers.push_back({drawing, nullptr, nullptr, s.first, s.second});
+            InkLayer l;
+            l.pose = drawing;
+            l.blur = s.first;
+            l.front = s.second;
+            layers.push_back(l);
         }
         m.ink->layers.insert(m.ink->layers.begin(), layers.begin(), layers.end());
         pose.ink = m.ink;

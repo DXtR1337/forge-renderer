@@ -52,19 +52,45 @@ std::vector<float> bristles() {
 } // namespace
 
 void SetBodies::compile(const std::filesystem::path& d) {
+    // Where the driver puts its four samples, and which of them stands in which quarter of the pixel.
+    Texture probe;
+    probe.makeSampled(15, 8, 8, GL_RGBA8);
+    unsigned frame = 0;
+    glGenFramebuffers(1, &frame);
+    glBindFramebuffer(GL_FRAMEBUFFER, frame);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D_MULTISAMPLE, probe.id, 0);
+    float at[4][2]{};
+    int order[4]{-1, -1, -1, -1};
+    for (unsigned i = 0; i < 4; ++i) {
+        glGetMultisamplefv(GL_SAMPLE_POSITION, i, at[i]);
+        order[(at[i][0] >= .5f) + 2 * (at[i][1] >= .5f)] = int(i);
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glDeleteFramebuffers(1, &frame);
+    std::string spots, turn;
+    for (int i = 0; i < 4; ++i) {
+        const int k = order[i] < 0 ? i : order[i]; // two in one quarter: each sample still counts once
+        spots += (i ? ", vec2(" : "vec2(") + std::to_string(at[k][0]) + ", " + std::to_string(at[k][1]) + ")";
+        turn += (i ? ", " : "") + std::to_string(k);
+    }
+    const std::string samples = "#define SPOTS " + spots + "\n#define ORDER " + turn + "\n";
     body.compile(d, {"ink.glsl", "ink_frame.glsl", "ink_body.glsl"}, "#define BODY 1\n", true);
-    edge.compile(d, {"ink_frame.glsl", "ink_body.glsl"}, "#define EDGE 1\n");
-    spread.compile(d, {"ink_frame.glsl", "ink_body.glsl"}, "#define NEAREST 1\n");
-    front.compile(d, {"ink_frame.glsl", "ink_body.glsl"}, "#define FRONT 1\n");
-    light.compile(d, {"ink_frame.glsl", "ink_body.glsl"}, "", true);
+    auto pass = [&](Program& p, const char* name) {
+        p.compile(d, {"ink_frame.glsl", "ink_body.glsl"}, samples + "#define " + name + " 1\n");
+    };
+    pass(edge, "EDGE");
+    pass(spread, "NEAREST");
+    pass(front, "FRONT");
+    pass(shade, "SHADE");
+    light.compile(d, {"ink_frame.glsl", "ink_body.glsl"}, samples, true);
 }
 // Four samples to a pixel. Films without bodies never pay for them.
 void SetBodies::make() {
     const int w2 = 2 * w, h2 = 2 * h;
-    depth.make(15, w2, h2, GL_DEPTH_COMPONENT32F);
-    paint.make(15, w2, h2, GL_RGBA8);
-    shape.make(15, w2, h2, GL_RGBA16_SNORM);
-    pen.make(15, w2, h2, GL_RG8);
+    depth.makeSampled(15, w, h, GL_DEPTH_COMPONENT32F);
+    paint.makeSampled(15, w, h, GL_RGBA8);
+    shape.makeSampled(15, w, h, GL_RGBA16_SNORM);
+    pen.makeSampled(15, w, h, GL_RG8);
     marks.make(15, w2, h2, GL_RGBA8);
     strokes.make(15, w2, h2, GL_RGBA8);
     cards.make(15, w, h, GL_DEPTH_COMPONENT32F);
@@ -78,9 +104,9 @@ void SetBodies::make() {
     GLenum names[3];
     for (unsigned i = 0; i < 3; ++i) {
         names[i] = GL_COLOR_ATTACHMENT0 + i;
-        glFramebufferTexture2D(GL_FRAMEBUFFER, names[i], GL_TEXTURE_2D, colors[i]->id, 0);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, names[i], colors[i]->target, colors[i]->id, 0);
     }
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, depth.id, 0);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, depth.target, depth.id, 0);
     glDrawBuffers(3, names);
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
         throw std::runtime_error("The framebuffer of the bodies of a set is incomplete");
@@ -105,6 +131,7 @@ void SetBodies::begin(const InkPose& pose) {
     lamps.upload(11, pose.room.lamps, true);
     // Shapes that nobody has drawn for two seconds leave.
     ++drawn;
+    traced = false;
     for (auto i = kept.begin(); i != kept.end();)
         i = drawn - i->second.used > 48 ? kept.erase(i) : std::next(i);
 }
@@ -115,16 +142,19 @@ void SetBodies::trace(const InkBodies& bodies, const Stage& stage, const Texture
     };
     ready();
     const float zero[4]{};
-        const float across = 18.f / stage.rows[0].w, down = across * float(h) / float(w); // tangents of the half angles
+    const float across = 18.f / stage.rows[0].w, down = across * float(h) / float(w); // tangents of the half angles
     glBindFramebuffer(GL_FRAMEBUFFER, target);
-    glViewport(0, 0, 2 * w, 2 * h);
+    glViewport(0, 0, w, h);
     for (int i = 0; i < 3; ++i)
         glClearBufferfv(GL_COLOR, i, zero);
     glClearBufferfv(GL_DEPTH, 0, zero);
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_GREATER);
     glDisable(GL_BLEND);
+    glEnable(GL_SAMPLE_SHADING);
+    glMinSampleShading(1);
     body.use();
+    traced = true;
     far_.unit(0);
     for (const auto& b : bodies.list) {
         // Outside of the frame: all corners of the box beyond one side of it.
@@ -150,6 +180,7 @@ void SetBodies::trace(const InkBodies& bodies, const Stage& stage, const Texture
         place(3, b.tint, 0);
         glDrawArrays(GL_TRIANGLES, 0, GLsizei(3 * (b.shape->triangles.size() / 14)));
     }
+    glDisable(GL_SAMPLE_SHADING);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     ready();
     depth.unit(0);
@@ -170,6 +201,30 @@ void SetBodies::draw(const InkPose& pose, const InkBodies* bodies, unsigned fram
     auto ready = [] {
         glMemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT | GL_FRAMEBUFFER_BARRIER_BIT | GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
     };
+    auto tell = [&] {
+        place(0, room.ambient, float(room.lamps.size()));
+        const auto& q = room.walls;
+        place(1, {q[0], q[2], q[4]}, room.walled ? 1.f : 0.f);
+        place(2, {q[1], q[3], q[5]}, room.shoulder);
+        place(3, bodies ? bodies->pen : V{}, bodies ? 1.f : 0.f);
+        place(4, room.mist, room.mistReach);
+        glUniform4f(5, room.shineFrom, room.shineAbove, room.mistFrom, room.lit ? 1.f : 0.f);
+        place(6, bodies ? bodies->mist : V{}, bodies ? bodies->mistReach : 0);
+        glUniform4f(7, bodies ? bodies->mistFrom : 0, bodies ? bodies->grain : 0, bodies ? bodies->ghost : 0, 0);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 11, lamps.id);
+    };
+    if (bodies) {
+        shade.use();
+        tell();
+        depth.unit(0);
+        shape.unit(1);
+        pen.unit(2);
+        strokes.unit(3);
+        paint.unit(4);
+        noise.unit(7);
+        marks.image(0);
+        dispatch(w, h);
+    }
     // The picture is read while it is written, so it is read from a copy.
     glCopyImageSubData(color.id, GL_TEXTURE_2D, 0, 0, 0, 0, spare.id, GL_TEXTURE_2D, 0, 0, 0, 0, w, h, 1);
     glCopyImageSubData(far_.id, GL_TEXTURE_2D, 0, 0, 0, 0, cards.id, GL_TEXTURE_2D, 0, 0, 0, 0, w, h, 1);
@@ -180,26 +235,13 @@ void SetBodies::draw(const InkPose& pose, const InkBodies* bodies, unsigned fram
     glDepthFunc(GL_ALWAYS);
     glDisable(GL_BLEND);
     light.use();
-    place(0, room.ambient, float(room.lamps.size()));
-    const auto& q = room.walls;
-    place(1, {q[0], q[2], q[4]}, room.walled ? 1.f : 0.f);
-    place(2, {q[1], q[3], q[5]}, room.shoulder);
-    place(3, bodies ? bodies->pen : V{}, bodies ? 1.f : 0.f);
-    place(4, room.mist, room.mistReach);
-    glUniform4f(5, room.shineFrom, room.shineAbove, room.mistFrom, room.lit ? 1.f : 0.f);
-    place(6, bodies ? bodies->mist : V{}, bodies ? bodies->mistReach : 0);
-    glUniform4f(7, bodies ? bodies->mistFrom : 0, bodies ? bodies->grain : 0, bodies ? bodies->ghost : 0, 0);
+    tell();
     if (bodies) {
         depth.unit(0);
-        shape.unit(1);
-        pen.unit(2);
-        strokes.unit(3);
-        paint.unit(4);
-        noise.unit(7);
+        marks.unit(3);
     }
     spare.unit(5);
     cards.unit(6);
-    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 11, lamps.id);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     glDepthFunc(GL_GREATER);
     glDisable(GL_DEPTH_TEST);
@@ -210,8 +252,9 @@ void SetBodies::draw(const InkPose& pose, const InkBodies* bodies, unsigned fram
 void SetBodies::before(int kind, const Texture& picture, const Texture& behind, const Texture& far_,
                        const Texture& seen, const Texture& figures) {
     front.use();
-    glUniform1i(0, kind);
-    (kept.empty() ? far_ : depth).unit(0);
+    glUniform1i(0, kind == 0 && !traced ? 2 : kind);
+    if (traced)
+        depth.unit(0);
     seen.unit(3);
     figures.unit(4);
     behind.unit(5);

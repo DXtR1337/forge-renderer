@@ -56,9 +56,9 @@ vec2 fold(vec3 n) {
     return n.z >= 0. ? n.xy : (1. - abs(n.yx)) * vec2(n.x >= 0. ? 1. : -1., n.y >= 0. ? 1. : -1.);
 }
 void main() {
-    ivec2 p = ivec2(gl_FragCoord.xy);
+    // For each sample by itself, gl_SampleID stands for that.
     float z = gl_FragCoord.z;
-    if (z < texelFetch(cards, p / 2, 0).r * .9985)
+    if (z < texelFetch(cards, ivec2(gl_FragCoord.xy), 0).r * .9985 && gl_SampleID >= 0)
         discard;
     vec3 n = normal / max(length(normal), 1e-9);
     if (dot(face, way) < 0.)
@@ -69,9 +69,15 @@ void main() {
 }
 #endif
 #else
-layout(binding = 0) uniform sampler2D depths; // of the doubled map
-layout(binding = 1) uniform sampler2D shapes;
-layout(binding = 2) uniform sampler2D pens;
+// Four samples to a pixel, in a turned grid: an edge that is nearly upright or level still gets four steps of
+// cover. The passes below see them as a map of twice the size. SPOTS and ORDER come from the driver.
+layout(binding = 0) uniform sampler2DMS depths;
+layout(binding = 1) uniform sampler2DMS shapes;
+layout(binding = 2) uniform sampler2DMS pens;
+const vec2 spots[4] = vec2[](SPOTS);
+const int order[4] = int[](ORDER);
+vec4 sampled(sampler2DMS map, ivec2 q) { return texelFetch(map, q >> 1, order[(q.x & 1) | (q.y & 1) << 1]); }
+vec2 spot(ivec2 q) { return vec2(q >> 1) + spots[(q.x & 1) | (q.y & 1) << 1]; }
 vec3 unfold(vec2 q) {
     vec3 n = vec3(q, 1. - abs(q.x) - abs(q.y));
     if (n.z < 0.)
@@ -92,19 +98,19 @@ void main() {
     ivec2 p = ivec2(gl_GlobalInvocationID.xy), extent = imageSize(dest);
     if (any(greaterThanEqual(p, extent)))
         return;
-    float z = texelFetch(depths, p, 0).r;
+    float z = sampled(depths, p).r;
     vec2 mark = vec2(0.);
-    float weight = texelFetch(pens, p, 0).r * 4.;
+    float weight = sampled(pens, p).r * 4.;
     if (z > 0. && weight > 0.) {
-        vec3 a = placeAt((vec2(p) + .5) * .5, z);
-        vec4 n = texelFetch(shapes, p, 0);
+        vec3 a = placeAt(spot(p), z);
+        vec4 n = sampled(shapes, p);
         vec3 smooth_ = unfold(n.xy), flat_ = unfold(n.zw);
         float away = size.z / z;
         for (int i = 0; i < 4; ++i) {
             ivec2 q = p + ivec2(i == 0 ? 1 : i == 1 ? -1 : 0, i == 2 ? 1 : i == 3 ? -1 : 0);
             if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, extent)))
                 continue;
-            float y = texelFetch(depths, q, 0).r;
+            float y = sampled(depths, q).r;
             if (y <= 0.) {
                 mark.x = 1.;
                 continue;
@@ -112,8 +118,8 @@ void main() {
             bool closer = z > y || (z == y && (i & 1) == 0);
             if (!closer)
                 continue;
-            vec3 d = placeAt((vec2(q) + .5) * .5, y) - a;
-            vec4 m = texelFetch(shapes, q, 0);
+            vec3 d = placeAt(spot(q), y) - a;
+            vec4 m = sampled(shapes, q);
             float step_ = min(abs(dot(d, flat_)), abs(dot(d, unfold(m.zw))));
             if (step_ > .018 + .006 * away)
                 mark.x = 1.;
@@ -150,7 +156,7 @@ void main() {
 // still there, and in the end its colours.
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(rgba16f, binding = 0) uniform image2D before;
-layout(location = 0) uniform int kind;
+layout(location = 0) uniform int kind; // 0 share, 1 colours, 2 share of a set without bodies
 layout(binding = 3) uniform sampler2D seen;
 layout(binding = 4) uniform sampler2D near; // see ink_near.glsl
 layout(binding = 5) uniform sampler2D behind;
@@ -160,12 +166,12 @@ void main() {
     if (any(greaterThanEqual(p, imageSize(before))))
         return;
     float share = 0.;
-    if (kind == 0) {
+    if (kind != 1) {
         float around = texelFetch(near, p, 0).r, card = texelFetch(cards, p, 0).r;
         for (int i = 0; i < 4 && around > 0.; ++i) {
             ivec2 q = 2 * p + ivec2(i & 1, i >> 1);
             vec2 s = texelFetch(seen, q, 0).rg;
-            float z = max(card, texelFetch(depths, q, 0).r);
+            float z = kind == 2 ? card : max(card, sampled(depths, q).r);
             share += z > 0. && 1. / (size.z / z + .03) >= (s.x > 0. ? s.y : around) ? .25 : 0.;
         }
         imageStore(before, p, vec4(0., 0., 0., share));
@@ -196,12 +202,6 @@ layout(location = 4) uniform vec4 fog;      // colour, metres until it is thick
 layout(location = 5) uniform vec4 glows;    // from this brightness and height on a card shines itself; metres without fog; 1 when lamps reach the set
 layout(location = 6) uniform vec4 veil;     // colour and metres of the fog on bodies alone
 layout(location = 7) uniform vec4 more;     // metres without that fog, grain, how much of a ghost shows
-layout(binding = 3) uniform sampler2D strokes;
-layout(binding = 4) uniform sampler2D paints;
-layout(binding = 5) uniform sampler2D behind;
-layout(binding = 6) uniform sampler2D cards;
-layout(binding = 7) uniform sampler2D noise;
-layout(location = 0) out vec4 color;
 vec3 bend(vec3 c, float from) {
     float m = max(c.r, max(c.g, c.b));
     return m > from ? c * (from + (1. - from) * (1. - exp((from - m) / (1. - from)))) / m : c;
@@ -252,7 +252,77 @@ vec3 lit(vec3 paint, vec3 w, vec3 light_, float own, float away) {
         c = mix(c, fog.rgb, (1. - exp(-max(0., away - glows.z) / fog.w)) * (1. - .55 * own));
     return c;
 }
+#ifdef SHADE
 float normalCdf(float x) { return .5 + .5 * tanh(x * (.7979 + .0714 * x * x)); }
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(rgba8, binding = 0) writeonly uniform image2D dest;
+layout(binding = 3) uniform sampler2D strokes;
+layout(binding = 4) uniform sampler2DMS paints;
+layout(binding = 7) uniform sampler2D noise;
+// Colour of each sample, with 1 as alpha where a body is.
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(2 * p, imageSize(dest))))
+        return;
+    float z[4], low = 1e9, high = 0.;
+    vec4 paint[4];
+    for (int i = 0; i < 4; ++i) {
+        ivec2 q = 2 * p + ivec2(i & 1, i >> 1);
+        z[i] = sampled(depths, q).r;
+        paint[i] = sampled(paints, q);
+        low = min(low, z[i]);
+        high = max(high, z[i]);
+    }
+    // One light serves the four samples of a pixel unless a border runs through them.
+    bool calm = low > .988 * high && distance(paint[0], paint[3]) + distance(paint[1], paint[2]) < .02, first = true;
+    float tone = 1.;
+    vec3 there = vec3(1.), n0 = vec3(0.);
+    for (int i = 0; i < 4; ++i) {
+        ivec2 q = 2 * p + ivec2(i & 1, i >> 1);
+        if (z[i] <= 0.) {
+            imageStore(dest, q, vec4(0.));
+            continue;
+        }
+        vec3 w = placeAt(spot(q), z[i]);
+        float away = size.z / z[i], own = paint[i].a > .5 ? 1. : 0.;
+        vec3 n = unfold(sampled(shapes, q).xy);
+        if (!calm || first || dot(n, n0) < .995)
+            there = light(w, n, tone);
+        first = false;
+        n0 = n;
+        vec3 c = paint[i].rgb;
+        if (own < .5) {
+            vec3 a = abs(n);
+            vec2 at = a.z > a.x && a.z > a.y ? w.xy : a.x > a.y ? w.zy : w.zx;
+            c *= tone * (1. + .085 * more.y * sampled(pens, q).g * texelFetch(noise, ivec2(floor(at * 190.)) & 511, 0).r);
+        }
+        if (veil.w > 0.)
+            c = mix(c, veil.rgb, 1. - exp(-max(0., away - more.x) / veil.w));
+        // The closest stroke of both kinds, softened a little as if it had been drawn with a brush.
+        vec4 best = vec4(1e9, 0., 1e9, 0.);
+        for (int y = -10; y <= 10; ++y) {
+            vec4 m = texelFetch(strokes, ivec2(q.x, clamp(q.y + y, 0, 2 * int(size.y) - 1)), 0);
+            vec2 d = m.xz * 255.;
+            d = d * d + float(y * y);
+            if (m.x < 1. && d.x < best.x)
+                best.xy = vec2(d.x, m.y * 16.);
+            if (m.z < 1. && d.y < best.z)
+                best.zw = vec2(d.y, m.w * 16.);
+        }
+        float sigma = 1.1 * size.w, firm = clamp(2. * eye.w / away * .05, .3, 1.);
+        for (int kind = 1; kind >= 0; --kind) {
+            float d = sqrt(kind == 0 ? best.x : best.z), b = kind == 0 ? best.y : best.w;
+            if (b > 0.)
+                c = mix(c, pen.rgb, (normalCdf((.5 * b - d) / sigma) - normalCdf((-.5 * b - d) / sigma)) * (kind == 0 ? .92 : .62) * firm);
+        }
+        imageStore(dest, q, vec4(own > .5 || more.z > 0. ? c : lit(c, w, there, 0., away), 1.));
+    }
+}
+#else
+layout(binding = 3) uniform sampler2D samples; // the bodies in the light, see SHADE
+layout(binding = 5) uniform sampler2D behind;
+layout(binding = 6) uniform sampler2D cards;
+layout(location = 0) out vec4 color;
 void main() {
     ivec2 p = ivec2(gl_FragCoord.xy);
     vec4 card = texelFetch(behind, p, 0);
@@ -266,71 +336,32 @@ void main() {
     vec3 sum = vec3(0.);
     float count = 0., near_ = 0.;
     if (pen.w > .5) {
-        float z[4], low = 1e9, high = 0.;
-        vec4 paint[4];
-        for (int i = 0; i < 4; ++i) {
-            ivec2 q = 2 * p + ivec2(i & 1, i >> 1);
-            z[i] = texelFetch(depths, q, 0).r;
-            paint[i] = texelFetch(paints, q, 0);
-            low = min(low, z[i]);
-            high = max(high, z[i]);
-        }
-        near_ = high;
-        // One light serves the four samples of a pixel unless a border runs through them.
-        bool calm = low > .988 * high && distance(paint[0], paint[3]) + distance(paint[1], paint[2]) < .02;
-        float tone = 1.;
-        vec3 there = vec3(1.);
-        for (int i = 0; i < 4 && high > 0.; ++i) {
-            if (z[i] <= 0.)
-                continue;
-            ivec2 q = 2 * p + ivec2(i & 1, i >> 1);
-            vec3 w = placeAt((vec2(q) + .5) * .5, z[i]);
-            float away = size.z / z[i], own = paint[i].a > .5 ? 1. : 0.;
-            vec3 n = unfold(texelFetch(shapes, q, 0).xy);
-            if (!calm || count == 0.)
-                there = light(w, n, tone);
-            vec3 c = paint[i].rgb;
-            if (own < .5) {
-                vec3 a = abs(n);
-                vec2 at = a.z > a.x && a.z > a.y ? w.xy : a.x > a.y ? w.zy : w.zx;
-                c *= tone * (1. + .085 * more.y * texelFetch(pens, q, 0).g * texelFetch(noise, ivec2(floor(at * 190.)) & 511, 0).r);
+        // A little wider than the pixel, so that an edge walks instead of jumping when the camera creeps.
+        const float weight[4] = float[](.0841, .4159, .4159, .0841);
+        ivec2 last = 2 * ivec2(size.xy) - 1;
+        for (int y = 0; y < 4; ++y)
+            for (int x = 0; x < 4; ++x) {
+                vec4 s = texelFetch(samples, clamp(2 * p + ivec2(x, y) - 1, ivec2(0), last), 0);
+                float k = weight[x] * weight[y] * s.a;
+                sum += k * s.rgb;
+                count += k;
             }
-            if (veil.w > 0.)
-                c = mix(c, veil.rgb, 1. - exp(-max(0., away - more.x) / veil.w));
-            // The closest stroke of both kinds, softened a little as if it had been drawn with a brush.
-            vec4 best = vec4(1e9, 0., 1e9, 0.);
-            for (int y = -10; y <= 10; ++y) {
-                vec4 m = texelFetch(strokes, ivec2(q.x, clamp(q.y + y, 0, 2 * int(size.y) - 1)), 0);
-                vec2 d = m.xz * 255.;
-                d = d * d + float(y * y);
-                if (m.x < 1. && d.x < best.x)
-                    best.xy = vec2(d.x, m.y * 16.);
-                if (m.z < 1. && d.y < best.z)
-                    best.zw = vec2(d.y, m.w * 16.);
-            }
-            float sigma = 1.1 * size.w, firm = clamp(2. * eye.w / away * .05, .3, 1.);
-            for (int kind = 1; kind >= 0; --kind) {
-                float d = sqrt(kind == 0 ? best.x : best.z), b = kind == 0 ? best.y : best.w;
-                if (b > 0.)
-                    c = mix(c, pen.rgb, (normalCdf((.5 * b - d) / sigma) - normalCdf((-.5 * b - d) / sigma)) * (kind == 0 ? .92 : .62) * firm);
-            }
-            sum += own > .5 || more.z > 0. ? c : lit(c, w, there, 0., away);
-            count += .25;
-        }
-        sum *= .25;
+        for (int i = 0; i < 4; ++i)
+            near_ = max(near_, texelFetch(depths, p, i).r);
     }
     vec3 c = back * (1. - count) + sum;
     float cover = card.a * (1. - count) + count;
     if (more.z > 0.) { // a ghost: the set shows through, and what is left of the body shines
         if (count == 0.)
             discard;
-        c = card.rgb * (1. - more.z) + more.z * (1. - (1. - clamp(card.rgb, 0., 1.)) * (1. - .55 * c));
+        c = mix(card.rgb, 1. - (1. - clamp(card.rgb, 0., 1.)) * (1. - .55 * sum / count), more.z * count);
         cover = card.a;
         near_ = 0.;
     }
     color = vec4(c, cover);
     gl_FragDepth = count > .5 ? max(near_, far_) : far_;
 }
+#endif
 #endif
 #endif
 #endif

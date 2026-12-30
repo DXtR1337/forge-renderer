@@ -128,10 +128,16 @@ struct InkWet {
 struct Pose;
 // Something between the drawing and the lens, or between the drawing and its set: figures out of focus, which
 // are a drawing of their own, or a sheet of paint as large as the frame.
+struct InkSheet {
+    static constexpr int side = 32;
+    int width = 0, height = 0;
+    std::vector<std::array<std::uint16_t, 2>> at; // column and row of each tile. Elsewhere the sheet is clear
+    std::vector<std::uint8_t> rgba;               // for each tile what is added, then what is left of everything below
+};
 struct InkLayer {
     std::shared_ptr<const Pose> pose;
     PicturePtr picture;
-    PicturePtr veil; // what is left of everything below, for each colour. Without it, the cover of the picture
+    std::shared_ptr<const InkSheet> sheet; // instead of a picture: it may also dim each colour by itself
     float blur = 0;  // pixels at 1080 lines
     bool front = true;
 };

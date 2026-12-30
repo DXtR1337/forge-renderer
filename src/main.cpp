@@ -812,6 +812,7 @@ int run(const std::vector<string>& args) {
                   << " ms | post " << r.postMs << " ms | ready " << r.elapsedMs << " ms | write " << writeMs
                   << " ms\n";
     });
+    std::cerr << "Textures and buffers on the GPU: at most " << (gl::taken.most >> 20) << " MiB\n";
     if (pipe) {
         auto delivered = pipe->finish();
         if (delivered.frames != o.frames || delivered.bytes != std::uint64_t(o.frames) * o.videoBytes())

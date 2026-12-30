@@ -51,6 +51,9 @@ using GLsync = struct SyncHandle*;
 #define GL_COLOR_ATTACHMENT0 0x8CE0
 #define GL_RGBA16_SNORM 0x8F9B
 #define GL_RG8 0x822B
+#define GL_TEXTURE_2D_MULTISAMPLE 0x9100
+#define GL_SAMPLE_SHADING 0x8C36
+#define GL_SAMPLE_POSITION 0x8E50
 #ifndef GL_ALWAYS
 #define GL_ALWAYS 0x0207
 #endif
@@ -91,6 +94,9 @@ using GLsync = struct SyncHandle*;
 #define GL_STATIC_DRAW 0x88E4
 #define GL_RGBA8 0x8058
 #define GL_RGBA16F 0x881A
+#ifndef GL_UNPACK_ROW_LENGTH
+#define GL_UNPACK_ROW_LENGTH 0x0CF2
+#endif
 #ifndef GL_R8
 #define GL_R8 0x8229
 #endif
@@ -157,6 +163,9 @@ using GLsync = struct SyncHandle*;
     X(GLenum, CheckFramebufferStatus, GLenum)                                                                \
     X(void, DeleteFramebuffers, GLsizei, const GLuint*)                                                      \
     X(void, DrawBuffers, GLsizei, const GLenum*)                                                             \
+    X(void, TexStorage2DMultisample, GLenum, GLsizei, GLenum, GLsizei, GLsizei, GLboolean)                   \
+    X(void, MinSampleShading, float)                                                                         \
+    X(void, GetMultisamplefv, GLenum, GLuint, float*)                                                        \
     X(void, Viewport, GLint, GLint, GLsizei, GLsizei)                                                        \
     X(void, ClearBufferfv, GLenum, GLint, const float*)                                                      \
     X(void, ClipControl, GLenum, GLenum)                                                                     \
@@ -266,7 +275,9 @@ struct Buffer : Unique {
     ~Buffer() {
         if (id)
             glDeleteBuffers(1, &id);
+        release(capacity);
     }
+    static void release(size_t bytes);
 };
 // Own one coherently mapped buffer. Its slot fence must retire before publish().
 struct MappedBuffer : Unique {
@@ -291,15 +302,26 @@ struct Fence : Unique {
             glDeleteSync(handle);
     }
 };
+// What textures and buffers of this process take on the GPU now, and what they took at most.
+struct Taken {
+    size_t now = 0, most = 0;
+    void change(size_t from, size_t to) {
+        now += to - from;
+        most = std::max(most, now);
+    }
+};
+extern Taken taken;
 struct Texture : Unique {
     GLuint id = 0;
     int w = 0, h = 0;
     GLenum format = GL_RGBA8, target = GL_TEXTURE_2D;
+    size_t bytes = 0;
     void unit(int i) const {
         glActiveTexture(GL_TEXTURE0 + i);
         glBindTexture(target, id);
     }
     void make(int i, int w, int h, GLenum format, int layers = 0, bool mipmaps = false);
+    void makeSampled(int i, int w, int h, GLenum format); // four samples to a pixel
     void image(int slot, GLenum access = GL_WRITE_ONLY) const {
         glBindImageTexture(slot, id, 0, target == GL_TEXTURE_2D_ARRAY, 0, access, format);
     }
@@ -307,10 +329,8 @@ struct Texture : Unique {
         unit(15);
         glGetTexImage(target, 0, fmt, type, pixels);
     }
-    ~Texture() {
-        if (id)
-            glDeleteTextures(1, &id);
-    }
+    void drop();
+    ~Texture() { drop(); }
 };
 inline void dispatch(int w, int h) {
     glDispatchCompute((w + 7) / 8, (h + 7) / 8, 1);

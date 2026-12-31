@@ -57,6 +57,8 @@ Strokes follow materials. Two fingers side by side, two locks of hair or the two
 
 ## How a frame is made
 
+A drawing is posed once and held. The camera, the lamps and the air of the frames in between are computed without the mesh, and the mesh of the next drawing is made on another thread while the card works. This holds for the built-in scenes and for `--obj`. A stream from `--input` brings a whole pose with every frame, and a record has threads of its own.
+
 1. **Visibility.** A map twice as wide and twice as high as the frame holds the nearest triangle. Vertices are rounded to 1/16384 of a sample and the fragment shader decides by the exact edges. The four samples of a pixel never share a column or a row, and the pattern shifts from pixel to pixel. A plain grid moves an upright edge in steps of half a pixel, and an outline would tremble while the camera creeps.
 2. **One lighting value per pixel**: the cosine to the strongest lamp, with a shadow from one of two maps, one around the cast and one around the set.
 3. **Fields.** A field is one material on the moving or on the fixed mesh. A blur along the rows and one along the columns each collect the first eight fields they meet, from the pixel outwards, and keep the four strongest with their coverage. The border between two fields lies where their coverage is equal, which is a smooth curve.

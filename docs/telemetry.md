@@ -30,6 +30,7 @@ The top-level fields cover dimensions, samples, shutter, first frame, requested 
 | Field | Scope |
 | --- | --- |
 | `cpu_pose_ms` | Read or generate the poses, validate and build all moving hierarchies. |
+| `pose_wait_ms` | Time the frame stood still for a pose that another thread was making. With `--path ink` the work of that thread counts in the `cpu_pose_ms` of the frame that uses it, so the two can overlap with the card. |
 | `refits` | Number of moving poses updated without a fresh split. |
 | `cpu_build_ms` | Part of `cpu_pose_ms` spent on mesh validation, BVH work and packing records. |
 | `upload_ms` | CPU time in the moving mesh and stage transfers, including explicit slot reuse waits. |

@@ -52,6 +52,12 @@ PAIRS = [
 ]
 
 
+def program(path):
+    """The renderer as somebody typed it: on Windows ./forge means ./forge.exe."""
+    exe = path.with_name(path.name + ".exe")
+    return (exe if exe.is_file() and not path.is_file() else path).resolve(strict=True)
+
+
 def busy():
     tool = shutil.which("nvidia-smi")
     if not tool:
@@ -179,7 +185,7 @@ def main():
         return
     if not args.forge:
         parser.error("Give the path of the forge executable")
-    exe = args.forge.resolve(strict=True)
+    exe = program(args.forge)
     if args.action == "measure":
         measure(exe, args.force)
     else:

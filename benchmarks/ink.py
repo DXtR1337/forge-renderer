@@ -1,7 +1,7 @@
 """Time and picture of --path ink.
 
 python benchmarks/ink.py measure FORGE   times every row and writes the chapter on cost in docs/ink.md
-python benchmarks/ink.py picture FORGE   renders docs/images/kite.jpg again, needs FFmpeg
+python benchmarks/ink.py picture FORGE   renders docs/images/kite.jpg and kite-both.jpg again, needs FFmpeg
 python benchmarks/ink.py check           compares that chapter with benchmarks/results/ink.json
 """
 import argparse
@@ -14,9 +14,13 @@ import subprocess as sp
 import tempfile
 from pathlib import Path
 
+from film_look import program
+from minute import LIMIT, TRIES, commit, others, processor, quiet, spent
+
 ROOT = Path(__file__).resolve().parents[1]
 REPORT = ROOT / "benchmarks" / "results" / "ink.json"
 MANUAL = ROOT / "docs" / "ink.md"
+IMAGES = ROOT / "docs" / "images"
 SIZES = {"1080p": (1920, 1080), "2160p": (3840, 2160)}
 WARM, FRAMES = 4, 24
 ROWS = [("kite", "a new drawing in every frame", ["--ink", "hold=1"]),
@@ -71,6 +75,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("action", choices=("measure", "picture", "check"))
     parser.add_argument("forge", type=Path, nargs="?")
+    parser.add_argument("--force", action="store_true", help="measure although the machine is busy")
     args = parser.parse_args()
     if args.action == "check":
         if not REPORT.exists():
@@ -78,26 +83,43 @@ def main():
         fill(json.loads(REPORT.read_text(encoding="utf-8")), write=False)
         print("The table matches")
         return
-    if not args.forge or not args.forge.is_file():
+    if not args.forge:
         parser.error("name the forge executable")
-    exe = args.forge.resolve()
+    exe = program(args.forge)
     if args.action == "picture":
         ffmpeg = shutil.which("ffmpeg")
         if not ffmpeg:
             raise SystemExit("Install FFmpeg or add it to PATH")
         with tempfile.TemporaryDirectory(prefix="tmp-forge-ink-") as d:
-            out = Path(d) / "kite.png"
-            sp.run([exe, "render", "--scene", "kite", "--path", "ink", "--width", "3840", "--height", "2160",
-                    "--out", out], check=True)
-            sp.run([ffmpeg, "-v", "error", "-y", "-i", out, "-vf", "scale=2560:-2:flags=lanczos", "-frames:v", "1",
-                    "-q:v", "3", "-pix_fmt", "yuvj444p", ROOT / "docs" / "images" / "kite.jpg"], check=True)
+            drawn, lit = Path(d) / "drawn.png", Path(d) / "lit.png"
+            for out, how in ((drawn, ["--path", "ink"]), (lit, ["--path", "film", "--shutter", "9", "--spp", "9"])):
+                sp.run([exe, "render", "--scene", "kite", *how, "--width", "3840", "--height", "2160", "--out", out],
+                       check=True)
+            jpeg = ["-frames:v", "1", "-q:v", "3", "-pix_fmt", "yuvj444p"]
+            sp.run([ffmpeg, "-v", "error", "-y", "-i", drawn, "-vf", "scale=2560:-2:flags=lanczos", *jpeg,
+                    IMAGES / "kite.jpg"], check=True)
+            half = "crop=1180:1180:900:800,scale=960:-2:flags=lanczos"
+            sp.run([ffmpeg, "-v", "error", "-y", "-i", lit, "-i", drawn, "-filter_complex",
+                    f"[0]{half},pad=iw+12:ih:0:0:white[a];[1]{half}[b];[a][b]hstack", *jpeg,
+                    IMAGES / "kite-both.jpg"], check=True)
         return
     rows = []
     for size in SIZES:
         for i, (scene, label, flags) in enumerate(ROWS):
-            rows.append(dict(row=i, **timing(exe, scene, size, flags)))
+            timing(exe, scene, size, flags)  # the driver compiles what it has not seen yet
+            for _ in range(TRIES):
+                quiet(args.force)
+                before = spent()
+                row = timing(exe, scene, size, flags)
+                alien = others(before)
+                if args.force or (alien or 0) <= LIMIT:
+                    break
+            else:
+                raise SystemExit("Somebody else works on this machine all the time. The times would be wrong.")
+            rows.append(dict(row=i, others_processor_percent=alien, **row))
             print(f"{size} {scene:8} {label:30} {rows[-1]['mean_gpu_ms']:7.1f} ms card {rows[-1]['mean_ms']:7.1f} ms", flush=True)
-    report = dict(schema="forge-ink/1", system=platform.platform(), frames=FRAMES, warm_up=WARM, rows=rows)
+    report = dict(schema="forge-ink/1", commit=commit(), system=platform.platform(), processor=processor(),
+                  frames=FRAMES, warm_up=WARM, rows=rows)
     REPORT.write_text(json.dumps(report, indent=1) + "\n", encoding="utf-8", newline="\n")
     fill(report, write=True)
 

@@ -32,6 +32,10 @@ struct Source {
     int lights = 0;
     std::vector<std::streamoff> offsets;
     std::vector<U64> poses;
+    // Only for a glTF file. Another animation or camera of it is another source.
+    string clip, camera;
+    double seconds = 0;
+    std::vector<string> notes;
 };
 struct Shot {
     string name;
@@ -82,6 +86,7 @@ struct Timeline {
     double exposure = .5;
     bool explicitSpp = false;
     std::vector<Shot> shots;
+    std::vector<string> notes; // what the scenes hold and Forge leaves out
     int samples(const Shot& shot) const {
         if (shot.drawn)
             return 4; // of the map and of the paint, whatever the project says about paths

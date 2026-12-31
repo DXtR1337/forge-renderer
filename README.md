@@ -24,7 +24,7 @@ cmake --workflow --preset release
 
 You need a C++17 compiler, CMake 3.25 and an OpenGL 4.5 driver, on Windows or Linux. Further down the program is just `./forge`. [Packages, older CMake and ready builds](#build-from-source)
 
-[Watch The Keeper in motion, in 4K](https://github.com/DXtR1337/forge-renderer/releases/download/v0.2.0/Forge-Keeper-2160p24.mp4) · [Measurements](docs/performance.md) · [Agent guide](docs/agent.md) · [Scene format](docs/scene-stream.md) · [Frame timings](docs/telemetry.md) · [GPU notebook](https://colab.research.google.com/github/DXtR1337/forge-renderer/blob/v0.1.0/benchmarks/Forge.ipynb) · [Release notes](docs/release-0.2.0.md) · [Polski](docs/pl.md)
+[Watch The Keeper in motion, in 4K](https://github.com/DXtR1337/forge-renderer/releases/download/v0.2.0/Forge-Keeper-2160p24.mp4) · [Measurements](docs/performance.md) · [Agent guide](docs/agent.md) · [Blender](docs/blender.md) · [Scene format](docs/scene-stream.md) · [Frame timings](docs/telemetry.md) · [GPU notebook](https://colab.research.google.com/github/DXtR1337/forge-renderer/blob/v0.1.0/benchmarks/Forge.ipynb) · [Release notes](docs/release-0.2.0.md) · [Polski](docs/pl.md)
 
 ## Performance
 
@@ -102,6 +102,21 @@ Forge also draws shots that another program recorded: figures with bones and a p
 
 Every one of these is a number on the command line. [All 18 controls, their defaults and what you see without them](docs/film-look.md)
 
+## From Blender
+
+![An anglerfish hunts under water, lit in the first shot and drawn in the second](docs/images/lure.webp)
+
+*The Lure* is a Blender scene with an armature, shape keys, two cameras and lamps of four kinds. Forge reads it from [one GLB file](examples/lure.glb), so you can render it without Blender:
+
+```sh
+./build/forge render --gltf examples/lure.glb --camera Wide --path film --start 20 --width 1920 --height 1080 --out lure.png
+./build/forge film examples/lure.json --out lure.mp4
+```
+
+The second line makes the film above, with one shot lit and one drawn. It needs FFmpeg.
+
+A [small add-on](docs/blender.md) for Blender 5.2 exports your scene and starts Forge with one button, for a picture or for the whole film. Cameras bound to markers cut it. What does not survive the way, such as procedural materials or hair, is listed after every render. Any other program that writes glTF works too: [what is read and what is not](docs/gltf.md). This needs a build from the current source.
+
 ## Direct a film
 
 Direct a shot in JSON, compare cameras in one image and cut a movie without tracing unchanged frames again. Start with [two shots](examples/film.json) that cut on the last glint of a brass ring. The first command estimates work on the CPU. The second makes a small contact sheet. The third needs FFmpeg with libx264 on PATH. Set `"path":"film"` in a project or a shot to use the film path, or `"path":"ink"` to draw it. One film can hold both: [this example](examples/lit-and-drawn.json) cuts from a lit shot to a drawing of the same moment. Drawn shots need a build from the current source. [All fields of a shot](docs/agent.md#shot-controls)
@@ -159,7 +174,7 @@ The experimental Meridian viewer bakes the fixed studio in Forge, runs the movin
 ./forge render --obj examples/beacon.obj --spp 60 --shutter 5 --out frame.png --pfm light.pfm
 ```
 
-The studio scales a Wavefront OBJ to the turntable, lights it and animates a camera orbit. Y is up by default, `--up z` changes that. Positions, UVs, normals, negative indices and convex polygons are supported. Triangulate concave faces first. The importer recognizes `usemtl` names `gold`, `ceramic`, `onyx`, `silver`, `glass`, `light` and `copper`. Other names use brushed blue-grey metal. The loader reads only the OBJ. For textured materials, use the [binary scene interface](docs/scene-stream.md).
+The studio scales a Wavefront OBJ to the turntable, lights it and animates a camera orbit. Y is up by default, `--up z` changes that. Positions, UVs, normals, negative indices and convex polygons are supported. Triangulate concave faces first. The importer recognizes `usemtl` names `gold`, `ceramic`, `onyx`, `silver`, `glass`, `light` and `copper`. Other names use brushed blue-grey metal. The loader reads only the OBJ. For textured materials, use [glTF](docs/gltf.md) or the [binary scene interface](docs/scene-stream.md).
 
 ## Animate
 
@@ -185,7 +200,7 @@ cmake --install build --config Release --prefix package
 
 Run `./package/forge check` to compile the shader variants on the current driver. To include GPU and end-to-end tests in CTest, add `-DFORGE_GPU_TESTS=ON` at configure time. For a small Linux CI test, use `LIBGL_ALWAYS_SOFTWARE=1` with Mesa.
 
-Ready builds of v0.2.0, which does not have `--path ink` and `--record` yet: [Windows x64](https://github.com/DXtR1337/forge-renderer/releases/download/v0.2.0/forge-0.2.0-windows-x64.zip) or [Linux x86-64](https://github.com/DXtR1337/forge-renderer/releases/download/v0.2.0/forge-0.2.0-linux-x86_64.tar.gz). They are unsigned. Check them against [SHA-256](https://github.com/DXtR1337/forge-renderer/releases/download/v0.2.0/SHA256SUMS.txt).
+Ready builds of v0.2.0, which does not have `--path ink`, `--record` and `--gltf` yet: [Windows x64](https://github.com/DXtR1337/forge-renderer/releases/download/v0.2.0/forge-0.2.0-windows-x64.zip) or [Linux x86-64](https://github.com/DXtR1337/forge-renderer/releases/download/v0.2.0/forge-0.2.0-linux-x86_64.tar.gz). They are unsigned. Check them against [SHA-256](https://github.com/DXtR1337/forge-renderer/releases/download/v0.2.0/SHA256SUMS.txt).
 
 ## Inside a frame
 

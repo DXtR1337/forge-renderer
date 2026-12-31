@@ -6,6 +6,7 @@
 #include "gl.hpp"
 #include "image.hpp"
 #include "print.hpp"
+#include "gltf.hpp"
 #include "film.hpp"
 #include "glb.hpp"
 #include "ink.hpp"
@@ -35,10 +36,12 @@ const char* usage = R"(Forge 0.2.0   |   C++ / OpenGL cinematic renderer
   forge plan|scout|preview|film MOVIE.json [--draft] [--max-samples N]
   forge info
   forge check [--shaders DIR]
-  forge render [--scene keeper|kite|chronometer|meridian|eclipse | --obj FILE | --input FILE] [options]
+  forge render [--scene keeper|kite|chronometer|meridian|eclipse | --gltf FILE | --obj FILE | --input FILE]
+               [options]
   forge render --record SHOT.json [--path ink] [options]
   forge export --input STAGE.png --out motion.glb
-  forge export [--scene keeper|kite|chronometer|meridian|eclipse | --obj FILE | --input FILE] --out FILE [options]
+  forge export [--scene keeper|kite|chronometer|meridian|eclipse | --gltf FILE | --obj FILE | --input FILE]
+               --out FILE [options]
 
 Scene and motion
   --width N --height N    Pixel dimensions (default 960 by 540)
@@ -47,6 +50,9 @@ Scene and motion
   --exposure N             Fraction of one frame, 0..1 (default 0.5)
   --frames N --start N     Frame count and first frame index (default 1 and 0)
   --fps N                  Time base of procedural animation (default 24)
+  --gltf FILE              Read a .glb or .gltf scene with its animation, also from Blender (docs/gltf.md)
+  --camera NAME            Look through this camera of the glTF file (default the first one)
+  --clip NAME              Play this animation of the glTF file alone (default all of them together)
   --up y|z                 Input OBJ up axis (default y)
   --input FILE             Read a .forge stream or one Stage PNG with an embedded scene
   --record FILE            Read one shot of a recorded, drawn scene (docs/record.md), 24 frames a second
@@ -57,6 +63,7 @@ Scene and motion
   --lean                   With --record -: prepare fewer frames ahead, in about half the memory
   --orbit DEGREES          Rotate each camera about its focus point, Z up
   --distance RATIO         Multiply the camera distance to its focus point, 0.01..100
+  --ev N                   Make the picture brighter by N stops, or darker, -16..16 (not for path ink)
   --effect none|horizon|embers|jet  Volume or lens effect for a scene stream
 
 Rendering
@@ -136,10 +143,10 @@ u32 maskBits(const string& s) {
 struct Command {
     Options o;
     string action, scene = "meridian", filter = "guided", mode = "packed", up = "y", effect;
-    fs::path out, input, obj, pfm, stats, sums, json, negative, inkStyle, record, home;
-    string track;
+    fs::path out, input, obj, gltf, pfm, stats, sums, json, negative, inkStyle, record, home;
+    string track, clip, camera;
     std::set<string> given;
-    float orbit = 0, distance = 1;
+    float orbit = 0, distance = 1, ev = 0;
     bool discard = false, force = false, sceneFlag = false, staticHub = false, partial = false, lean = false,
          unknown = false;
 };
@@ -170,6 +177,12 @@ Command parse(const std::vector<string>& args) {
             c.sceneFlag = true;
         } else if (key == "--obj")
             c.obj = fs::u8path(value());
+        else if (key == "--gltf")
+            c.gltf = fs::u8path(value());
+        else if (key == "--camera")
+            c.camera = value();
+        else if (key == "--clip")
+            c.clip = value();
         else if (key == "--up")
             c.up = value();
         else if (key == "--shutter")
@@ -192,7 +205,7 @@ Command parse(const std::vector<string>& args) {
             c.force = true;
         else if (key == "--input")
             c.input = fs::u8path(value());
-        else if (key == "--orbit" || key == "--distance") {
+        else if (key == "--orbit" || key == "--distance" || key == "--ev") {
             std::istringstream token(value());
             float x = 0;
             if (!(token >> x) || !token.eof() || !std::isfinite(x))
@@ -201,6 +214,10 @@ Command parse(const std::vector<string>& args) {
                 if (std::abs(x) > 3600)
                     throw runtime_error("Expected --orbit between -3600 and 3600");
                 c.orbit = x;
+            } else if (key == "--ev") {
+                if (std::abs(x) > 16)
+                    throw runtime_error("Expected --ev between -16 and 16");
+                c.ev = x;
             } else {
                 if (x < .01f || x > 100)
                     throw runtime_error("Expected --distance between 0.01 and 100");
@@ -322,7 +339,8 @@ Command parse(const std::vector<string>& args) {
         throw runtime_error("Lamp masks require --negative");
     if (o.groupA & o.groupB)
         throw runtime_error("Lamp masks overlap");
-    if (c.staticHub && (c.action != "render" || c.scene != "meridian" || !c.input.empty() || !c.obj.empty()))
+    if (c.staticHub && (c.action != "render" || c.scene != "meridian" || !c.input.empty() || !c.obj.empty() ||
+                        !c.gltf.empty()))
         throw runtime_error("--static-hub requires rendering the built-in Meridian scene");
     o.profileSteps = !c.json.empty();
     if (o.countRays && c.json.empty())
@@ -342,7 +360,9 @@ Command parse(const std::vector<string>& args) {
         throw runtime_error("--pose-ahead needs an independent file or built-in scene");
     if (c.action == "check" || c.action == "info")
         return c;
-    if (int(!c.input.empty()) + int(!c.obj.empty()) + int(!c.record.empty()) + int(c.sceneFlag) > 1)
+    if (int(!c.input.empty()) + int(!c.obj.empty()) + int(!c.gltf.empty()) + int(!c.record.empty()) +
+            int(c.sceneFlag) >
+        1)
         throw runtime_error("Choose only one scene source");
     if (c.scene != "meridian" && c.scene != "eclipse" && c.scene != "chronometer" && c.scene != "keeper" &&
         c.scene != "kite")
@@ -369,6 +389,9 @@ Command parse(const std::vector<string>& args) {
         throw runtime_error("Expected y or z for --up");
     if (c.obj.empty() && seen.count("--up"))
         throw runtime_error("--up requires --obj");
+    for (auto key : {"--camera", "--clip"})
+        if (c.gltf.empty() && seen.count(key))
+            throw runtime_error(string(key) + " requires --gltf");
     if (o.rows % 8 != 0)
         throw runtime_error("--rows must be a multiple of eight");
     if (o.tile != 2 && o.tile != 4 && o.tile != 8)
@@ -402,7 +425,7 @@ Command parse(const std::vector<string>& args) {
                          "--no-detail",  "--quick-edges", "--refit",      "--batch",    "--rows",
                          "--upload",     "--builder",     "--flush",      "--effect",   "--pfm",
                          "--sums",       "--audit",       "--count-rays", "--negative", "--motion-window",
-                         "--pose-ahead", "--local-stack"})
+                         "--pose-ahead", "--local-stack", "--ev"})
             if (seen.count(key))
                 throw runtime_error(string(key) + " has no meaning with --path ink");
         o.spp = 1; // what the reports say
@@ -484,7 +507,7 @@ void checkDestination(const fs::path& path, const Command& c) {
         if (!fs::is_regular_file(path) || !c.force)
             throw runtime_error("Refusing to overwrite " + path.u8string() +
                                 " (use --force for existing files)");
-        for (auto& input : {c.obj, c.input, c.o.oidn, c.inkStyle, c.record})
+        for (auto& input : {c.obj, c.gltf, c.input, c.o.oidn, c.inkStyle, c.record})
             if (!input.empty() && input != "-" && fs::equivalent(path, input))
                 throw runtime_error("Output is also an input");
     }
@@ -724,6 +747,17 @@ int run(const std::vector<string>& args) {
         if (!input)
             throw runtime_error("Cannot open OBJ");
         world = studio(readObj(input, c.up == "y"));
+    } else if (!c.gltf.empty()) {
+        std::vector<string> notes;
+        GltfOptions g;
+        g.clip = c.clip;
+        g.camera = c.camera;
+        g.aspect = float(o.width) / float(o.height);
+        g.decode = film::decodePicture;
+        g.notes = &notes;
+        world = readGltf(c.gltf, g);
+        for (const auto& line : notes)
+            std::cerr << "Note: " << line << ".\n";
     } else if (!photo)
         world = c.scene == "eclipse"       ? eclipse()
                 : c.scene == "chronometer" ? chronometer()
@@ -731,7 +765,7 @@ int run(const std::vector<string>& args) {
                 : c.scene == "kite"        ? kite()
                 : c.staticHub              ? meridianStaticHub()
                                            : meridian();
-    reframe(world, c.orbit, c.distance);
+    reframe(world, c.orbit, c.distance, c.ev);
     if (!c.inkStyle.empty())
         readInkStyles(c.inkStyle, world);
     o.replay = c.input.empty();

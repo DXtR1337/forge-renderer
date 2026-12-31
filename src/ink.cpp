@@ -161,7 +161,8 @@ class Drawing {
                      parts = count < 32768 ? 1 : most;
         std::vector<std::future<bool>> others;
         for (size_t i = 1; i < parts; ++i)
-            others.push_back(std::async(std::launch::async, work, count * i / parts, count * (i + 1) / parts));
+            others.push_back(
+                std::async(std::launch::async, work, count * i / parts, count * (i + 1) / parts));
         bool all = work(0, count / parts);
         for (auto& f : others)
             all &= f.get();
@@ -505,10 +506,14 @@ Lights choose(const Stage& s, V subject, float size) {
         const Row &at = s.rows[size_t(16 + 4 * i)], &flux = s.rows[size_t(17 + 4 * i)];
         V d = at.w < 0 ? at.xyz : at.xyz - subject;
         const float away = square(d), soft = away + size * size,
-                    power = luma(flux.xyz) * flux.w * (at.w < 0 ? 1.f : away / std::max(soft * soft, 1e-12f));
-        if (!(power > 0) || !(square(d) > 1e-12f))
+                    strength =
+                        luma(flux.xyz) * flux.w * (at.w < 0 ? 1.f : away / std::max(soft * soft, 1e-12f));
+        if (!(strength > 0) || !(square(d) > 1e-12f))
             continue;
         d = unit(d);
+        const float power = strength * lampCone(s, i, d);
+        if (!(power > 0))
+            continue;
         const float peak = std::max(flux.xyz.x, std::max(flux.xyz.y, flux.xyz.z));
         if (power > best) {
             best = power;

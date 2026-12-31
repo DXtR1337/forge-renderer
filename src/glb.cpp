@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "glb.hpp"
+#include "geometry.hpp"
 #include "json.hpp"
 #include <cstring>
 #include <numeric>
@@ -291,15 +292,58 @@ struct BinaryScene {
                              {"extras", obj({{"radius", r[k].w},
                                              {"axisU", xyz(yUp(r[k + 2].xyz))},
                                              {"axisV", xyz(yUp(r[k + 3].xyz))}})}});
+            // Lamps that shine one way: a sun far off, a cone and a panel. The node turns them.
+            const float scale = r[k + 2].w, offset = r[k + 3].w;
+            const bool sun = r[k].w < 0, aimed = sun || scale > 0;
+            auto turn = [&](const Stage& s) {
+                Stage t;
+                const V right = s.rows[k + 2].xyz;
+                t.rows[3].xyz = unit(sun ? -s.rows[k].xyz : cross(right, s.rows[k + 3].xyz));
+                t.rows[1].xyz = sun ? geometry::tangent(t.rows[3].xyz) : unit(right);
+                t.rows[2].xyz = cross(t.rows[1].xyz, t.rows[3].xyz);
+                return rotation(t);
+            };
+            if (sun) {
+                lamp["type"] = "directional";
+                lamp["extras"] = obj({{"radius", -r[k].w}});
+            } else if (aimed) {
+                lamp["type"] = "spot";
+                lamp["spot"] = Json::object();
+                if (offset != 0) {
+                    const float outer = std::clamp(-offset / scale, -1.f, 1.f);
+                    lamp["spot"] = obj({{"innerConeAngle", std::acos(std::min(1.f, outer + 1 / scale))},
+                                        {"outerConeAngle", std::acos(outer)}});
+                    lamp["extras"] = obj({{"radius", r[k].w}});
+                } else
+                    lamp["extras"] = obj({{"radius", r[k].w},
+                                          {"axisU", xyz({length(r[k + 2].xyz), 0, 0})},
+                                          {"axisV", xyz({0, length(r[k + 3].xyz), 0})}});
+            }
             sources.list.push_back(std::move(lamp));
             auto link = obj({{"KHR_lights_punctual", obj({{"light", j}})}});
-            int dest = node(obj({{"name", "Light " + std::to_string(j)},
-                                 {"translation", xyz(yUp(r[k].xyz))},
-                                 {"extensions", link}}));
+            auto stand = obj({{"name", "Light " + std::to_string(j)}, {"extensions", link}});
+            if (!sun)
+                stand["translation"] = xyz(yUp(r[k].xyz));
+            if (aimed) {
+                const auto q = turn(poses[0].stage);
+                stand["rotation"] = list({q[0], q[1], q[2], q[3]});
+            }
+            int dest = node(std::move(stand));
             std::vector<V> positions;
-            for (auto i : order)
+            std::vector<Quaternion> turns;
+            for (auto i : order) {
                 positions.push_back(yUp(poses[i].stage.rows[k].xyz));
-            transforms(dest, "translation", positions);
+                if (aimed)
+                    turns.push_back(turn(poses[i].stage));
+                if (turns.size() > 1 && std::inner_product(turns.back().begin(), turns.back().end(),
+                                                           turns[turns.size() - 2].begin(), 0.f) < 0)
+                    for (auto& part : turns.back())
+                        part = -part;
+            }
+            if (!sun)
+                transforms(dest, "translation", positions);
+            if (aimed)
+                transforms(dest, "rotation", turns);
         }
         used.insert("KHR_lights_punctual");
         doc["extensions"] = obj({{"KHR_lights_punctual", obj({{"lights", sources}})}});

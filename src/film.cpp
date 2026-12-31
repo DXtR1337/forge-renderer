@@ -567,6 +567,11 @@ Json execute(const Json& request, Job job) {
     result["samples"] = samples;
     if (!job.alternatives)
         result[preview ? "picks" : "ranges"] = std::move(changes);
+    if (!t.notes.empty()) {
+        result["notes"] = Json::array();
+        for (const auto& line : t.notes)
+            result["notes"].list.emplace_back(line);
+    }
     result["fps"] = t.fps;
     result["size"] = std::to_string(t.width) + "x" + std::to_string(t.height);
     if (job.bounded && samples > job.budget) {

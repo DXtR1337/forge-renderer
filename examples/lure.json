@@ -1,0 +1,7 @@
+{
+  "fps": 24, "size": [1920, 1080], "path": "film", "spp": 5, "shutter": 5,
+  "shots": [
+    {"id":"wide","scene":"lure.glb","camera":"Wide","start":0.04167,"frames":81},
+    {"id":"close","scene":"lure.glb","camera":"Close","start":3.41667,"frames":63,"path":"ink"}
+  ]
+}

@@ -467,7 +467,8 @@ vec3 lampAt(int i, vec3 x, out vec3 wi, out float dist) {
     vec3 a = l.pos.xyz - x;
     dist = length(a);
     wi = a / max(dist, 1e-6);
-    return l.flux.rgb * max(l.flux.w, 0.) / (dist * dist + l.pos.w * l.pos.w + .0001);
+    float cone = l.r.w != 0. ? lampCone(l, wi) : 1.;
+    return l.flux.rgb * max(l.flux.w, 0.) * cone / (dist * dist + l.pos.w * l.pos.w + .0001);
 }
 void airPass(ivec2 lp, ivec2 size) {
     ivec2 ip = min(lp * 4 + 2, size - 1);

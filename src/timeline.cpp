@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "film.hpp"
 #include "print.hpp"
+#include "gltf.hpp"
 #include <fstream>
 #include <set>
 
@@ -149,8 +150,40 @@ string stageId(const Exposure& shot) {
     return id;
 }
 
-std::shared_ptr<Source> probe(const string& value, const fs::path& root) {
+bool isModel(const string& value) {
+    const auto ext = fs::u8path(value).extension();
+    return ext == ".glb" || ext == ".gltf";
+}
+std::shared_ptr<Source> probe(const string& value, const fs::path& root, const string& clip,
+                              const string& camera) {
     auto s = std::make_shared<Source>();
+    if (isModel(value)) {
+        s->file = localAsset(root, value);
+        s->kind = "gltf";
+        s->clip = clip;
+        s->camera = camera;
+        U64 h = fingerprint(nullptr, 0);
+        for (const auto& part : gltfFiles(s->file)) {
+            const U64 one = fileId(part);
+            h = fingerprint(&one, sizeof(one), h);
+        }
+        s->id = "gltf-" + hex(h) + "|" + Json::quote(clip) + Json::quote(camera);
+        GltfOptions o;
+        o.clip = clip;
+        o.camera = camera;
+        o.decode = [](const Bytes&) { // a plan needs no pictures
+            Picture p;
+            p.width = p.height = 1;
+            p.rgba.assign(4, 255);
+            return p;
+        };
+        o.notes = &s->notes;
+        GltfInfo info;
+        readGltf(s->file, o, &info);
+        s->lights = info.lights;
+        s->seconds = info.seconds;
+        return s;
+    }
     if (value == "meridian" || value == "chronometer" || value == "eclipse" || value == "keeper" ||
         value == "kite") {
         s->kind = s->id = value;
@@ -160,7 +193,8 @@ std::shared_ptr<Source> probe(const string& value, const fs::path& root) {
     auto ext = fs::u8path(value).extension().u8string();
     if (ext != ".png" && ext != ".obj" && ext != ".forge")
         throw runtime_error(
-            "scene must be keeper, kite, meridian, chronometer, eclipse, a Stage PNG, OBJ or .forge");
+            "scene must be keeper, kite, meridian, chronometer, eclipse, a glTF file, a Stage PNG, OBJ or "
+            ".forge");
     s->file = localAsset(root, value);
     s->kind = ext;
     if (ext == ".forge") {
@@ -245,7 +279,8 @@ Timeline::Timeline(const Json& input, const Job& job) {
     InkLook look;
     string palette;
     if (input.has("shots")) {
-        input.only("film", {"fps", "size", "spp", "shutter", "exposure", "path", "ink", "ink_style", "shots"});
+        input.only("film",
+                   {"fps", "size", "spp", "shutter", "exposure", "path", "ink", "ink_style", "shots"});
         defaultPath = input.get("path", defaultPath);
         verifyPath(defaultPath);
         if (input.has("ink"))
@@ -285,10 +320,10 @@ Timeline::Timeline(const Json& input, const Job& job) {
         Shot s;
         const string row = "shots[" + std::to_string(shots.size()) + "]";
         try {
-            item.only(row, {"id",    "scene", "seconds", "frames", "start", "speed",   "ease",
-                            "orbit", "zoom",  "roll",    "light",  "lamp",  "ev",      "focus",
-                            "fstop", "track", "macro",   "at",     "trim",  "reverse", "path",
-                            "ink",   "ink_style"});
+            item.only(row,
+                      {"id",   "scene",   "seconds", "frames", "start",     "speed", "ease",  "orbit", "zoom",
+                       "roll", "light",   "lamp",    "ev",     "focus",     "fstop", "track", "macro", "at",
+                       "trim", "reverse", "path",    "ink",    "ink_style", "clip",  "camera"});
             string path = item.get("path", defaultPath);
             verifyPath(path);
             s.fastFilm = path == "film";
@@ -312,9 +347,32 @@ Timeline::Timeline(const Json& input, const Job& job) {
                 throw runtime_error("Give each shot a unique id of 1 to 64 bytes");
             if (item.has("seconds") && item.has("frames"))
                 throw runtime_error("Choose seconds or frames");
+            const string value = item.get("scene", "meridian");
+            const string clip = item.get("clip", ""), camera = item.get("camera", "");
+            if (!isModel(value) && (item.has("clip") || item.has("camera")))
+                throw runtime_error("clip and camera choose from a glTF file");
+            const auto source = [&] {
+                auto& known = sources[value + '\n' + clip + '\n' + camera];
+                if (!known) {
+                    known = probe(value, job.root, clip, camera);
+                    for (const auto& line : known->notes)
+                        if (std::find(notes.begin(), notes.end(), value + ": " + line) == notes.end())
+                            notes.push_back(value + ": " + line);
+                }
+                return known;
+            };
+            if (item.has("start"))
+                s.start = item.at("start").real("start", 0, 86400);
+            if (item.has("speed"))
+                s.speed = item.at("speed").real("speed", -100, 100);
+            // A glTF file knows how long it is.
+            int whole = 2 * fps;
+            if (isModel(value) && !item.has("seconds") && !item.has("frames") && s.speed > 0)
+                if (const double left = (source()->seconds - s.start) * fps / s.speed; left > .5)
+                    whole = int(std::min(std::llround(left) + 1ll, 216000ll));
             s.count = item.has("seconds")
                           ? int(std::llround(item.at("seconds").real("seconds", 0, 3600) * fps))
-                          : item.getInt("frames", 2 * fps, 1, 216000);
+                          : item.getInt("frames", whole, 1, 216000);
             const int duration = s.count;
             if (s.count < 1 || s.count > 216000)
                 throw runtime_error("Use 1 to 216000 frames per source");
@@ -335,16 +393,10 @@ Timeline::Timeline(const Json& input, const Job& job) {
                 throw runtime_error("Expected at least one frame per shot, at most 216000 in total");
             s.first = frames;
             frames += s.count;
-            string value = item.get("scene", "meridian");
             if (s.drawn && value == "eclipse")
-                throw runtime_error("path ink cannot draw eclipse. Its black hole is a screen effect of the tracer");
-            if (!sources.count(value))
-                sources.emplace(value, probe(value, job.root));
-            s.src = sources.at(value);
-            if (item.has("start"))
-                s.start = item.at("start").real("start", 0, 86400);
-            if (item.has("speed"))
-                s.speed = item.at("speed").real("speed", -100, 100);
+                throw runtime_error(
+                    "path ink cannot draw eclipse. Its black hole is a screen effect of the tracer");
+            s.src = source();
             if (!s.src->poses.empty()) {
                 for (int j : {s.tick(0), s.tick(s.count - 1), s.drawing(s.in)}) {
                     int p = clipIndex(s, j / double(fps), fps);
@@ -555,6 +607,13 @@ World Timeline::open(const Shot& initial, std::shared_ptr<std::istream>& keep,
     else if (src.kind == ".obj") {
         std::ifstream in(src.file);
         w = studio(readObj(in));
+    } else if (src.kind == "gltf") {
+        GltfOptions o;
+        o.clip = src.clip;
+        o.camera = src.camera;
+        o.aspect = float(width) / float(height);
+        o.decode = decodePicture;
+        w = readGltf(src.file, o);
     } else if (src.kind == ".png") {
         auto stage = readExposure(src.file);
         if (stageId(stage) != src.id)

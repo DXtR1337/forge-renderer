@@ -100,10 +100,11 @@ Project defaults are 1920 × 1080 at 60 fps, 24 samples per pixel and 3 shutter 
 | Field | Meaning |
 | --- | --- |
 | `id` | Unique shot name. Defaults to its initial one-based position. Use explicit names when reordering. |
-| `scene` | `keeper`, `kite`, `chronometer`, `meridian`, `eclipse`, a project-relative OBJ, a Stage PNG or a .forge stream. |
+| `scene` | `keeper`, `kite`, `chronometer`, `meridian`, `eclipse`, a project-relative OBJ, [glTF or GLB](gltf.md), a Stage PNG or a .forge stream. |
+| `camera`, `clip` | Only for glTF: the camera to look through and the single animation to play, by name. Without them the first camera and all animations. |
 | `path` | `packed` traces every ray and is the default. `film` is made for motion and applies the [film look](film-look.md). `hybrid` keeps traced soft shadows. `ink` [draws the shot](ink.md#in-a-movie). Set it for the project or for one shot. |
 | `ink`, `ink_style` | Only for path `ink`: the controls of `--ink` as an object, such as `{"line":1.4,"hold":3}`, and a palette file inside the project. Set for the project, they are the start for every drawn shot. |
-| `seconds` or `frames` | Length. Defaults to two seconds. Durations round to the nearest frame. |
+| `seconds` or `frames` | Length. Defaults to two seconds, for glTF to the length of its animation. Durations round to the nearest frame. |
 | `start`, `speed` | Source time in seconds and playback multiplier. Zero speed freezes source motion. Camera tracks still run. |
 | `orbit`, `roll` | Degrees around the focus point or around the viewing direction. |
 | `zoom`, `focus` | Positive factors. Zoom moves the camera closer. Focus scales the focus distance. |
@@ -118,7 +119,7 @@ Project defaults are 1920 × 1080 at 60 fps, 24 samples per pixel and 3 shutter 
 
 Animate `orbit`, `roll`, `zoom`, `focus`, `fstop`, `light` or `ev` with a constant, `[from,to]` or `{"from":1,"to":2,"last":12,"ease":"in"}`. The last form can omit `from`, `last` or `ease`. Tail edits begin halfway between the preceding frame and the first edited frame. The camera, focus and lamps are evaluated at every shutter tap.
 
-An OBJ uses the built-in turntable. A Stage PNG uses its central pose frozen in 3D. A .forge stream supplies one pose per frame at the project rate. A single pose is held. When retiming a clip Forge selects the nearest source pose and animates the camera continuously across the shutter. Export a full multi-phase stream to the lower-level `render` command when actor motion needs distinct source poses inside each exposure.
+An OBJ uses the built-in turntable. A glTF scene plays its own animation at any speed, with a pose for every shutter tap. A Stage PNG uses its central pose frozen in 3D. A .forge stream supplies one pose per frame at the project rate. A single pose is held. When retiming a clip Forge selects the nearest source pose and animates the camera continuously across the shutter. Export a full multi-phase stream to the lower-level `render` command when actor motion needs distinct source poses inside each exposure.
 
 ## Keep the expensive work
 

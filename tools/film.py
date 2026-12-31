@@ -58,8 +58,11 @@ def main():
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--scene", choices=["keeper", "kite", "chronometer", "meridian", "eclipse"])
     source.add_argument("--obj", type=Path)
+    source.add_argument("--gltf", type=Path, help=".glb or .gltf file with its animation, also from Blender")
     source.add_argument("--input", type=Path, help="Forge file or - for stdin, one pose per shutter phase from the first pose. --start does not seek.")
     parser.add_argument("--up", choices=("y", "z"), help="vertical axis for an OBJ")
+    parser.add_argument("--camera", metavar="NAME", help="camera of a glTF file")
+    parser.add_argument("--clip", metavar="NAME", help="single animation of a glTF file")
     parser.add_argument("--effect", choices=("none", "horizon", "embers", "jet"), help="stream effect")
     parser.add_argument("--exposure", type=float, default=.5, help="fraction of frame for procedural motion")
     parser.add_argument("--tile", type=int, choices=(2, 4, 8))
@@ -115,6 +118,8 @@ def main():
         parser.error("Exposure must be between zero and one")
     if args.up and not args.obj:
         parser.error("--up requires --obj")
+    if (args.camera or args.clip) and not args.gltf:
+        parser.error("--camera and --clip require --gltf")
     if args.effect and not args.input:
         parser.error("--effect requires --input")
     if args.tile and args.path != "tiles":
@@ -134,6 +139,11 @@ def main():
         source_args = ["--input", args.input]
     elif args.obj:
         source_args = ["--obj", args.obj]
+    elif args.gltf:
+        source_args = ["--gltf", args.gltf]
+        for key in ("camera", "clip"):
+            if getattr(args, key):
+                source_args.extend(["--" + key, getattr(args, key)])
     else:
         source_args = ["--scene", args.scene or "meridian"]
     renderer = [program(args.executable), "render", *source_args, "--out", "-",

@@ -77,7 +77,9 @@ In the horizon shader, row 13 is the lens centre and capture radius. Row 14 hold
 
 For a metre scene, aperture radius is `focal_mm * 0.0005 / f_number`. Camera right is the normalized cross product of forward and world up. Camera up is right crossed with forward.
 
-Light `k` starts at row `16 + 4*k`. Its first row holds position XYZ and radius. A negative radius selects a directional light, with a unit direction in XYZ and the magnitude as angular spread. The second row holds linear RGB and energy. Optional third and fourth rows contain world-space half-width and half-height vectors of a rectangular source. Unused rows must still be written. The maximum light count is 32.
+Light `k` starts at row `16 + 4*k`. Its first row holds position XYZ and radius. A negative radius selects a directional light, with a unit direction in XYZ and the magnitude as angular spread. The second row holds linear RGB and energy. Optional third and fourth rows contain world-space half-width and half-height vectors of a rectangular source. Unused rows must still be written.
+
+W of the third row aims the lamp along the cross product of the third and fourth row. With 0 it shines to all sides. With 1 there and 0 in the fourth W it is a panel: full strength straight ahead, falling with the cosine, nothing behind. With both set it is a spot: at an angle with cosine `c` it gives `clamp(c * W3 + W4, 0, 1)` squared, as in `KHR_lights_punctual`. The maximum light count is 32.
 
 Send the centre pose first. For three phases, send the earlier and later poses next. Higher odd counts add symmetric pairs moving outward. A five-phase frame with 50 spp allocates ten paths to each pose. The first phase controls focus, central geometry and display lighting. The denoiser can integrate guide channels over all phases.
 

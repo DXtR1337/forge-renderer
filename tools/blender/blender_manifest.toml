@@ -1,0 +1,18 @@
+schema_version = "1.0.0"
+
+id = "forge_render"
+version = "0.1.0"
+name = "Forge Render"
+tagline = "Render the scene with Forge at the press of a button"
+maintainer = "DXtR1337"
+type = "add-on"
+website = "https://github.com/DXtR1337/forge-renderer"
+tags = ["Render", "Import-Export"]
+blender_version_min = "5.2.0"
+license = ["SPDX:MIT"]
+
+[permissions]
+files = "Write the scene and pictures next to the blend file"
+
+[build]
+paths_exclude_pattern = ["__pycache__/", "/.git/", "/*.zip", "tmp-*"]

@@ -308,6 +308,8 @@ vec3 direct(vec3 p, vec3 v, Surf s, vec2 xi) {
         }
 #endif
         float fall = isSun ? 1. : 1. / (dot(axis, axis) + radius * radius + .0001);
+        if (l.r.w != 0.)
+            fall *= lampCone(l, wi);
         vec3 c = (df + sp) * l.flux.rgb * power * fall;
         float wt = lumin(c);
         if (wt <= 1e-6)

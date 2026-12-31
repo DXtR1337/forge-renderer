@@ -7,7 +7,9 @@
 #include <chrono>
 #include <cstring>
 #include <fstream>
+#include <future>
 #include <iostream>
+#include <thread>
 #include <unordered_map>
 
 namespace forge {
@@ -144,14 +146,38 @@ class Drawing {
     void append(World& world, const Mesh& mesh, bool moving) {
         const u32 base = u32(vertices.size());
         vertices.insert(vertices.end(), mesh.vertices.begin(), mesh.vertices.end());
-        for (const auto& f : mesh.faces)
-            faces.push_back({f.a + base, f.b + base, f.c + base, field(world, f.m, moving)});
+        faces.reserve(faces.size() + mesh.faces.size());
+        u32 word = 0, paint = 0; // neighbours mostly share their material
+        for (const auto& f : mesh.faces) {
+            if (&f == mesh.faces.data() || f.m != word)
+                paint = field(world, word = f.m, moving);
+            faces.push_back({f.a + base, f.b + base, f.c + base, paint});
+        }
+    }
+    // Work on a few parts of a range at once. Every part answers for itself, so their number does not reach
+    // the picture. Returns whether all of them said yes.
+    template <class F> static bool spread(size_t count, F work) {
+        const size_t most = std::clamp<size_t>(std::thread::hardware_concurrency() / 2, 1, 4),
+                     parts = count < 32768 ? 1 : most;
+        std::vector<std::future<bool>> others;
+        for (size_t i = 1; i < parts; ++i)
+            others.push_back(std::async(std::launch::async, work, count * i / parts, count * (i + 1) / parts));
+        bool all = work(0, count / parts);
+        for (auto& f : others)
+            all &= f.get();
+        return all;
     }
     static void toEye(const Eye& e, V p, double* c) {
         const double d[3]{p.x - e.p[0], p.y - e.p[1], p.z - e.p[2]};
         c[0] = d[0] * e.x[0] + d[1] * e.x[1] + d[2] * e.x[2];
         c[1] = d[0] * e.y[0] + d[1] * e.y[1] + d[2] * e.y[2];
         c[2] = d[0] * e.z[0] + d[1] * e.z[1] + d[2] * e.z[2];
+    }
+    // The nearest whole number, halves away from zero. This is llround without the call.
+    static std::int32_t round(double v) {
+        const auto n = std::int32_t(v);
+        const double rest = v - n;
+        return n + (rest >= .5) - (rest <= -.5);
     }
     static bool project(const Eye& e, const double* c, Point& out) {
         out = {0, 0, -1, 0};
@@ -160,8 +186,7 @@ class Drawing {
         const double x = e.w + 2 * e.focal * c[0] / c[2], y = e.h - 2 * e.focal * c[1] / c[2];
         if (std::abs(x) > guard + 1 || std::abs(y) > guard + 1)
             return false;
-        out = {std::int32_t(std::llround(x * unit)), std::int32_t(std::llround(y * unit)), float(1 / c[2]),
-               0};
+        out = {round(x * unit), round(y * unit), float(1 / c[2]), 0};
         return true;
     }
     // Cut a triangle that reaches behind the camera or far outside the frame.
@@ -337,12 +362,15 @@ class Drawing {
             e.y[k] = s.rows[2].xyz[k];
             e.z[k] = s.rows[3].xyz[k];
         }
-        bool whole = true;
-        for (size_t i = 0; i < bodies; ++i) {
-            double c[3];
-            toEye(e, vertices[i].p, c);
-            whole &= project(e, c, points[i]);
-        }
+        const bool whole = spread(bodies, [&](size_t from, size_t to) {
+            bool all = true;
+            for (size_t i = from; i < to; ++i) {
+                double c[3];
+                toEye(e, vertices[i].p, c);
+                all &= project(e, c, points[i]);
+            }
+            return all;
+        });
         if (!whole)
             for (size_t i = 0; i < casters; ++i) {
                 const Face f = faces[i];
@@ -824,13 +852,40 @@ void renderInk(World& world, const Options& o, const Submit& submit) {
         validateMesh(pose.moving, world.drawn && pose.ink ? pose.ink->styles.size() : world.materials.size());
         return pose;
     };
+    const auto frameAt = [&](int n) {
+        return o.frameIndices.empty() ? o.start + n : o.frameIndices[size_t(n)];
+    };
+    const auto drawingAt = [&](int frame) {
+        return frame >= 0 ? frame / hold : -((-frame + hold - 1) / hold);
+    };
+    // The cast is drawn on every second frame and held, the camera moves on each. A scene that knows its
+    // stage without its mesh is asked for a mesh once per drawing, and for the next one while the card works
+    // on this one.
+    const bool apart = world.stage && !world.drawn && o.replay;
+    struct Cast {
+        Mesh mesh;
+        double ms = 0;
+    };
+    const auto cast = [&](int drawing) {
+        const auto t = Clock::now();
+        Cast c;
+        c.mesh = std::move(ask(drawing * hold).moving);
+        c.ms = elapsed(t);
+        return c;
+    };
+    std::future<Cast> ahead;
     const float unitLine = float(std::min(w, h)) / 1080.f;
     for (int n = 0; n < o.frames; ++n) {
         const auto t = Clock::now();
-        r.index = o.frameIndices.empty() ? o.start + n : o.frameIndices[size_t(n)];
-        // The cast is drawn on every second frame and held, the camera moves on each. A stream only goes
-        // forward, so there a drawing starts with the first pose of its group that has arrived.
-        const Pose whole = ask(r.index);
+        r.index = frameAt(n);
+        double waited = 0, animated = 0;
+        // A stream only goes forward, so there a drawing starts with the first pose of its group that has
+        // arrived.
+        Pose whole;
+        if (apart)
+            world.stage(whole.stage, double(r.index) / o.fps);
+        else
+            whole = ask(r.index);
         validateStage(whole.stage);
         const InkPose* ink = world.drawn ? whole.ink.get() : nullptr;
         if (world.drawn && !ink)
@@ -862,9 +917,7 @@ void renderInk(World& world, const Options& o, const Submit& submit) {
                 validateMesh(pose.moving, ink->styles.size());
             }
             // A record keeps its own time and says itself when the figures change.
-            const int drawingIndex = ink            ? ink->drawing
-                                     : r.index >= 0 ? r.index / hold
-                                                    : -((-r.index + hold - 1) / hold);
+            const int drawingIndex = ink ? ink->drawing : drawingAt(r.index);
             // Its patches of tone, brows and strokes follow the camera, so every frame is painted for itself.
             // A held one would carry the camera of whichever frame the clip began with.
             const bool fresh = ink || drawingIndex != held || n == 0;
@@ -876,7 +929,18 @@ void renderInk(World& world, const Options& o, const Submit& submit) {
                 }
                 if (ink)
                     drawing.paint(world, pose.moving, *ink);
-                else if (o.replay && drawingIndex * hold != r.index)
+                else if (apart) {
+                    const auto wait = Clock::now();
+                    const Cast now = ahead.valid() ? ahead.get() : cast(drawingIndex);
+                    waited = elapsed(wait);
+                    animated = now.ms;
+                    drawing.move(world, now.mesh);
+                    for (int next = n + 1; next < o.frames; ++next)
+                        if (const int other = drawingAt(frameAt(next)); other != drawingIndex) {
+                            ahead = std::async(std::launch::async, cast, other);
+                            break;
+                        }
+                } else if (o.replay && drawingIndex * hold != r.index)
                     drawing.move(world, ask(drawingIndex * hold).moving);
                 else
                     drawing.move(world, pose.moving);
@@ -891,7 +955,8 @@ void renderInk(World& world, const Options& o, const Submit& submit) {
             // The map stores the number of a triangle as a float.
             if (drawing.faces.size() >= size_t(1) << 24)
                 throw runtime_error("Ink takes at most 16777215 triangles in a frame");
-            r.cpuMs = elapsed(t);
+            r.cpuMs = elapsed(t) - waited + animated;
+            r.prepWaitMs = waited;
 
             Frame f;
             const V subject = drawing.cast.empty()

@@ -215,6 +215,17 @@ class Ink(unittest.TestCase):
             alone = self.render("--scene", "kite", "--start", 6 + j)
             self.assertTrue(whole[size * j:size * (j + 1)] == alone, f"frame {j}")
 
+    def test_mesh_ahead(self):
+        # A built-in scene makes the mesh of the next drawing on another thread and asks for the stage alone while a
+        # drawing is held. A stream brings whole poses in turn. Both have to end in the same bytes.
+        clip = ("--start", 6, "--frames", 7)
+        self.cli("export", "--scene", "meridian", *clip, "--out", "clip.forge")
+        for hold in 2, 3:
+            with self.subTest(hold=hold):
+                look = ("--ink", f"hold={hold}")
+                self.assertTrue(self.render("--scene", "meridian", *clip, *look) ==
+                                self.render("--input", "clip.forge", *clip, *look))
+
     def test_every_control(self):
         # Each control in a picture where its work can be counted. The strokes, patches, steps, shadows and held
         # drawings have tests of their own above; here every key still has to pull the right way.

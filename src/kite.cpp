@@ -637,7 +637,17 @@ World kite() {
     const Mesh open = makeHead(m, false), shut = makeHead(m, true), hair = makeHair(m), boots = makeBoots(m),
                right = makeFist(m, -1), left = makeFist(m, 1), reel = makeReel(m);
 
-    w.animate = [=](Pose& pose, double seconds) {
+    w.stage = [](Stage& s, double seconds) {
+        const float t = float(seconds);
+        s.camera({-.02f + .10f * std::sin(t * .33f), -4.35f + .035f * t, .60f + .02f * std::sin(t * .41f)},
+                 {.36f + .05f * std::sin(t * .33f), 0, 1.045f}, 36, 0);
+        s.rows[8].xyz = {t, 8, 0};
+        s.environment(toLinear(hex(0x4c95cc)), toLinear(hex(0xd9edec)), toLinear(hex(0xcfe4ec)), .0007f, 1.f,
+                      .4f, {.30f, .36f, .44f}, {.16f, .20f, .12f});
+        s.light(unit({-.58f, -.52f, .72f}), {1.f, .93f, .80f}, 3.0f, -.01f);
+        s.light(unit({.62f, .70f, .42f}), {1.f, .97f, .86f}, .7f, -.03f);
+    };
+    w.animate = [=, stage = w.stage](Pose& pose, double seconds) {
         const float t = float(seconds);
         Mesh& g = pose.moving;
         const float gust = .5f + .5f * std::sin(t * 1.35f + .4f), tug = std::sin(t * 2.1f);
@@ -897,15 +907,7 @@ World kite() {
                 lock(g, c, c + V{s * .30f, 0, .22f + .16f * flap}, c + V{s * .62f, .05f, .20f + .22f * flap},
                      c + V{s * 1.05f, .16f, .02f + .30f * flap}, .13f, .035f, {0, -.6f, 1}, m.gull);
         }
-
-        Stage& s = pose.stage;
-        s.camera({-.02f + .10f * std::sin(t * .33f), -4.35f + .035f * t, .60f + .02f * std::sin(t * .41f)},
-                 {.36f + .05f * std::sin(t * .33f), 0, 1.045f}, 36, 0);
-        s.rows[8].xyz = {t, 8, 0};
-        s.environment(toLinear(hex(0x4c95cc)), toLinear(hex(0xd9edec)), toLinear(hex(0xcfe4ec)), .0007f, 1.f,
-                      .4f, {.30f, .36f, .44f}, {.16f, .20f, .12f});
-        s.light(unit({-.58f, -.52f, .72f}), {1.f, .93f, .80f}, 3.0f, -.01f);
-        s.light(unit({.62f, .70f, .42f}), {1.f, .97f, .86f}, .7f, -.03f);
+        stage(pose.stage, seconds);
     };
     return w;
 }

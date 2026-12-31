@@ -2,9 +2,11 @@
 
 python benchmarks/ink.py measure FORGE   times every row and writes the chapter on cost in docs/ink.md
 python benchmarks/ink.py picture FORGE   renders docs/images/kite.jpg and kite-both.jpg again, needs FFmpeg
+python benchmarks/ink.py since OLD NEW   compares two builds in turns: same bytes, then the time of a frame
 python benchmarks/ink.py check           compares that chapter with benchmarks/results/ink.json
 """
 import argparse
+import hashlib
 import json
 import platform
 import re
@@ -12,6 +14,7 @@ import shutil
 import statistics
 import subprocess as sp
 import tempfile
+import time
 from pathlib import Path
 
 from film_look import program
@@ -19,10 +22,11 @@ from minute import LIMIT, TRIES, commit, others, processor, quiet, spent
 
 ROOT = Path(__file__).resolve().parents[1]
 REPORT = ROOT / "benchmarks" / "results" / "ink.json"
+SINCE = ROOT / "docs" / "benchmarks" / "ink-ahead.json"
 MANUAL = ROOT / "docs" / "ink.md"
 IMAGES = ROOT / "docs" / "images"
 SIZES = {"1080p": (1920, 1080), "2160p": (3840, 2160)}
-WARM, FRAMES = 4, 24
+WARM, FRAMES, ROUNDS = 4, 24, 5
 ROWS = [("kite", "a new drawing in every frame", ["--ink", "hold=1"]),
         ("kite", "drawn on twos, the default", []),
         ("keeper", "drawn on twos, the default", [])]
@@ -71,10 +75,44 @@ def fill(report, write):
         raise SystemExit("docs/ink.md does not match benchmarks/results/ink.json")
 
 
+def since(old, new, force):
+    """Two builds take turns on the same frames. Their pictures have to be the same, byte for byte."""
+    rows = []
+    for scene, size, frames in ("kite", "1080p", 240), ("kite", "2160p", 96), ("keeper", "1080p", 96):
+        w, h = SIZES[size]
+        clip = ["render", "--scene", scene, "--path", "ink", "--width", str(w), "--height", str(h)]
+        seen = [sp.run([exe, *clip, "--start", "7", "--frames", "5", "--out", "-"], check=True, capture_output=True).stdout
+                for exe in (old, new)]
+        if seen[0] != seen[1]:
+            raise SystemExit(f"The two builds draw {scene} differently")
+        runs = {"old": [], "new": []}
+        for _ in range(ROUNDS):
+            for name, exe in ("old", old), ("new", new):
+                card, cpu = quiet(force)
+                with tempfile.TemporaryDirectory(prefix="tmp-forge-ink-") as d:
+                    stats = Path(d) / "stats.json"
+                    sp.run([exe, *clip, "--frames", str(frames), "--pipe-nv12", "--out", "-", "--stats-json", stats],
+                           check=True, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+                    data = json.loads(stats.read_text(encoding="utf-8"))["frames"][WARM:]
+                runs[name].append(dict(mean_ms=round(statistics.fmean(f["frame_ms"] for f in data), 2),
+                                       mean_gpu_ms=round(statistics.fmean(f["gpu_trace_ms"] + f["gpu_post_ms"] for f in data), 2),
+                                       others_card_percent=card, others_processor_percent=cpu))
+        middle = {name: statistics.median(r["mean_ms"] for r in all_) for name, all_ in runs.items()}
+        rows.append(dict(scene=scene, size=size, frames=frames, same_bytes=len(seen[0]), median_ms=middle, runs=runs))
+        print(f"{scene} {size}: {middle['old']:.1f} ms before, {middle['new']:.1f} ms now, the same {len(seen[0])} bytes",
+              flush=True)
+    report = dict(schema="forge-ink-since/1", commit=commit(), measured=time.strftime("%Y-%m-%d"),
+                  old=hashlib.sha256(old.read_bytes()).hexdigest(), new=hashlib.sha256(new.read_bytes()).hexdigest(),
+                  system=platform.platform(), processor=processor(), renderer=data[0]["renderer"], driver=data[0]["driver"],
+                  warm_up=WARM, rows=rows)
+    SINCE.write_text(json.dumps(report, indent=1) + "\n", encoding="utf-8", newline="\n")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("action", choices=("measure", "picture", "check"))
+    parser.add_argument("action", choices=("measure", "picture", "check", "since"))
     parser.add_argument("forge", type=Path, nargs="?")
+    parser.add_argument("newer", type=Path, nargs="?", help="with since: the build to compare with the first one")
     parser.add_argument("--force", action="store_true", help="measure although the machine is busy")
     args = parser.parse_args()
     if args.action == "check":
@@ -86,6 +124,11 @@ def main():
     if not args.forge:
         parser.error("name the forge executable")
     exe = program(args.forge)
+    if args.action == "since":
+        if not args.newer:
+            parser.error("name two builds, the older one first")
+        since(exe, program(args.newer), args.force)
+        return
     if args.action == "picture":
         ffmpeg = shutil.which("ffmpeg")
         if not ffmpeg:

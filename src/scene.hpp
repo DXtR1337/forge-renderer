@@ -129,6 +129,9 @@ struct World {
     // Changes from outside, applied to the style above or to the one made from the material.
     std::vector<std::pair<u32, std::function<void(InkStyle&)>>> inkEdits;
     std::function<void(Pose&, double)> animate;
+    // The stage of a moment without its mesh, bit for bit as `animate` leaves it. Empty: only the whole pose
+    // knows it. It may run while another thread animates.
+    std::function<void(Stage&, double)> stage;
     bool drawn = false; // poses bring an InkPose
     u32 material(V color, float metal = 0, float rough = .44f, int type = 0, V emission = {});
     u32 emitter(V color) { return material({}, 0, .35f, 1, color); }

@@ -1,0 +1,242 @@
+{
+ "schema": "forge-ink-since/1",
+ "commit": "b8562032cec7d26f46807872dcb8aa0cec4a6ca1",
+ "measured": "2026-12-31",
+ "old": "3d9b8fdc801bbd9f234b1ac4f89b504406cb34217f5e14841342bf35ee7a95e7",
+ "new": "c1d344919fed7e2e7aec55f95f07ca84e1063f6998a1ebd474e57e394daa5a2a",
+ "system": "Windows-10-10.0.26300-SP0",
+ "processor": "AMD64 Family 26 Model 68 Stepping 0, AuthenticAMD, 16 threads",
+ "renderer": "NVIDIA GeForce GTX 1080/PCIe/SSE2",
+ "driver": "4.5.0 NVIDIA 582.66",
+ "warm_up": 4,
+ "rows": [
+  {
+   "scene": "kite",
+   "size": "1080p",
+   "frames": 240,
+   "same_bytes": 41472000,
+   "median_ms": {
+    "old": 59.86,
+    "new": 44.7
+   },
+   "runs": {
+    "old": [
+     {
+      "mean_ms": 59.54,
+      "mean_gpu_ms": 21.03,
+      "others_card_percent": 31,
+      "others_processor_percent": null
+     },
+     {
+      "mean_ms": 69.33,
+      "mean_gpu_ms": 24.66,
+      "others_card_percent": 12,
+      "others_processor_percent": null
+     },
+     {
+      "mean_ms": 61.64,
+      "mean_gpu_ms": 22.79,
+      "others_card_percent": 15,
+      "others_processor_percent": null
+     },
+     {
+      "mean_ms": 59.86,
+      "mean_gpu_ms": 20.59,
+      "others_card_percent": 6,
+      "others_processor_percent": null
+     },
+     {
+      "mean_ms": 58.9,
+      "mean_gpu_ms": 21.55,
+      "others_card_percent": 7,
+      "others_processor_percent": null
+     }
+    ],
+    "new": [
+     {
+      "mean_ms": 44.7,
+      "mean_gpu_ms": 21.69,
+      "others_card_percent": 17,
+      "others_processor_percent": null
+     },
+     {
+      "mean_ms": 46.84,
+      "mean_gpu_ms": 21.85,
+      "others_card_percent": 5,
+      "others_processor_percent": null
+     },
+     {
+      "mean_ms": 41.32,
+      "mean_gpu_ms": 19.9,
+      "others_card_percent": 10,
+      "others_processor_percent": null
+     },
+     {
+      "mean_ms": 34.64,
+      "mean_gpu_ms": 19.05,
+      "others_card_percent": 5,
+      "others_processor_percent": null
+     },
+     {
+      "mean_ms": 50.05,
+      "mean_gpu_ms": 27.06,
+      "others_card_percent": 19,
+      "others_processor_percent": null
+     }
+    ]
+   }
+  },
+  {
+   "scene": "kite",
+   "size": "2160p",
+   "frames": 96,
+   "same_bytes": 165888000,
+   "median_ms": {
+    "old": 135.88,
+    "new": 113.62
+   },
+   "runs": {
+    "old": [
+     {
+      "mean_ms": 135.88,
+      "mean_gpu_ms": 86.29,
+      "others_card_percent": 10,
+      "others_processor_percent": null
+     },
+     {
+      "mean_ms": 140.36,
+      "mean_gpu_ms": 82.68,
+      "others_card_percent": 7,
+      "others_processor_percent": null
+     },
+     {
+      "mean_ms": 165.98,
+      "mean_gpu_ms": 106.72,
+      "others_card_percent": 14,
+      "others_processor_percent": null
+     },
+     {
+      "mean_ms": 134.62,
+      "mean_gpu_ms": 92.64,
+      "others_card_percent": 6,
+      "others_processor_percent": null
+     },
+     {
+      "mean_ms": 127.01,
+      "mean_gpu_ms": 86.1,
+      "others_card_percent": 7,
+      "others_processor_percent": null
+     }
+    ],
+    "new": [
+     {
+      "mean_ms": 104.6,
+      "mean_gpu_ms": 74.58,
+      "others_card_percent": 5,
+      "others_processor_percent": null
+     },
+     {
+      "mean_ms": 136.2,
+      "mean_gpu_ms": 104.25,
+      "others_card_percent": 29,
+      "others_processor_percent": null
+     },
+     {
+      "mean_ms": 113.62,
+      "mean_gpu_ms": 87.42,
+      "others_card_percent": 9,
+      "others_processor_percent": null
+     },
+     {
+      "mean_ms": 109.99,
+      "mean_gpu_ms": 87.04,
+      "others_card_percent": 10,
+      "others_processor_percent": null
+     },
+     {
+      "mean_ms": 114.01,
+      "mean_gpu_ms": 89.51,
+      "others_card_percent": 14,
+      "others_processor_percent": null
+     }
+    ]
+   }
+  },
+  {
+   "scene": "keeper",
+   "size": "1080p",
+   "frames": 96,
+   "same_bytes": 41472000,
+   "median_ms": {
+    "old": 80.53,
+    "new": 59.79
+   },
+   "runs": {
+    "old": [
+     {
+      "mean_ms": 80.65,
+      "mean_gpu_ms": 44.32,
+      "others_card_percent": 21,
+      "others_processor_percent": null
+     },
+     {
+      "mean_ms": 80.71,
+      "mean_gpu_ms": 40.38,
+      "others_card_percent": 14,
+      "others_processor_percent": null
+     },
+     {
+      "mean_ms": 80.53,
+      "mean_gpu_ms": 44.42,
+      "others_card_percent": 7,
+      "others_processor_percent": null
+     },
+     {
+      "mean_ms": 80.53,
+      "mean_gpu_ms": 38.16,
+      "others_card_percent": 10,
+      "others_processor_percent": null
+     },
+     {
+      "mean_ms": 63.84,
+      "mean_gpu_ms": 31.55,
+      "others_card_percent": 0,
+      "others_processor_percent": null
+     }
+    ],
+    "new": [
+     {
+      "mean_ms": 73.95,
+      "mean_gpu_ms": 48.62,
+      "others_card_percent": 25,
+      "others_processor_percent": null
+     },
+     {
+      "mean_ms": 59.79,
+      "mean_gpu_ms": 43.12,
+      "others_card_percent": 25,
+      "others_processor_percent": null
+     },
+     {
+      "mean_ms": 93.48,
+      "mean_gpu_ms": 37.55,
+      "others_card_percent": 18,
+      "others_processor_percent": null
+     },
+     {
+      "mean_ms": 48.1,
+      "mean_gpu_ms": 32.88,
+      "others_card_percent": 7,
+      "others_processor_percent": null
+     },
+     {
+      "mean_ms": 47.48,
+      "mean_gpu_ms": 30.99,
+      "others_card_percent": 5,
+      "others_processor_percent": null
+     }
+    ]
+   }
+  }
+ ]
+}

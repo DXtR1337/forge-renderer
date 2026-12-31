@@ -151,15 +151,16 @@ string stageId(const Exposure& shot) {
 
 std::shared_ptr<Source> probe(const string& value, const fs::path& root) {
     auto s = std::make_shared<Source>();
-    if (value == "meridian" || value == "chronometer" || value == "eclipse" || value == "keeper") {
+    if (value == "meridian" || value == "chronometer" || value == "eclipse" || value == "keeper" ||
+        value == "kite") {
         s->kind = s->id = value;
-        s->lights = 6;
+        s->lights = value == "kite" ? 2 : 6;
         return s;
     }
     auto ext = fs::u8path(value).extension().u8string();
     if (ext != ".png" && ext != ".obj" && ext != ".forge")
         throw runtime_error(
-            "scene must be meridian, chronometer, eclipse, keeper, a Stage PNG, OBJ or .forge");
+            "scene must be keeper, kite, meridian, chronometer, eclipse, a Stage PNG, OBJ or .forge");
     s->file = localAsset(root, value);
     s->kind = ext;
     if (ext == ".forge") {
@@ -211,6 +212,18 @@ std::shared_ptr<Source> probe(const string& value, const fs::path& root) {
     }
     return s;
 }
+// The same controls as --ink KEY=N, as an object of numbers.
+void inkLook(const Json& value, InkLook& look) {
+    if (value.type != Json::Object || value.fields.empty())
+        throw runtime_error("ink needs controls such as {\"line\":1.4,\"hold\":3}");
+    string text;
+    for (const auto& [name, number] : value.fields) {
+        if (number.type != Json::Number || name.find_first_of("=,") != string::npos)
+            throw runtime_error("ink needs numbers, such as {\"line\":1.4,\"hold\":3}");
+        text += (text.empty() ? "" : ",") + name + "=" + number.str;
+    }
+    parseInk(text, look);
+}
 int clipIndex(const Shot& shot, double sec, int fps) {
     return shot.src->poses.size() == 1
                ? 0
@@ -225,13 +238,19 @@ Timeline::Timeline(const Json& input, const Job& job) {
     const auto* rows = &single;
     string defaultPath = "packed";
     auto verifyPath = [](const string& path) {
-        if (path != "packed" && path != "hybrid" && path != "film")
-            throw runtime_error("Use path packed, hybrid or film");
+        if (path != "packed" && path != "hybrid" && path != "film" && path != "ink")
+            throw runtime_error("Use path packed, hybrid, film or ink");
     };
+    // What drawn shots start from. A shot changes only the controls it names.
+    InkLook look;
+    string palette;
     if (input.has("shots")) {
-        input.only("film", {"fps", "size", "spp", "shutter", "exposure", "path", "shots"});
+        input.only("film", {"fps", "size", "spp", "shutter", "exposure", "path", "ink", "ink_style", "shots"});
         defaultPath = input.get("path", defaultPath);
         verifyPath(defaultPath);
+        if (input.has("ink"))
+            inkLook(input.at("ink"), look);
+        palette = input.get("ink_style", "");
         explicitSpp = input.has("spp");
         const auto& a = input.at("shots");
         if (a.type != Json::List)
@@ -268,11 +287,26 @@ Timeline::Timeline(const Json& input, const Job& job) {
         try {
             item.only(row, {"id",    "scene", "seconds", "frames", "start", "speed",   "ease",
                             "orbit", "zoom",  "roll",    "light",  "lamp",  "ev",      "focus",
-                            "fstop", "track", "macro",   "at",     "trim",  "reverse", "path"});
+                            "fstop", "track", "macro",   "at",     "trim",  "reverse", "path",
+                            "ink",   "ink_style"});
             string path = item.get("path", defaultPath);
             verifyPath(path);
             s.fastFilm = path == "film";
             s.hybrid = path == "hybrid" || s.fastFilm;
+            s.drawn = path == "ink";
+            if (s.drawn) {
+                s.ink = look;
+                if (item.has("ink"))
+                    inkLook(item.at("ink"), s.ink);
+                if (const auto file = item.get("ink_style", palette); !file.empty()) {
+                    s.palette = localAsset(job.root, file);
+                    s.paletteId = hex(fileId(s.palette));
+                }
+                for (auto key : {"ev", "fstop"})
+                    if (item.has(key))
+                        throw runtime_error(string(key) + " has no meaning with path ink");
+            } else if (item.has("ink") || item.has("ink_style"))
+                throw runtime_error("ink and ink_style require path ink");
             s.name = item.get("id", std::to_string(shots.size() + 1));
             if (s.name.empty() || s.name.size() > 64 || !names.insert(s.name).second)
                 throw runtime_error("Give each shot a unique id of 1 to 64 bytes");
@@ -302,6 +336,8 @@ Timeline::Timeline(const Json& input, const Job& job) {
             s.first = frames;
             frames += s.count;
             string value = item.get("scene", "meridian");
+            if (s.drawn && value == "eclipse")
+                throw runtime_error("path ink cannot draw eclipse. Its black hole is a screen effect of the tracer");
             if (!sources.count(value))
                 sources.emplace(value, probe(value, job.root));
             s.src = sources.at(value);
@@ -310,8 +346,8 @@ Timeline::Timeline(const Json& input, const Job& job) {
             if (item.has("speed"))
                 s.speed = item.at("speed").real("speed", -100, 100);
             if (!s.src->poses.empty()) {
-                for (int j : {0, s.count - 1}) {
-                    int p = clipIndex(s, s.tick(j) / double(fps), fps);
+                for (int j : {s.tick(0), s.tick(s.count - 1), s.drawing(s.in)}) {
+                    int p = clipIndex(s, j / double(fps), fps);
                     if (p < 0 || p >= int(s.src->poses.size()))
                         throw runtime_error("Shot extends beyond the .forge poses");
                 }
@@ -455,6 +491,15 @@ string Timeline::key(const Shot& shot, int frame, const string& profile) const {
                "|" + shot.src->id + "|";
     auto add = [&](const auto& v) { b.append(reinterpret_cast<const char*>(&v), sizeof(v)); };
     frame = shot.tick(frame);
+    if (shot.drawn) {
+        b += "ink-" + shot.paletteId + "|";
+        add(shot.ink);
+        const int held = shot.drawing(frame);
+        if (shot.src->poses.empty())
+            add(shot.sample(held, fps).time);
+        else
+            add(shot.src->poses.at(clipIndex(shot, held / double(fps), fps)));
+    }
     if (shot.track == -4) {
         add(shot.pin.magnification);
         add(shot.pin.moving);
@@ -469,8 +514,9 @@ string Timeline::key(const Shot& shot, int frame, const string& profile) const {
     add(frame);
     if (!shot.src->poses.empty())
         add(shot.src->poses.at(clipIndex(shot, frame / double(fps), fps)));
-    for (int j = 0; j < shutter; ++j) {
-        auto s = shot.sample(shutterTime(j, shutter, frame, exposure), fps);
+    const int taps = shot.drawn ? 1 : shutter; // a drawing has no motion blur
+    for (int j = 0; j < taps; ++j) {
+        auto s = shot.sample(shutterTime(j, taps, frame, exposure), fps);
         if (shot.src->kind != ".forge" && shot.src->kind != ".png")
             add(s.time);
         add(s.orbit);
@@ -504,6 +550,8 @@ World Timeline::open(const Shot& initial, std::shared_ptr<std::istream>& keep,
         w = eclipse();
     else if (src.kind == "keeper")
         w = keeper();
+    else if (src.kind == "kite")
+        w = kite();
     else if (src.kind == ".obj") {
         std::ifstream in(src.file);
         w = studio(readObj(in));
@@ -515,11 +563,54 @@ World Timeline::open(const Shot& initial, std::shared_ptr<std::istream>& keep,
         auto frozen = std::make_shared<Pose>();
         w.animate(*frozen, 0);
         w.animate = [frozen](Pose& p, double) { p = *frozen; };
+        w.stage = [frozen](Stage& s, double) { s = frozen->stage; };
     } else {
         keep = std::make_shared<std::ifstream>(src.file, std::ios::binary);
         w = readStream(*keep);
     }
-    w.animate = [this, &initial, keep, original, current = std::move(current),
+    const float aspect = float(height) / float(width);
+    // The mesh of the drawing on screen under the camera of this very tick.
+    if (initial.drawn) {
+        const auto still = std::move(w.stage);
+        w.stage = nullptr;
+        const auto pose = [this, &initial, keep, source = std::move(w.animate)](Pose& p, int tick) {
+            if (keep) {
+                keep->clear();
+                keep->seekg(initial.src->offsets.at(clipIndex(initial, tick / double(fps), fps)));
+                if (!*keep)
+                    throw runtime_error("Cannot seek to pose");
+            }
+            source(p, initial.sample(tick, fps).time);
+        };
+        w.animate = [this, &initial, aspect, still, pose](Pose& p, double sec) {
+            const int tick = int(std::round(sec * fps)), held = initial.drawing(tick);
+            pose(p, held);
+            const Stage drawing = p.stage;
+            const auto sample = initial.sample(tick, fps);
+            if (held != tick) {
+                Pose now;
+                if (still)
+                    still(now.stage, sample.time);
+                else
+                    pose(now, tick);
+                p.stage = now.stage;
+            }
+            initial.aim(sample, p.stage, drawing, p.moving, aspect);
+        };
+        // A camera on a moving surface needs the mesh in every frame.
+        if (still && !(initial.track == -4 && initial.pin.moving))
+            w.stage = [this, &initial, aspect, still](Stage& s, double sec) {
+                const int tick = int(std::round(sec * fps));
+                const auto sample = initial.sample(tick, fps);
+                Stage drawing;
+                still(drawing, initial.sample(initial.drawing(tick), fps).time);
+                still(s, sample.time);
+                initial.aim(sample, s, drawing, {}, aspect);
+            };
+        return w;
+    }
+    w.stage = nullptr; // the other paths ask for whole poses
+    w.animate = [this, &initial, keep, original, aspect, current = std::move(current),
                  source = std::move(w.animate)](Pose& pose, double sec) {
         const auto& shot = current ? current() : initial;
         double f = sec * fps;
@@ -543,7 +634,7 @@ World Timeline::open(const Shot& initial, std::shared_ptr<std::istream>& keep,
         source(pose, sample.time);
         if (original)
             *original = pose.stage;
-        shot.aim(sample, pose, float(height) / float(width));
+        shot.aim(sample, pose.stage, pose.stage, pose.moving, aspect);
     };
     return w;
 }

@@ -12,6 +12,7 @@ import sys
 import tempfile
 import unittest
 import wave
+import zlib
 
 EXE = Path(sys.argv[1]).resolve()
 GPU = "--gpu" in sys.argv[2:]
@@ -62,6 +63,10 @@ class Film(unittest.TestCase):
         self.assertLess(m["aim_px"],.01)
         self.assertEqual(m["macro"]["pin"],dict(checked=3,first_hidden=1,hidden=1,
                                                scale=3,surface="moving"))
+        # A drawing is held for two frames, and so is the point the camera follows.
+        ink = self.call(dict(plan,shots=[dict(shot,path="ink")]),action="scout")
+        self.assertLess(ink["aim_px"],.01)
+        self.assertEqual(ink["macro"]["pin"]["surface"],"moving")
         # Selecting the fixed card produces a different anchor. Source-frame
         # coordinates survive trimming, reversed playback and cache planning.
         still = dict(shot,macro=[.7,.5,2])
@@ -171,6 +176,85 @@ class Film(unittest.TestCase):
         self.call(dict(clip, frames=3), code=1)
         path.write_bytes(raw[:-1])
         self.call(clip, code=1)
+
+    def test_drawn_shots(self):
+        lit = dict(id="lit", scene="keeper", frames=6)
+        shot = dict(id="kite", scene="kite", frames=8, path="ink")
+        film = dict(fps=24, size=[320, 180], ink=dict(line=1.2), shots=[lit, shot])
+        plan = self.call(film)
+        self.assertEqual((plan["new"], plan["drawn_frames"]), (14, 8))
+        same = self.call(dict(film, shots=[shot, dict(shot, id="b", ink=dict(line=1.2))]))
+        self.assertEqual(same["reuse"], 8)
+        # Whatever changes a picture asks for new frames.
+        (self.cwd / "palette.json").write_text('{"materials":[{"index":0,"light":"#ff0000"}]}')
+        (self.cwd / "other.json").write_text('{"materials":[{"index":0,"light":"#00ff00"}]}')
+        looks = [{}, dict(ink=dict(line=2)), dict(ink=dict(hold=3)), dict(ink=dict(hold=3, line=2)),
+                 dict(ink_style="palette.json"), dict(ink_style="other.json"), dict(path="film"), dict(zoom=1.1)]
+        shots = [{**shot, "id": str(i), **look} for i, look in enumerate(looks)]
+        shots[6].pop("ink", None)
+        self.assertEqual(self.call(dict(film, shots=shots))["reuse"], 0)
+        self.assertEqual(self.call(dict(film, path="ink", shots=[dict(lit)]))["drawn_frames"], 6)
+        self.assertEqual(self.call(dict(film, shots=[shot]), action="scout")["views"], 8)
+        # The camera follows the lantern of the drawing on screen, not of the frame.
+        swing = dict(lit, path="ink", ink=dict(hold=5), track=0, at=[.3, .4], start=1)
+        self.assertLess(self.call(dict(film, shots=[swing]), action="scout")["aim_px"], .01)
+        example = sp.run([EXE, "plan", ROOT / "examples" / "lit-and-drawn.json"], cwd=self.cwd, capture_output=True,
+                         timeout=60)
+        self.assertEqual(json.loads(example.stdout)["drawn_frames"], 120, example.stderr)
+        for bad in (dict(scene="eclipse"), dict(path="packed", ink=dict(line=2)), dict(ink=dict(ink=1)),
+                    dict(ink=dict(hold=1.5)), dict(ink=dict(line="2")), dict(ink={}), dict(ink="line=2"),
+                    dict(ink={"line=1,hold": 2}), dict(ev=1), dict(fstop=2), dict(ink_style="missing.json")):
+            with self.subTest(bad):
+                self.call(dict(film, shots=[{**shot, **bad}]), code=1)
+
+    @unittest.skipUnless(GPU, "GL")
+    def test_drawn_and_lit(self):
+        # Each panel of the sheet has the bytes of the same frame from forge render. A clip is asked for whole
+        # poses, a built-in scene for the mesh of every drawing. The cut between a lit and a drawn shot, a trim and
+        # a replay leave the drawing of a source frame alone.
+        w, h = 160, 90
+        clip = ["--scene", "meridian", "--fps", "24", "--frames", "6"]
+        sp.run([EXE, "export", *clip, "--out", "clip.forge"], cwd=self.cwd, check=True, capture_output=True, timeout=60)
+        size = ["--width", str(w), "--height", str(h), "--out", "-"]
+        def frames(*args):
+            raw = sp.check_output([EXE, "render", *clip, *size, *args], cwd=self.cwd, timeout=180, stderr=sp.DEVNULL)
+            return [raw[i:i + w * h * 4] for i in range(0, len(raw), w * h * 4)]
+        drawn = frames("--path", "ink", "--ink", "hold=3")
+        self.assertEqual(len(set(drawn)), 6)
+        ink = dict(scene="meridian", path="ink")
+        shots = [dict(id="a", scene="meridian", frames=5), dict(ink, id="b", frames=5),
+                 dict(ink, id="c", frames=5, scene="clip.forge"),
+                 dict(ink, id="d", frames=6, trim=[1, 6], reverse=True)]
+        film = dict(fps=24, size=[w, h], spp=3, shutter=3, ink=dict(hold=3), shots=shots)
+        sheet = self.call(film, action="preview")
+        self.assertEqual(sheet["drawn_frames"], 15)
+        data = (self.cwd / sheet["file"]).read_bytes()
+        width, height = struct.unpack_from(">II", data, 16)
+        self.assertEqual((width, height), (5 * w, 4 * (h + 18)))
+        at, packed = 8, b""
+        while at < len(data):
+            size, kind = struct.unpack_from(">I4s", data, at)
+            packed += data[at + 8:at + 8 + size] if kind == b"IDAT" else b""
+            at += size + 12
+        raw, line = zlib.decompress(packed), len(zlib.decompress(packed)) // height
+        self.assertIn(line, (width * 3 + 1, width * 4 + 1))
+        deep = (line - 1) // width
+        def panel(row, column):
+            out = []
+            for y in range(h):
+                start = (row * (h + 18) + y) * line
+                self.assertEqual(raw[start], 0)  # unfiltered
+                x = start + 1 + column * w * deep
+                out.append(raw[x:x + w * deep])
+            return b"".join(out)
+        def rgb(picture):
+            return picture if deep == 4 else b"".join(picture[i:i + 3] for i in range(0, len(picture), 4))
+        for j in range(5):
+            with self.subTest(frame=j):
+                self.assertTrue(panel(1, j) == rgb(drawn[j]), "a drawn shot after a cut")
+                self.assertTrue(panel(2, j) == rgb(drawn[j]), "a drawn clip")
+                self.assertTrue(panel(3, j) == rgb(drawn[5 - j]), "a drawn replay")
+        self.assertNotEqual(panel(0, 0), panel(1, 0))
 
     @unittest.skipUnless(GPU, "GL")
     def test_preview(self):

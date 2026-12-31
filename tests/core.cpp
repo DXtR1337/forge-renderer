@@ -1,6 +1,7 @@
 #include "bvh.hpp"
 #include "image.hpp"
 #include "drawing.hpp"
+#include "print.hpp"
 #include "record.hpp"
 #include <iostream>
 #include <limits>
@@ -414,6 +415,24 @@ void orreryMotion() {
         prior = std::move(next);
     }
 }
+void stages() {
+    // The drawn path asks for the stage alone while a drawing is held. One bit off and the camera jumps.
+    std::istringstream model("v -1 0 0\nv 1 0 0\nv 0 0 1\nf 1 2 3\n");
+    World worlds[] = {meridian(), meridianStaticHub(), chronometer(), keeper(), kite(), eclipse(),
+                      studio(readObj(model))};
+    for (World& world : worlds)
+        for (bool turned : {false, true}) {
+            if (turned)
+                reframe(world, 25, 1.3f);
+            for (double seconds : {0., 1 / 24., 2.5, 61.7}) {
+                Pose whole;
+                Stage alone;
+                world.animate(whole, seconds);
+                world.stage(alone, seconds);
+                expect(!std::memcmp(&whole.stage, &alone, sizeof alone), "a stage differs without its mesh");
+            }
+        }
+}
 void images() {
     std::array<u8, 1040> data{};
     for (size_t i = 0; i < data.size(); ++i)
@@ -641,6 +660,7 @@ int main() {
         importer();
         motion();
         orreryMotion();
+        stages();
         images();
         records();
         std::cout << checks << " CPU checks passed\n";

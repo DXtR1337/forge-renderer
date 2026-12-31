@@ -155,9 +155,8 @@ World studio(Mesh model) {
     ring(g, {0, 0, -.081f}, Z, 1.499f, .033f, .016f, line, 144);
     ring(g, {0, 0, -.131f}, Z, 1.518f, .057f, .035f, 4, 144);
     box(g, {0, 0, -.249f}, {170, 170, .161f}, slate);
-    w.animate = [=](Pose& pose, double sec) {
+    w.stage = [=](Stage& s, double sec) {
         float t = float(sec);
-        auto& s = pose.stage;
         V target = Z * (.48f * top);
         V eye = target + rotate({1.77f, -5.35f, 1.666f}, Z, tau * t / 8.f);
         s.camera(eye, target, 40, 2.1f, length(eye - target) - .23f);
@@ -168,6 +167,7 @@ World studio(Mesh model) {
         s.softbox({1, 3.42f, 2.12f}, target, {.16f, .67f, 1.f}, 45, 1.5f, 2.8f);
         s.softbox({3.66f, -2, .93f}, target, {1, .511f, .24f}, 8, .8f, 3.4f);
     };
+    w.animate = [stage = w.stage](Pose& pose, double sec) { stage(pose.stage, sec); };
     return w;
 }
 } // namespace forge

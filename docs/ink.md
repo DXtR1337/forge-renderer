@@ -55,7 +55,28 @@ A scene in C++ gives every material an `InkStyle` (`src/scene.hpp`). From outsid
 
 Strokes follow materials. Two fingers side by side, two locks of hair or the two halves of a coat need two materials to get a line between them, even if both have the same colours.
 
+## In a movie
+
+`path` in a [movie project](agent.md#build-a-sequence) takes `ink` for the whole film or for one shot, so a drawn shot can follow a lit one. [`examples/lit-and-drawn.json`](../examples/lit-and-drawn.json) cuts from The Keeper in the light of his lantern to a drawing of the same moment, and then to The Kite:
+
+```json
+{"id":"drawn","scene":"keeper","seconds":2,"path":"ink","ink_style":"keeper-ink.json"},
+{"id":"kite","scene":"kite","seconds":3,"path":"ink","ink":{"line":1.2,"hold":3}}
+```
+
+```sh
+./build/forge preview examples/lit-and-drawn.json
+./build/forge film examples/lit-and-drawn.json
+```
+
+- `ink` takes the keys of the table above. Set next to `shots`, it is the start for every drawn shot, and a shot changes only the keys it names. `ink_style` names a palette inside the project folder.
+- `orbit`, `zoom`, `roll`, `track`, `at`, `macro`, `speed`, `trim` and `reverse` work as in a lit shot. A tracked lamp or surface is the one of the drawing on screen, so it does not tremble while a drawing is held.
+- `ev` and `fstop` belong to a lens and are refused. `light` can make another lamp the strongest, but it does not brighten the paint.
+- Only frames that changed are drawn again. Every drawn shot starts its own renderer, so many short cuts cost more than one long shot.
+
 ## How a frame is made
+
+A drawing is posed once and held. The camera, the lamps and the air of the frames in between are computed without the mesh, and the mesh of the next drawing is made on another thread while the card works. This holds for the built-in scenes and for `--obj`. A stream from `--input` brings a whole pose with every frame, and a record has threads of its own.
 
 1. **Visibility.** A map twice as wide and twice as high as the frame holds the nearest triangle. Vertices are rounded to 1/16384 of a sample and the fragment shader decides by the exact edges. The four samples of a pixel never share a column or a row, and the pattern shifts from pixel to pixel. A plain grid moves an upright edge in steps of half a pixel, and an outline would tremble while the camera creeps.
 2. **One lighting value per pixel**: the cosine to the strongest lamp, with a shadow from one of two maps, one around the cast and one around the set.

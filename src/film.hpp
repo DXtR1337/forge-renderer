@@ -38,8 +38,14 @@ struct Shot {
     int count = 0, first = 0, lamp = -1, track = -1;
     // The edit selects source ticks without rescaling curves or changing noise seeds.
     int in = 0;
-    bool reverse = false, hybrid = false, fastFilm = false;
+    bool reverse = false, hybrid = false, fastFilm = false, drawn = false;
+    // Only for path ink. The palette is the file of --ink-style.
+    InkLook ink;
+    fs::path palette;
+    string paletteId;
     int tick(int frame) const { return in + (reverse ? count - 1 - frame : frame); }
+    // The source tick whose mesh is on screen. A drawing of the cast is held for a few of them.
+    int drawing(int tick) const { return drawn ? tick - tick % int(ink.hold) : tick; }
     double start = 0, speed = 1;
     Curve orbit, zoom, roll, ev, light, focus, fstop, u, v;
     V point{};
@@ -52,7 +58,8 @@ struct Shot {
     } pin;
     V detail(const Mesh&) const;
     bool hidden(const World&, const Pose&) const;
-    void aim(Sample, Pose&, float aspect) const;
+    // The stage of the drawing on screen says where a tracked lamp is, and the mesh where a picked surface is.
+    void aim(Sample, Stage&, const Stage& drawing, const Mesh& moving, float aspect) const;
     Sample sample(double frame, int fps) const;
 };
 struct Job {
@@ -76,6 +83,8 @@ struct Timeline {
     bool explicitSpp = false;
     std::vector<Shot> shots;
     int samples(const Shot& shot) const {
+        if (shot.drawn)
+            return 4; // of the map and of the paint, whatever the project says about paths
         if (!shot.hybrid || explicitSpp)
             return spp;
         if (shot.fastFilm)

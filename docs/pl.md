@@ -1,5 +1,9 @@
 # Forge · C++ / OpenGL
 
+[![Czternaście sekund filmu: dziecko puszcza latawiec, narysowane konturem i płaskimi tonami; stary latarnik stoi w deszczu, najpierw w świetle latarni, potem narysowany; obraca się mosiężny instrument](images/showreel.webp)](https://github.com/DXtR1337/forge-renderer/releases/download/v0.2.0/Forge-Keeper-2160p24.mp4)
+
+*The Kite* narysowane, *The Keeper* w świetle, a potem narysowany, *Meridian* w świetle. Całość to [jeden plik JSON](../examples/showreel.json) i sceny, które są w Forge. Obraz prowadzi do filmu z latarnikiem w 4K.
+
 **Silnik do krótkich filmów, napisany w C++17 i GLSL.** Tę samą scenę potrafi oświetlić jak kamera albo narysować konturem i płaskimi tonami, jak film animowany. Obraz liczą shadery OpenGL 4.5 na karcie graficznej. Kod pochodzi z narzędzi, które powstały przy filmie *Borrowed Time*.
 
 | W świetle, `--path film` | Rysunek, `--path ink` |
@@ -71,6 +75,13 @@ Pobierz [wersję na Windows](https://github.com/DXtR1337/forge-renderer/releases
 .\forge.exe plan examples/film.json
 .\forge.exe preview examples/film.json
 .\forge.exe film examples/film.json --draft
+```
+
+Ujęcie może być też narysowane: `"path":"ink"` ustawiasz dla całego filmu albo dla jednego ujęcia, a w polu `ink` podajesz te same ustawienia, co w `--ink`, na przykład `{"line":1.4,"hold":3}`. [Gotowy przykład](../examples/lit-and-drawn.json) przechodzi od latarnika w świetle do rysunku tej samej chwili, a potem do dziecka z latawcem. Do tego potrzebujesz programu zbudowanego z obecnego kodu. [Szczegóły po angielsku](ink.md#in-a-movie)
+
+```powershell
+.\build\forge.exe preview examples/lit-and-drawn.json
+.\build\forge.exe film examples/lit-and-drawn.json
 ```
 
 W kliencie MCP uruchom program z argumentami `["mcp","--root","."]`. Agent ma do dyspozycji jedno narzędzie `forge_film`. Te same żądania możesz wpisać w konsoli po `.\forge.exe agent`. Każdy wiersz to oddzielne polecenie.

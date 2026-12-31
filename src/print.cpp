@@ -322,9 +322,8 @@ void reframe(World& world, float degrees, float distance) {
         return;
     float angle = degrees * pi / 180.f;
     float c = std::cos(angle), s = std::sin(angle);
-    world.animate = [source = std::move(world.animate), c, s, distance](Pose& pose, double time) {
-        source(pose, time);
-        auto& r = pose.stage.rows;
+    const auto turn = [c, s, distance](Stage& stage) {
+        auto& r = stage.rows;
         V focus = r[0].xyz + r[3].xyz * r[1].w;
         for (int i = 1; i <= 3; ++i) {
             const V v = r[i].xyz;
@@ -332,7 +331,16 @@ void reframe(World& world, float degrees, float distance) {
         }
         r[1].w *= distance;
         r[0].xyz = focus - r[3].xyz * r[1].w;
-        validateStage(pose.stage);
+        validateStage(stage);
     };
+    world.animate = [source = std::move(world.animate), turn](Pose& pose, double time) {
+        source(pose, time);
+        turn(pose.stage);
+    };
+    if (world.stage)
+        world.stage = [source = std::move(world.stage), turn](Stage& stage, double time) {
+            source(stage, time);
+            turn(stage);
+        };
 }
 } // namespace forge

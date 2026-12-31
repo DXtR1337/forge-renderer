@@ -212,9 +212,7 @@ static World dialScene(bool staticHub, bool detail = false) {
         lamp(g);
         studs(g);
     }
-    world.animate = [=](Pose& pose, double seconds) {
-        Stage& camera = pose.stage;
-        Mesh& a = pose.moving;
+    world.stage = [=](Stage& camera, double seconds) {
         float t = float(seconds), phase = tau * t * .125f;
         camera.environment({.041f, .127f, .218f}, {.088f, .148f, .176f}, {.009f, .038f, .081f}, .030f, .971f,
                            .179f, {.052f, .08f, .13f}, {.052f, .031f, .022f});
@@ -230,6 +228,11 @@ static World dialScene(bool staticHub, bool detail = false) {
         camera.softbox({2.36f, -2.91f, 1.13f}, c, {.63f, .78f, 1.f}, 7.22f, .62f, 1.5f);
         camera.light(c, {1.f, .26f, .04f}, 1.52f, .204f);
         camera.light({-1.6f, 1.2f, 1.93f}, {1, .315f, .124f}, 3.12f, .14f);
+    };
+    world.animate = [=, stage = world.stage](Pose& pose, double seconds) {
+        Mesh& a = pose.moving;
+        const float phase = tau * float(seconds) * .125f;
+        stage(pose.stage, seconds);
         const V n1 = rotate(axis, Z, phase + 1.181f);
         const V n2 = rotate(rotate(axis, X, -phase * 2 - .74f), Z, .305f);
         const V dialZero = rotate(X, Z, .305f);

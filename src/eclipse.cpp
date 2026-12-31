@@ -69,9 +69,12 @@ World eclipse() {
             block(g, p + up * (h * .5f) - Y * .66f, side * .036f, Y * .014f, up * (h * .378f), cold);
         }
     }
-    w.animate = [=](Pose& pose, double sec) {
+    // A small probe and its beacon give the lensing pass a moving occluder.
+    const auto probeAt = [](float t) {
+        return V{.20f * std::sin(.54f * t), 2.32f, .92f + .107f * std::sin(1.8f * t)};
+    };
+    w.stage = [=](Stage& s, double sec) {
         float t = float(sec);
-        auto& s = pose.stage;
         V eye{.23f + .45f * std::sin(.35f * t), -7.73f + .44f * std::sin(.5f * t),
               .984f + .11f * std::sin(.47f * t)};
         V aim{0, 6.72f, 2.37f};
@@ -87,13 +90,16 @@ World eclipse() {
         s.softbox({3.31f, -3.39f, 2.41f}, {}, {.054f, .52f, 1.f}, 29, .5f, 2.65f);
         for (float side : {-1.f, 1.f})
             s.light({side * 2.39f, -1.55f, .71f}, {1, .266f, .022f}, 1.88f, .18f);
-        // A small probe and its beacon give the lensing pass a moving occluder.
-        V p{.20f * std::sin(.54f * t), 2.32f, .92f + .107f * std::sin(1.8f * t)};
+        s.light(probeAt(t), {.157f, .782f, 1.f}, .59f, .071f);
+    };
+    w.animate = [=, stage = w.stage](Pose& pose, double sec) {
+        float t = float(sec);
+        stage(pose.stage, sec);
+        const V p = probeAt(t);
         V n = unit({.44f * std::cos(.72f * t), -1.f, .25f});
         ring(pose.moving, p, n, .304f, .033f, .078f, bronze, 56);
         ring(pose.moving, p, n, .273f, .016f, .034f, ice, 56, 0.f);
         sphere(pose.moving, p, .081f, torch, 10);
-        s.light(p, {.157f, .782f, 1.f}, .59f, .071f);
     };
     return w;
 }

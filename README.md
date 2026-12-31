@@ -1,5 +1,9 @@
 # Forge · C++ / OpenGL
 
+[![Fourteen seconds of film: a child flies a kite, drawn with outlines and flat tones; an old lighthouse keeper stands in the rain, first lit by his lantern, then drawn; a brass instrument turns](docs/images/showreel.webp)](https://github.com/DXtR1337/forge-renderer/releases/download/v0.2.0/Forge-Keeper-2160p24.mp4)
+
+*The Kite*, drawn. *The Keeper*, lit and then drawn. *Meridian*, lit. This is [one JSON file](examples/showreel.json) and the scenes that come with Forge. Click the picture for the film of The Keeper in 4K.
+
 **An offline renderer for short films, written in C++17 and GLSL.** It lights a scene like a camera would see it, or draws the same scene with outlines and flat tones, like an animated film. It runs on OpenGL 4.5 compute shaders, without an engine or ray tracing hardware. It grew out of the tools used to make *Borrowed Time*.
 
 [![Build and verify](https://github.com/DXtR1337/forge-renderer/actions/workflows/ci.yml/badge.svg)](https://github.com/DXtR1337/forge-renderer/actions/workflows/ci.yml)
@@ -100,7 +104,7 @@ Every one of these is a number on the command line. [All 18 controls, their defa
 
 ## Direct a film
 
-Direct a shot in JSON, compare cameras in one image and cut a movie without tracing unchanged frames again. Start with [two shots](examples/film.json) that cut on the last glint of a brass ring. The first command estimates work on the CPU. The second makes a small contact sheet. The third needs FFmpeg with libx264 on PATH. Set `"path":"film"` in a project or a shot to use the film path.
+Direct a shot in JSON, compare cameras in one image and cut a movie without tracing unchanged frames again. Start with [two shots](examples/film.json) that cut on the last glint of a brass ring. The first command estimates work on the CPU. The second makes a small contact sheet. The third needs FFmpeg with libx264 on PATH. Set `"path":"film"` in a project or a shot to use the film path, or `"path":"ink"` to draw it. One film can hold both: [this example](examples/lit-and-drawn.json) cuts from a lit shot to a drawing of the same moment. Drawn shots need a build from the current source. [All fields of a shot](docs/agent.md#shot-controls)
 
 ```sh
 ./forge plan examples/film.json

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "film.hpp"
 #include "image.hpp"
+#include "ink.hpp"
 #include "video_pipe.hpp"
 #include "watermark.hpp"
 #include <chrono>
@@ -181,12 +182,14 @@ void renderSource(const Timeline& movie, const std::vector<Draw>& draws, const J
     std::shared_ptr<std::istream> keep;
     size_t at = 0, first = 0;
     auto current = [&]() -> const Shot& { return *draws.at(at).shot; };
+    const bool drawn = current().drawn;
     size_t tap = 0;
     auto sourceShot = [&]() -> const Shot& { return *draws.at(tap++ / movie.shutter).shot; };
     const auto& kind = current().src->kind;
     const bool hold = current().hybrid && movie.shutter > 1 && (kind == ".forge" || kind == ".png");
     Stage original;
-    World world = movie.open(current(), keep, sourceShot, hold ? &original : nullptr);
+    World world = drawn ? movie.open(current(), keep)
+                        : movie.open(current(), keep, sourceShot, hold ? &original : nullptr);
     Options o;
     o.width = movie.width;
     o.height = movie.height;
@@ -202,11 +205,20 @@ void renderSource(const Timeline& movie, const std::vector<Draw>& draws, const J
             o.restage = [&](Pose& pose, double tick) {
                 pose.stage = original;
                 const auto& shot = sourceShot();
-                shot.aim(shot.sample(tick, movie.fps), pose, float(movie.height) / float(movie.width));
+                shot.aim(shot.sample(tick, movie.fps), pose.stage, original, pose.moving,
+                         float(movie.height) / float(movie.width));
             };
         }
     }
-    o.shutter = movie.shutter;
+    if (drawn) {
+        o.path = Path::Ink;
+        o.ink = current().ink;
+        // Without a stage of its own the world hands over the mesh of the drawing with every pose.
+        o.replay = bool(world.stage);
+        if (!current().palette.empty())
+            readInkStyles(current().palette, world);
+    }
+    o.shutter = drawn ? 1 : movie.shutter;
     o.exposureTime = movie.exposure;
     o.autoBatch = true;
     o.phaseFlush = true;
@@ -214,7 +226,7 @@ void renderSource(const Timeline& movie, const std::vector<Draw>& draws, const J
     o.consumeAssets = true;
     if (current().src->kind == "eclipse")
         o.effect = Effect::Horizon;
-    if (!job.oidn.empty()) {
+    if (!job.oidn.empty() && !drawn) {
         o.denoise = job.shared ? Denoise::OidnShared : Denoise::OidnCuda;
         o.oidn = job.oidn;
     }
@@ -274,7 +286,7 @@ void renderSource(const Timeline& movie, const std::vector<Draw>& draws, const J
             first = at;
         }
     });
-    if (at != draws.size() || tap != draws.size() * size_t(movie.shutter))
+    if (at != draws.size() || (!drawn && tap != draws.size() * size_t(movie.shutter)))
         throw runtime_error("Renderer did not finish its frame list");
 }
 
@@ -499,7 +511,7 @@ Json execute(const Json& request, Job job) {
         std::to_string(t.spp) + "-" + std::to_string(t.shutter) +
         (job.oidn.empty() ? "-guided" : (job.shared ? "-shared-" : "-cuda-") + hex(fileId(job.oidn))) +
         mark.key();
-    int pending = 0, selected = 0, hybridFrames = 0;
+    int pending = 0, selected = 0, hybridFrames = 0, drawnFrames = 0;
     U64 sampleSteps = 0;
     std::vector<Work> work;
     std::unordered_set<string> seen;
@@ -515,6 +527,8 @@ Json execute(const Json& request, Job job) {
         for (int j : indices) {
             if (shot.hybrid)
                 ++hybridFrames;
+            if (shot.drawn)
+                ++drawnFrames;
             string key = t.key(shot, j, profile);
             auto stem = hex(fingerprint(key.data(), key.size())) + "-" +
                         hex(~pngCrc(reinterpret_cast<const u8*>(key.data()), key.size(), ~0u));
@@ -542,6 +556,8 @@ Json execute(const Json& request, Job job) {
     U64 samples = sampleSteps * t.width * t.height;
     if (hybridFrames)
         result["hybrid_frames"] = hybridFrames;
+    if (drawnFrames)
+        result["drawn_frames"] = drawnFrames;
     if (!preview && job.nvenc)
         result["encoder"] = "h264_nvenc";
     result["ok"] = true;
@@ -592,6 +608,9 @@ Json execute(const Json& request, Job job) {
         // Each batch owns one renderer. Keep cached diffuse transport local
         // to hybrid shots, even when both modes share the very same asset.
         auto route = src.id + (row.shot->fastFilm ? "|film" : row.shot->hybrid ? "|hybrid" : "|packed");
+        // A drawing is held inside its own shot, with controls of its own.
+        if (row.shot->drawn)
+            route = src.id + "|ink-" + std::to_string(&row - work.data());
         auto found = index.emplace(std::make_pair(route, src.file), batches.size());
         if (found.second)
             batches.emplace_back();
@@ -660,6 +679,7 @@ constexpr char help[] =
   Film or plan: --watermark PNG [--corner tl|tr|bl|br]. Affects encoded film frames only.
   Optional controls: fps size spp shutter exposure. Use plan with identical render settings.
   Set path:"film" for fast motion or "hybrid" for traced soft shadows. Default path:"packed".
+  Set path:"ink" to draw a shot with outlines, with ink:{"line":1.4,"hold":3} and ink_style:"FILE.json" as needed.
 )";
 U64 natural(const string& s, U64 maximum) {
     U64 n = 0;

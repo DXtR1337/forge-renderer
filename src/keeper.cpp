@@ -734,23 +734,17 @@ World keeper() {
             continue; // the lantern has a roof
         rain.push_back(drop);
     }
-    w.animate = [=](Pose& pose, double sec) {
+    // The lantern swings on its chain, its light with it.
+    const V pivot = lanternAt + Z * .60f;
+    const auto swingAt = [](float t) { return .035f * std::sin(2.1f * t + .4f); };
+    const auto flameAt = [=](float t) { return pivot + rotate(lanternAt - pivot, Y, swingAt(t)); };
+    w.stage = [=](Stage& s, double sec) {
         const float t = float(sec);
-        auto& s = pose.stage;
         s.camera({.040f, -1.88f, -.060f}, {-.070f, 0, -.085f}, 69.f, 1.6f, 1.80f);
         s.environment({.006f, .016f, .030f}, {.030f, .070f, .095f}, {.030f, .064f, .084f}, .200f, 1.06f, .11f,
                       {.020f, .034f, .046f}, {.012f, .012f, .013f});
         s.rows[8] = {{t, 8, 0}, 0};
-        // The lantern swings on its chain, its light with it.
-        const float swing = .035f * std::sin(2.1f * t + .4f);
-        const V pivot = lanternAt + Z * .60f, flame = pivot + rotate(lanternAt - pivot, Y, swing);
-        const size_t first = pose.moving.vertices.size();
-        lantern(pose.moving, m, {});
-        for (size_t i = first; i < pose.moving.vertices.size(); ++i) {
-            auto& v = pose.moving.vertices[i];
-            v.p = rotate(v.p, Y, swing) + flame;
-            v.n = rotate(v.n, Y, swing);
-        }
+        const V flame = flameAt(t);
         const float flicker = 1.f + .05f * std::sin(13.f * t) + .04f * std::sin(29.f * t + 1.f);
         s.light(flame + Z * .004f, {1.f, .56f, .235f}, .95f * flicker, .013f);
         // The globe also throws a soft share of it at his face.
@@ -760,6 +754,20 @@ World keeper() {
         s.softbox({1.15f, -1.10f, .15f}, {0, 0, -.1f}, {.26f, .44f, .60f}, .85f, .7f, .9f);
         s.light({.42f, -1.55f, .30f}, {.62f, .80f, 1.f}, .55f, .05f); // the glint in his eyes
         s.light(lamp, {1.f, .88f, .62f}, 26.f, .21f);
+    };
+    w.animate = [=, stage = w.stage](Pose& pose, double sec) {
+        const float t = float(sec);
+        auto& s = pose.stage;
+        stage(s, sec);
+        const float swing = swingAt(t);
+        const V flame = flameAt(t);
+        const size_t first = pose.moving.vertices.size();
+        lantern(pose.moving, m, {});
+        for (size_t i = first; i < pose.moving.vertices.size(); ++i) {
+            auto& v = pose.moving.vertices[i];
+            v.p = rotate(v.p, Y, swing) + flame;
+            v.n = rotate(v.n, Y, swing);
+        }
         for (float way : {-1.f, 1.f}) { // the beam turns with its lamp
             V d = unit(rotate(X * way, Z, .62f + .5f * t) + Z * (.02f - .15f * way));
             V side = unit(cross(d, lamp - s.rows[0].xyz));

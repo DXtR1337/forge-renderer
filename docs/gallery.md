@@ -4,6 +4,19 @@ All images are outputs of the command-line renderer. The geometry, animation, li
 
 The commands assume an extracted Linux release. The Keeper needs v0.2.0 or newer. Set `OIDN_LIB` to the absolute path of a trusted OIDN 2 library. For PowerShell, use `.\forge.exe` and `"$env:OIDN_LIB"`. To use the built-in GPU filter instead, omit `--filter oidn --oidn-lib "$OIDN_LIB"`. Expect a different noise pattern and fine detail.
 
+## The showreel
+
+[![The Kite, The Keeper and Meridian in motion](images/showreel.webp)](../examples/showreel.json)
+
+Six shots from [one project](../examples/showreel.json), lit and drawn in the same film. Rendering it needs a build from source, FFmpeg and about 300 MB of free disk space. The second command makes the small animation at the top of the README:
+
+```sh
+./forge film examples/showreel.json --out showreel.mp4
+ffmpeg -i showreel.mp4 -vf "select='if(between(n,0,131)+between(n,240,275),not(mod(n,2)),1)',scale=960:540:flags=lanczos:in_color_matrix=bt709:out_color_matrix=bt601:out_range=tv,setparams=colorspace=smpte170m,hqdn3d=1.2:1.2:2:2" -fps_mode passthrough -c:v libwebp_anim -quality 60 -compression_level 6 -loop 0 showreel.webp
+```
+
+`select` keeps every second frame of the three drawn shots, where a drawing lasts two frames anyway. WebP expects the BT.601 matrix, without the conversion the colours come out too light. The MP4 keeps all frames at 1920 × 1080.
+
 ## The Keeper
 
 [![The Keeper](images/keeper.jpg)](images/keeper.jpg)

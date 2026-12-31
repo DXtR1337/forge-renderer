@@ -2,6 +2,7 @@
 #pragma once
 #include "json.hpp"
 #include "renderer.hpp"
+#include "drawing.hpp"
 #include <memory>
 
 namespace forge::film {
@@ -94,6 +95,7 @@ struct Frame {
     string key;
     fs::path path;
 };
+Picture decodePicture(const Bytes& file);
 struct Encoder {
     struct Impl;
     std::unique_ptr<Impl> p;
@@ -107,7 +109,10 @@ struct Encoder {
 
   private:
     Encoder();
+    friend Picture decodePicture(const Bytes&);
 };
+// One picture of any format FFmpeg reads, as RGBA in display values.
+Picture decodePicture(const Bytes& file);
 std::vector<Bytes> packets(const fs::path&, size_t count);
 string hex(U64 h);
 U64 fingerprint(const void*, size_t, U64 state = 14695981039346656037ull);

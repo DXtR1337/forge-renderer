@@ -28,7 +28,7 @@ The film path. v0.1.0 traced every ray and stopped there. This version adds a se
 - A lamp that flickers by less than 2% inside one exposure keeps its shadow maps and its reflections. `--strict-reuse` turns this tolerance off.
 - The moving tree can be updated across frames with `--motion-window`, and `--pose-ahead` prepares the next pose while the GPU finishes the last one.
 
-The [table in the README](../README.md#how-long-a-frame-takes) and the [cost of each control](film-look.md#what-each-one-costs) come from `benchmarks/film_look.py`.
+The [table of frame times](performance.md#one-frame-on-a-geforce-gtx-1080) and the [cost of each control](film-look.md#what-each-one-costs) come from `benchmarks/film_look.py`.
 
 ## Changed arguments
 

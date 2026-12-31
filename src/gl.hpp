@@ -37,6 +37,7 @@ using GLsync = struct SyncHandle*;
 #define GL_REPEAT 0x2901
 #define GL_LINEAR 0x2601
 #define GL_LINEAR_MIPMAP_LINEAR 0x2703
+#define GL_RED 0x1903
 #define GL_RGB 0x1907
 #define GL_RGBA 0x1908
 #define GL_UNSIGNED_BYTE 0x1401
@@ -48,11 +49,28 @@ using GLsync = struct SyncHandle*;
 #define GL_FRAGMENT_SHADER 0x8B30
 #define GL_FRAMEBUFFER 0x8D40
 #define GL_COLOR_ATTACHMENT0 0x8CE0
+#define GL_RGBA16_SNORM 0x8F9B
+#define GL_RG8 0x822B
+#define GL_TEXTURE_2D_MULTISAMPLE 0x9100
+#define GL_SAMPLE_SHADING 0x8C36
+#define GL_SAMPLE_POSITION 0x8E50
+#ifndef GL_ALWAYS
+#define GL_ALWAYS 0x0207
+#endif
 #define GL_DEPTH_ATTACHMENT 0x8D00
 #define GL_FRAMEBUFFER_COMPLETE 0x8CD5
 #define GL_DEPTH_COMPONENT32F 0x8CAC
 #define GL_DEPTH_TEST 0x0B71
 #define GL_GREATER 0x0204
+#define GL_GEQUAL 0x0206
+#define GL_BLEND 0x0BE2
+#define GL_ZERO 0
+#define GL_ONE 1
+#define GL_ONE_MINUS_SRC_COLOR 0x0301
+#define GL_ONE_MINUS_SRC_ALPHA 0x0303
+#define GL_FUNC_ADD 0x8006
+#define GL_MAX 0x8008
+#define GL_TRIANGLE_STRIP 0x0005
 #define GL_LOWER_LEFT 0x8CA1
 #define GL_ZERO_TO_ONE 0x935F
 #define GL_TRIANGLES 0x0004
@@ -77,8 +95,14 @@ using GLsync = struct SyncHandle*;
 #define GL_STATIC_DRAW 0x88E4
 #define GL_RGBA8 0x8058
 #define GL_RGBA16F 0x881A
+#ifndef GL_UNPACK_ROW_LENGTH
+#define GL_UNPACK_ROW_LENGTH 0x0CF2
+#endif
 #ifndef GL_R8
 #define GL_R8 0x8229
+#endif
+#ifndef GL_R8UI
+#define GL_R8UI 0x8232
 #endif
 #define GL_RGBA32F 0x8814
 #define GL_RGB10_A2 0x8059
@@ -106,8 +130,20 @@ using GLsync = struct SyncHandle*;
 #define GL_R32I 0x8235
 #define GL_R32UI 0x8236
 #define GL_RGBA32UI 0x8D70
+#define GL_RGBA16UI 0x8D76
+#define GL_RG32UI 0x823C
+#define GL_RG32F 0x8230
+#define GL_RG16F 0x822F
+#define GL_R16 0x822A
+#ifndef GL_UNSIGNED_SHORT
+#define GL_UNSIGNED_SHORT 0x1403
+#endif
+#define GL_R16F 0x822D
 #define GL_MAX_FRAGMENT_SHADER_STORAGE_BLOCKS 0x90DA
 #define GL_RED_INTEGER 0x8D94
+#define GL_RGBA_INTEGER 0x8D99
+#define GL_RGBA8UI 0x8D7C
+#define GL_R32F 0x822E
 #define GL_UNSIGNED_INT 0x1405
 #define LEGACY(X)                                                                                            \
     X(void, DrawBuffer, GLenum)                                                                              \
@@ -132,6 +168,10 @@ using GLsync = struct SyncHandle*;
     X(void, FramebufferTextureLayer, GLenum, GLenum, GLuint, GLint, GLint)                                    \
     X(GLenum, CheckFramebufferStatus, GLenum)                                                                \
     X(void, DeleteFramebuffers, GLsizei, const GLuint*)                                                      \
+    X(void, DrawBuffers, GLsizei, const GLenum*)                                                             \
+    X(void, TexStorage2DMultisample, GLenum, GLsizei, GLenum, GLsizei, GLsizei, GLboolean)                   \
+    X(void, MinSampleShading, float)                                                                         \
+    X(void, GetMultisamplefv, GLenum, GLuint, float*)                                                        \
     X(void, Viewport, GLint, GLint, GLsizei, GLsizei)                                                        \
     X(void, ClearBufferfv, GLenum, GLint, const float*)                                                      \
     X(void, ClipControl, GLenum, GLenum)                                                                     \
@@ -139,9 +179,17 @@ using GLsync = struct SyncHandle*;
     X(void, Disable, GLenum)                                                                                 \
     X(void, DepthFunc, GLenum)                                                                               \
     X(void, DrawArrays, GLenum, GLint, GLsizei)                                                              \
+    X(void, DrawArraysInstanced, GLenum, GLint, GLsizei, GLsizei)                                            \
     X(void, MultiDrawArrays, GLenum, const GLint*, const GLsizei*, GLsizei)                                 \
     X(void, Uniform4f, GLint, float, float, float, float)                                                    \
+    X(void, Uniform2f, GLint, float, float)                                                                  \
+    X(void, Uniform3f, GLint, float, float, float)                                                           \
+    X(void, BlendFunc, GLenum, GLenum)                                                                       \
+    X(void, BlendEquation, GLenum)                                                                           \
+    X(void, DepthMask, GLboolean)                                                                            \
+    X(void, ColorMask, GLboolean, GLboolean, GLboolean, GLboolean)                                           \
     X(void, Uniform1f, GLint, float)                                                                         \
+    X(void, Uniform2i, GLint, GLint, GLint)                                                                  \
     X(void, GetBufferSubData, GLenum, ptrdiff_t, ptrdiff_t, void*)                                           \
     X(void, GetTextureSubImage, GLuint, GLint, GLint, GLint, GLint, GLsizei, GLsizei, GLsizei, GLenum,        \
       GLenum, GLsizei, void*)                                                                                \
@@ -234,7 +282,9 @@ struct Buffer : Unique {
     ~Buffer() {
         if (id)
             glDeleteBuffers(1, &id);
+        release(capacity);
     }
+    static void release(size_t bytes);
 };
 // Own one coherently mapped buffer. Its slot fence must retire before publish().
 struct MappedBuffer : Unique {
@@ -259,15 +309,26 @@ struct Fence : Unique {
             glDeleteSync(handle);
     }
 };
+// What textures and buffers of this process take on the GPU now, and what they took at most.
+struct Taken {
+    size_t now = 0, most = 0;
+    void change(size_t from, size_t to) {
+        now += to - from;
+        most = std::max(most, now);
+    }
+};
+extern Taken taken;
 struct Texture : Unique {
     GLuint id = 0;
     int w = 0, h = 0;
     GLenum format = GL_RGBA8, target = GL_TEXTURE_2D;
+    size_t bytes = 0;
     void unit(int i) const {
         glActiveTexture(GL_TEXTURE0 + i);
         glBindTexture(target, id);
     }
     void make(int i, int w, int h, GLenum format, int layers = 0, bool mipmaps = false);
+    void makeSampled(int i, int w, int h, GLenum format); // four samples to a pixel
     void image(int slot, GLenum access = GL_WRITE_ONLY) const {
         glBindImageTexture(slot, id, 0, target == GL_TEXTURE_2D_ARRAY, 0, access, format);
     }
@@ -275,10 +336,8 @@ struct Texture : Unique {
         unit(15);
         glGetTexImage(target, 0, fmt, type, pixels);
     }
-    ~Texture() {
-        if (id)
-            glDeleteTextures(1, &id);
-    }
+    void drop();
+    ~Texture() { drop(); }
 };
 inline void dispatch(int w, int h) {
     glDispatchCompute((w + 7) / 8, (h + 7) / 8, 1);

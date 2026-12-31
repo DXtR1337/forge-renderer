@@ -8,6 +8,8 @@
 #include "print.hpp"
 #include "film.hpp"
 #include "glb.hpp"
+#include "ink.hpp"
+#include "record.hpp"
 #include <charconv>
 #include <chrono>
 #include <fstream>
@@ -33,9 +35,10 @@ const char* usage = R"(Forge 0.2.0   |   C++ / OpenGL cinematic renderer
   forge plan|scout|preview|film MOVIE.json [--draft] [--max-samples N]
   forge info
   forge check [--shaders DIR]
-  forge render [--scene keeper|chronometer|meridian|eclipse | --obj FILE | --input FILE] [options]
+  forge render [--scene keeper|kite|chronometer|meridian|eclipse | --obj FILE | --input FILE] [options]
+  forge render --record SHOT.json [--path ink] [options]
   forge export --input STAGE.png --out motion.glb
-  forge export [--scene keeper|chronometer|meridian|eclipse | --obj FILE | --input FILE] --out FILE [options]
+  forge export [--scene keeper|kite|chronometer|meridian|eclipse | --obj FILE | --input FILE] --out FILE [options]
 
 Scene and motion
   --width N --height N    Pixel dimensions (default 960 by 540)
@@ -46,6 +49,12 @@ Scene and motion
   --fps N                  Time base of procedural animation (default 24)
   --up y|z                 Input OBJ up axis (default y)
   --input FILE             Read a .forge stream or one Stage PNG with an embedded scene
+  --record FILE            Read one shot of a recorded, drawn scene (docs/record.md), 24 frames a second
+  --record - --home DIR    Read pieces of such shots from stdin. DIR holds the paintings they share
+  --track h|v              Its wide or its upright camera (default h, v for an upright picture)
+  --partial                Draw what is known and list what is not, instead of stopping
+  --unknown                Draw nothing. List what --record - asks for and Forge does not know
+  --lean                   With --record -: prepare fewer frames ahead, in about half the memory
   --orbit DEGREES          Rotate each camera about its focus point, Z up
   --distance RATIO         Multiply the camera distance to its focus point, 0.01..100
   --effect none|horizon|embers|jet  Volume or lens effect for a scene stream
@@ -53,6 +62,7 @@ Scene and motion
 Rendering
   --path reference|packed|tiles|hybrid    Hybrid uses raster visibility and cached diffuse light
   --path film              Raster motion, exposure-local reuse and the film look below
+  --path ink               Outlines and flat tones, drawn like an animated film (docs/ink.md)
   --path hybrid-a          Cached diffuse light and shadow maps
   --path hybrid-b          As above with selective reflections and refraction
   --path hybrid            Selective glossy transport and traced soft shadows
@@ -85,6 +95,12 @@ Film look, for --path film (docs/film-look.md describes each one)
                            skin 1, cream 1, cat 1, core 1, smear 1, print 1, halation 1,
                            flare 1, grain 1, mist .5, vignette 1, aberration 1
   --strict-reuse           Compare lamps exactly inside an exposure, no flicker tolerance
+
+Drawing, for --path ink (docs/ink.md)
+  --ink KEY=N[,KEY=N]      Set single controls. 1 is the default, 0 turns one off. Keys:
+                           line, boil, tone, patch, gap, rim, shadow, mist, bloom, grain, vignette
+                           and hold (default 2), the number of frames that share one drawing
+  --ink-style FILE         Colours, tone edges and stroke weights per material, in JSON
 
 Output
   --out FILE               PNG or raw .rgba, '-' for packed RGBA8 stdout
@@ -120,10 +136,12 @@ u32 maskBits(const string& s) {
 struct Command {
     Options o;
     string action, scene = "meridian", filter = "guided", mode = "packed", up = "y", effect;
-    fs::path out, input, obj, pfm, stats, sums, json, negative;
+    fs::path out, input, obj, pfm, stats, sums, json, negative, inkStyle, record, home;
+    string track;
     std::set<string> given;
     float orbit = 0, distance = 1;
-    bool discard = false, force = false, sceneFlag = false, staticHub = false;
+    bool discard = false, force = false, sceneFlag = false, staticHub = false, partial = false, lean = false,
+         unknown = false;
 };
 Command parse(const std::vector<string>& args) {
     Command c;
@@ -190,6 +208,18 @@ Command parse(const std::vector<string>& args) {
             }
         } else if (c.action == "export")
             throw runtime_error("Unexpected export option " + key);
+        else if (key == "--record")
+            c.record = fs::u8path(value());
+        else if (key == "--home")
+            c.home = fs::u8path(value());
+        else if (key == "--track")
+            c.track = value();
+        else if (key == "--partial")
+            c.partial = true;
+        else if (key == "--unknown")
+            c.unknown = true;
+        else if (key == "--lean")
+            c.lean = true;
         else if (key == "--width")
             o.width = number(1, 16384);
         else if (key == "--height")
@@ -277,6 +307,10 @@ Command parse(const std::vector<string>& args) {
             o.classic = v == "classic";
         } else if (key == "--film")
             parseLook(value(), o.look);
+        else if (key == "--ink")
+            parseInk(value(), o.ink);
+        else if (key == "--ink-style")
+            c.inkStyle = fs::u8path(value());
         else if (key == "--audit")
             o.audit = true;
         else
@@ -308,10 +342,29 @@ Command parse(const std::vector<string>& args) {
         throw runtime_error("--pose-ahead needs an independent file or built-in scene");
     if (c.action == "check" || c.action == "info")
         return c;
-    if (int(!c.input.empty()) + int(!c.obj.empty()) + int(c.sceneFlag) > 1)
+    if (int(!c.input.empty()) + int(!c.obj.empty()) + int(!c.record.empty()) + int(c.sceneFlag) > 1)
         throw runtime_error("Choose only one scene source");
-    if (c.scene != "meridian" && c.scene != "eclipse" && c.scene != "chronometer" && c.scene != "keeper")
+    if (c.scene != "meridian" && c.scene != "eclipse" && c.scene != "chronometer" && c.scene != "keeper" &&
+        c.scene != "kite")
         throw runtime_error("Unknown scene " + c.scene);
+    if (c.record.empty()) {
+        for (auto key : {"--track", "--partial", "--home", "--lean", "--unknown"})
+            if (seen.count(key))
+                throw runtime_error(string(key) + " requires --record");
+    } else {
+        if (seen.count("--fps"))
+            throw runtime_error("A recorded shot has 24 frames a second");
+        if (c.track.empty())
+            c.track = o.height > o.width ? "v" : "h";
+        if (c.staticHub)
+            throw runtime_error("Choose only one scene source");
+        if ((c.record == "-") != !c.home.empty())
+            throw runtime_error("--record - and --home belong together");
+        if (c.unknown && c.record != "-")
+            throw runtime_error("--unknown reads --record -");
+        if (c.record == "-" && (o.start != 0 || c.orbit || c.distance != 1))
+            throw runtime_error("A stream of records is drawn from its first frame, by its own camera");
+    }
     if (c.up != "y" && c.up != "z")
         throw runtime_error("Expected y or z for --up");
     if (c.obj.empty() && seen.count("--up"))
@@ -343,6 +396,21 @@ Command parse(const std::vector<string>& args) {
     for (auto key : {"--look", "--film", "--strict-reuse"})
         if (o.path != Path::Film && seen.count(key))
             throw runtime_error(string(key) + " requires --path film");
+    if (c.mode == "ink") {
+        o.path = Path::Ink;
+        for (auto key : {"--spp",        "--shutter",     "--exposure",   "--filter",   "--sequence",
+                         "--no-detail",  "--quick-edges", "--refit",      "--batch",    "--rows",
+                         "--upload",     "--builder",     "--flush",      "--effect",   "--pfm",
+                         "--sums",       "--audit",       "--count-rays", "--negative", "--motion-window",
+                         "--pose-ahead", "--local-stack"})
+            if (seen.count(key))
+                throw runtime_error(string(key) + " has no meaning with --path ink");
+        o.spp = 1; // what the reports say
+        c.filter = "off";
+    } else
+        for (auto key : {"--ink", "--ink-style"})
+            if (seen.count(key))
+                throw runtime_error(string(key) + " requires --path ink");
     if (o.shutter % 2 == 0 || o.shutter > o.spp)
         throw runtime_error("Use an odd shutter count no greater than spp");
     if ((o.motionWindow || o.poseAhead) && !isRaster(o.path))
@@ -351,7 +419,7 @@ Command parse(const std::vector<string>& args) {
         o.path = Path::Reference;
     else if (c.mode == "tiles")
         o.path = Path::Tiles;
-    else if (c.mode != "packed" && !isRaster(o.path) && o.path != Path::Probe)
+    else if (c.mode != "packed" && !isRaster(o.path) && o.path != Path::Probe && o.path != Path::Ink)
         throw runtime_error("Unknown path " + c.mode);
     if (o.localStack && o.path == Path::Reference)
         throw runtime_error("The reference path already uses a local stack");
@@ -416,7 +484,7 @@ void checkDestination(const fs::path& path, const Command& c) {
         if (!fs::is_regular_file(path) || !c.force)
             throw runtime_error("Refusing to overwrite " + path.u8string() +
                                 " (use --force for existing files)");
-        for (auto& input : {c.obj, c.input, c.o.oidn})
+        for (auto& input : {c.obj, c.input, c.o.oidn, c.inkStyle, c.record})
             if (!input.empty() && input != "-" && fs::equivalent(path, input))
                 throw runtime_error("Output is also an input");
     }
@@ -580,7 +648,7 @@ int run(const std::vector<string>& args) {
         return 0;
     }
 #ifdef _WIN32
-    if (c.input == "-")
+    if (c.input == "-" || c.record == "-")
         _setmode(_fileno(stdin), _O_BINARY);
     if (c.out == "-")
         _setmode(_fileno(stdout), _O_BINARY);
@@ -627,7 +695,24 @@ int run(const std::vector<string>& args) {
         }
     }
     std::ifstream input;
-    if (!photo && !c.input.empty()) {
+    if (!c.record.empty()) {
+        RecordOptions r;
+        r.drawn = o.path == Path::Ink;
+        r.partial = c.partial;
+        r.lean = c.lean;
+        r.track = c.track;
+        r.aspect = float(o.width) / float(o.height);
+        r.height = o.height;
+        r.start = o.start;
+        r.frames = o.frames;
+        r.decode = film::decodePicture;
+        r.notes = &std::cerr;
+        if (c.unknown) {
+            listUnknown(std::cin, c.home, r, std::cout);
+            return 0;
+        }
+        world = c.record == "-" ? readRecords(std::cin, c.home, r) : readRecord(c.record, r);
+    } else if (!photo && !c.input.empty()) {
         if (c.input != "-") {
             input.open(c.input, std::ios::binary);
             if (!input)
@@ -643,9 +728,13 @@ int run(const std::vector<string>& args) {
         world = c.scene == "eclipse"       ? eclipse()
                 : c.scene == "chronometer" ? chronometer()
                 : c.scene == "keeper"      ? keeper()
+                : c.scene == "kite"        ? kite()
                 : c.staticHub              ? meridianStaticHub()
                                            : meridian();
     reframe(world, c.orbit, c.distance);
+    if (!c.inkStyle.empty())
+        readInkStyles(c.inkStyle, world);
+    o.replay = c.input.empty();
     if (c.action == "export") {
         if (c.out.extension() == ".glb") {
             std::stringstream data(std::ios::binary | std::ios::in | std::ios::out);
@@ -733,6 +822,7 @@ int run(const std::vector<string>& args) {
                   << " ms | post " << r.postMs << " ms | ready " << r.elapsedMs << " ms | write " << writeMs
                   << " ms\n";
     });
+    std::cerr << "Textures and buffers on the GPU: at most " << (gl::taken.most >> 20) << " MiB\n";
     if (pipe) {
         auto delivered = pipe->finish();
         if (delivered.frames != o.frames || delivered.bytes != std::uint64_t(o.frames) * o.videoBytes())

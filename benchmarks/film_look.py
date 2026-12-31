@@ -28,7 +28,7 @@ FRAMES, WARM = 14, 2
 SIZES = {"1080p": (1920, 1080), "2160p": (3840, 2160)}
 PHASES = 9
 
-# What README.md shows: scene, how, extra arguments.
+# What docs/performance.md shows: scene, how, extra arguments.
 ROWS = [
     ("keeper", "Path tracer, `packed`", ["--path", "packed"]),
     ("keeper", "Film path, `--look classic`", ["--path", "film", "--look", "classic"]),
@@ -50,6 +50,12 @@ PAIRS = [
     ("skin", ["--film", "skin=0"], (.455, .25, .19, .38)),
     ("air", ["--film", "air=0"], (.00, .06, .46, .92)),
 ]
+
+
+def program(path):
+    """The renderer as somebody typed it: on Windows ./forge means ./forge.exe."""
+    exe = path.with_name(path.name + ".exe")
+    return (exe if exe.is_file() and not path.is_file() else path).resolve(strict=True)
 
 
 def busy():
@@ -100,7 +106,7 @@ def control_table(report):
     return "\n".join(out)
 
 
-TABLES = {"README.md": ("film-table", main_table), "docs/film-look.md": ("control-table", control_table)}
+TABLES = {"docs/performance.md": ("film-table", main_table), "docs/film-look.md": ("control-table", control_table)}
 
 
 def tables(report, write):
@@ -179,7 +185,7 @@ def main():
         return
     if not args.forge:
         parser.error("Give the path of the forge executable")
-    exe = args.forge.resolve(strict=True)
+    exe = program(args.forge)
     if args.action == "measure":
         measure(exe, args.force)
     else:

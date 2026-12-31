@@ -237,6 +237,10 @@ void Program::compile(const fs::path& dir, std::initializer_list<const char*> na
     }
     check("compile");
 }
+Taken taken;
+void Buffer::release(size_t bytes) {
+    taken.change(bytes, 0);
+}
 void Buffer::put(int slot, const void* data, size_t n, bool orphan, GLenum target) {
     if (n > static_cast<size_t>(blockLimit))
         throw runtime_error("Storage buffer exceeds GL_MAX_SHADER_STORAGE_BLOCK_SIZE (binding " +
@@ -245,6 +249,7 @@ void Buffer::put(int slot, const void* data, size_t n, bool orphan, GLenum targe
         glGenBuffers(1, &id);
     glBindBuffer(target, id);
     if (!capacity || orphan || n > capacity) {
+        taken.change(capacity, std::max(n, size_t(4)));
         capacity = std::max(n, size_t(4));
         glBufferData(target, static_cast<ptrdiff_t>(capacity), n ? data : nullptr,
                      orphan ? GL_DYNAMIC_DRAW : GL_STATIC_DRAW);
@@ -294,7 +299,40 @@ bool Fence::acquire() {
     handle = nullptr;
     return waited;
 }
+static size_t texel(GLenum fmt) {
+    size_t size = 4;
+    for (GLenum f : {GL_RGBA16F, GL_RGBA16UI, GL_RG32UI, GL_RG32F, GL_RGBA16_SNORM})
+        size = f == fmt ? 8 : size;
+    for (GLenum f : {GL_RGBA32F, GL_RGBA32UI})
+        size = f == fmt ? 16 : size;
+    for (GLenum f : {GL_R16F, GL_RG8, GL_R16})
+        size = f == fmt ? 2 : size;
+    for (GLenum f : {GL_R8, GL_R8UI})
+        size = f == fmt ? 1 : size;
+    return size;
+}
+void Texture::makeSampled(int i, int width, int height, GLenum fmt) {
+    drop();
+    w = width;
+    h = height;
+    format = fmt;
+    target = GL_TEXTURE_2D_MULTISAMPLE;
+    glGenTextures(1, &id);
+    unit(i);
+    glTexStorage2DMultisample(target, 4, format, w, h, 1);
+    check("texture with samples");
+    bytes = 4 * texel(fmt) * size_t(w) * size_t(h);
+    taken.change(0, bytes);
+}
+void Texture::drop() {
+    if (id)
+        glDeleteTextures(1, &id);
+    id = 0;
+    taken.change(bytes, 0);
+    bytes = 0;
+}
 void Texture::make(int i, int width, int height, GLenum fmt, int layers, bool mipmaps) {
+    drop();
     w = width;
     h = height;
     format = fmt;
@@ -302,7 +340,8 @@ void Texture::make(int i, int width, int height, GLenum fmt, int layers, bool mi
     target = layers ? GL_TEXTURE_2D_ARRAY : GL_TEXTURE_2D;
     glGenTextures(1, &id);
     unit(i);
-    bool integer = fmt == GL_R32I || fmt == GL_R32UI || fmt == GL_RGBA32UI;
+    bool integer = fmt == GL_R32I || fmt == GL_R8UI || fmt == GL_R32UI || fmt == GL_RGBA32UI || fmt == GL_RGBA16UI || fmt == GL_RG32UI ||
+                   fmt == GL_RGBA8UI;
     glTexParameteri(target, GL_TEXTURE_MAG_FILTER, integer ? GL_NEAREST : GL_LINEAR);
     glTexParameteri(target, GL_TEXTURE_MIN_FILTER,
                     integer       ? GL_NEAREST
@@ -315,5 +354,9 @@ void Texture::make(int i, int width, int height, GLenum fmt, int layers, bool mi
     else
         glTexStorage2D(target, levels, format, w, h);
     check("texture allocation");
+    bytes = texel(fmt) * size_t(w) * size_t(h) * size_t(std::max(layers, 1));
+    if (levels > 1)
+        bytes += bytes / 3;
+    taken.change(0, bytes);
 }
 } // namespace forge::gl

@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <functional>
 #include <istream>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -80,15 +81,55 @@ struct Stage {
     void light(V point, V tint, float energy, float radius, V right = {}, V up = {});
     void softbox(V point, V aim, V tint, float power, float width, float height);
 };
+struct InkPose; // drawing.hpp
 struct Pose {
     Stage stage;
     Mesh moving;
+    std::shared_ptr<const InkPose> ink; // only from a recorded drawing
+};
+// Paint and pen of one material for --path ink. Colours are display values, not light.
+struct InkStyle {
+    V light{}, shade{}, deep{}, line{};
+    float edge = .05f;      // cosine to the key light where light turns into shade
+    float deepEdge = -.55f; // and shade into deep shade
+    float weight = 1;       // stroke, 0 for scenery without strokes, below 0 for paint on another thing
+    float rim = 1;
+    float fine = 0;    // holds thin shapes against the smoothing of borders: strings, tips of grass
+    bool flat = false; // takes no light at all
+    float tint = 0;    // how far `light` takes the colour of the key light
+
+    // The rest comes with a recorded drawing (drawing.hpp). Numbers of materials, maps and tables, or -1.
+    int lead = -1;       // material whose light and shade it shares: lips and cheeks are one face
+    int lamp = 0;        // in InkPose::lamps
+    int map = -1;        // painted by the UV of the mesh, and `over` it by InkPose::marks. Red: 0 for no
+    int over = -1;       // change or 1 + n for the material `first` + n, bit 7: a step in depth draws no
+    int first = 0;       // stroke here. Green: 0 or tone 1 + 98 * (t + 1.25). Blue: cover of a stroke
+    int view = -1;       // first of the paintings from cameras that lie over both, and how many. The first
+    int views = 0;       // that saw a place decides
+    int pairs = -1;      // table of 64 by 64 stroke weights inside one figure
+    int row = 0;         // its row and column in that table
+    float tone = -9;     // above -5: this tone, whatever the light does
+    float soft = 1;      // blur of its tone
+    int body = 0;        // whose patches of tone are measured together, below 512
+    int name = 0;        // the same number for the same paint in every frame of a film, 1 to 32767
+    float patch = .003f; // smallest patch of a tone, as a share of what shows of its figure
+    float gap = 1;       // step in depth that draws a stroke
+    float relief = 1;    // times this where the body at rest is between these heights
+    float gapLow = -1e9f, gapHigh = 1e9f;
+    // Where the face at rest lies in front of `front` its rim follows the head alone, with whatever is less
+    // than `head` metres behind it. 0: the rim follows the whole figure. Skin always counts as the head.
+    float front = 0, head = 0;
+    bool skin = false;
 };
 struct World {
     std::array<std::vector<std::vector<u8>>, 6> textures;
     std::vector<Material> materials;
     Mesh fixed;
+    std::vector<InkStyle> inks; // empty, or one per material
+    // Changes from outside, applied to the style above or to the one made from the material.
+    std::vector<std::pair<u32, std::function<void(InkStyle&)>>> inkEdits;
     std::function<void(Pose&, double)> animate;
+    bool drawn = false; // poses bring an InkPose
     u32 material(V color, float metal = 0, float rough = .44f, int type = 0, V emission = {});
     u32 emitter(V color) { return material({}, 0, .35f, 1, color); }
 };
@@ -101,6 +142,7 @@ World meridian();
 World meridianStaticHub();
 World chronometer();
 World keeper();
+World kite();
 World eclipse();
 World studio(Mesh model);
 Mesh readObj(std::istream& in, bool yUp = true);

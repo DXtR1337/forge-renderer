@@ -53,16 +53,19 @@ jobs:
           python -B benchmarks/startup.py --verify benchmarks/results/agent/startup.json
           python -B benchmarks/lighting.py --verify benchmarks/results/agent/lighting.json
           python -B benchmarks/compact.py --verify benchmarks/results/agent/compact.json
-      - name: Compare the film path tables with their report
-        run: python -B benchmarks/film_look.py check
+      - name: Compare the tables of all paths with their reports
+        run: |
+          python -B benchmarks/minute.py check
+          python -B benchmarks/film_look.py check
+          python -B benchmarks/ink.py check
       - name: Exercise the camera bridge
         run: node --test examples/hybrid/test-camera.mjs
       - name: Configure
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DFORGE_GPU_TESTS=${{ matrix.gpu_tests }}
+        run: cmake --preset release -DFORGE_GPU_TESTS=${{ matrix.gpu_tests }}
       - name: Compile
-        run: cmake --build build --config Release --parallel 2
+        run: cmake --build --preset release
       - name: Test
-        run: ctest --test-dir build -C Release --output-on-failure
+        run: ctest --preset release
       - name: Install into a clean directory
         run: cmake --install build --config Release --prefix package
       - name: Verify the relocated binary and shader search path

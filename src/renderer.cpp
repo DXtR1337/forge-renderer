@@ -3,6 +3,7 @@
 #include "denoise.hpp"
 #include "gl.hpp"
 #include "hybrid.hpp"
+#include "ink.hpp"
 #include "motion_window.hpp"
 #include <chrono>
 #include <future>
@@ -212,7 +213,10 @@ FilmLook filmLook(const Options& o) {
         r.ao = r.contact = r.air = r.skin = r.smear = 0.f, r.haze = 1.f;
     return r;
 }
-void parseLook(const std::string& text, FilmLook& look) {
+namespace {
+// KEY=VALUE[,KEY=VALUE...] into the members of a look.
+template <class Look, class Field, size_t N>
+void parseFields(const std::string& flag, const std::string& text, Look& look, const Field (&known)[N]) {
     size_t at = 0;
     while (at <= text.size()) {
         size_t end = text.find(',', at);
@@ -221,7 +225,7 @@ void parseLook(const std::string& text, FilmLook& look) {
         const std::string item = text.substr(at, end - at);
         const size_t eq = item.find('=');
         if (eq == std::string::npos)
-            throw std::runtime_error("Expected KEY=VALUE in --film, got " + item);
+            throw std::runtime_error("Expected KEY=VALUE in " + flag + ", got " + item);
         const std::string key = item.substr(0, eq);
         float value = 0.f;
         try {
@@ -230,20 +234,39 @@ void parseLook(const std::string& text, FilmLook& look) {
             if (used != item.size() - eq - 1)
                 throw std::runtime_error("trailing text");
         } catch (...) {
-            throw std::runtime_error("Invalid number in --film " + item);
+            throw std::runtime_error("Invalid number in " + flag + " " + item);
         }
         if (!(value >= 0.f && value <= 100.f))
-            throw std::runtime_error("--film values must be in [0, 100]");
+            throw std::runtime_error(flag + " values must be in [0, 100]");
         bool found = false;
-        for (const auto& f : lookFields)
+        for (const auto& f : known)
             if (key == f.name) {
                 look.*f.field = value;
                 found = true;
             }
         if (!found)
-            throw std::runtime_error("Unknown --film control " + key);
+            throw std::runtime_error("Unknown " + flag + " control " + key);
         at = end + 1;
     }
+}
+struct InkField {
+    const char* name;
+    float InkLook::* field;
+};
+constexpr InkField inkFields[] = {
+    {"line", &InkLook::line},     {"boil", &InkLook::boil},         {"tone", &InkLook::tone},
+    {"patch", &InkLook::patch},   {"gap", &InkLook::gap},           {"rim", &InkLook::rim},
+    {"shadow", &InkLook::shadow}, {"mist", &InkLook::mist},         {"bloom", &InkLook::bloom},
+    {"grain", &InkLook::grain},   {"vignette", &InkLook::vignette}, {"hold", &InkLook::hold},
+};
+} // namespace
+void parseLook(const std::string& text, FilmLook& look) {
+    parseFields("--film", text, look, lookFields);
+}
+void parseInk(const std::string& text, InkLook& look) {
+    parseFields("--ink", text, look, inkFields);
+    if (look.hold < 1 || look.hold != std::floor(look.hold))
+        throw std::runtime_error("--ink hold takes a whole number of frames from 1");
 }
 void checkShaders(const std::filesystem::path& dir) {
     Context context;
@@ -293,6 +316,7 @@ void checkShaders(const std::filesystem::path& dir) {
         p.init(o, k != 0, k > 1 && k < 17, k == 3 || k == 6 || k == 10 || k == 12 || k == 15);
         std::cerr << "Shader variant " << k + 1 << "/" << variants << " linked\n";
     }
+    checkInkShaders(dir);
     Program shared; // hands frames to an external denoiser
     shared.compile(dir, {"shared.glsl"});
 }
@@ -324,6 +348,14 @@ void render(World& world, const Options& o, bool retainHdr, const Submit& submit
     if (useField && o.capture)
         throw std::runtime_error("Negative output requires path tracing");
     validateAssets(world);
+    if (o.path == Path::Ink) {
+        if (retainHdr || o.capture || o.shutter != 1 || o.effect != Effect::None || o.motionWindow ||
+            o.poseAhead)
+            throw std::runtime_error(
+                "Ink draws one moment per frame. This scene asks for shutter phases, a screen "
+                "effect, HDR output or work ahead of the frame, which only the other paths have");
+        return renderInk(world, o, submit);
+    }
     Context context;
     context.initialize();
     if (w > context.maxTexture || h > context.maxTexture)

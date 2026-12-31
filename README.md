@@ -7,7 +7,7 @@
 
 | Lit, `--path film` | Drawn, `--path ink` |
 |:---:|:---:|
-| [![An old lighthouse keeper in a yellow oilskin, lit by a brass lantern in the rain](docs/images/keeper.jpg)](docs/images/keeper.jpg) | [![A child in a yellow raincoat flying a kite, drawn with outlines and flat tones](docs/images/kite.jpg)](docs/images/kite.jpg) |
+| <a href="docs/images/keeper.jpg"><img src="docs/images/keeper.jpg" alt="An old lighthouse keeper in a yellow oilskin, lit by a brass lantern in the rain" width="420"></a> | <a href="docs/images/kite.jpg"><img src="docs/images/kite.jpg" alt="A child in a yellow raincoat flying a kite, drawn with outlines and flat tones" width="420"></a> |
 | *The Keeper*, [one C++ file](src/keeper.cpp) | *The Kite*, [one C++ file](src/kite.cpp) |
 
 Both frames come straight from the program. There are no models or textures to download. The first line builds Forge and runs its tests, the other two render these pictures:

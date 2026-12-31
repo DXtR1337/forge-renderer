@@ -4,7 +4,7 @@
 
 | W świetle, `--path film` | Rysunek, `--path ink` |
 |:---:|:---:|
-| [![Stary latarnik w żółtym sztormiaku, oświetlony mosiężną latarnią w deszczu](images/keeper.jpg)](images/keeper.jpg) | [![Dziecko w żółtym płaszczu puszcza latawiec, rysunek z konturem i płaskimi tonami](images/kite.jpg)](images/kite.jpg) |
+| <a href="images/keeper.jpg"><img src="images/keeper.jpg" alt="Stary latarnik w żółtym sztormiaku, oświetlony mosiężną latarnią w deszczu" width="420"></a> | <a href="images/kite.jpg"><img src="images/kite.jpg" alt="Dziecko w żółtym płaszczu puszcza latawiec, rysunek z konturem i płaskimi tonami" width="420"></a> |
 | *The Keeper*, [jeden plik w C++](../src/keeper.cpp) | *The Kite*, [jeden plik w C++](../src/kite.cpp) |
 
 Oba kadry wychodzą prosto z programu, bez modeli i tekstur do pobrania. Pierwsze polecenie buduje Forge i puszcza testy, dwa następne liczą te obrazy.

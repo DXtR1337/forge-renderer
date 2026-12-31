@@ -102,7 +102,7 @@ Card and driver: Tesla T4, driver 580.82.07. Mean of 24 consecutive frames after
 - One key light: the strongest lamp at the moving mesh, taken as a direction. The strongest one behind it gives the rim. A lamp inside the moving mesh shines from all sides and counts less the deeper it sits.
 - Glass and glowing layers (kinds 3, 7 and 9) are left out. There is no reflection.
 - Cut-outs (alpha tests) are drawn solid, and a face that takes the colour of its wall takes the colour of its material.
-- Textures are reduced to their average colour, and a frame holds at most 16777215 triangles. Paint details as separate materials, like the face in `src/kite.cpp`.
+- Textures are reduced to their average colour, also those of a glTF scene, and a frame holds at most 16777215 triangles. Paint details as separate materials, like the face in `src/kite.cpp`.
 - No motion blur. `--shutter`, `--spp` and the filters belong to the other paths, and the program says so.
 - Two borders closer than about two pixels merge. Draw thin things with `fine`.
 - With `--input` a held drawing uses the mesh of its first frame. A stream that starts in the middle of a drawing holds from where it starts.

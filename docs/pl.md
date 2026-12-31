@@ -57,6 +57,19 @@ Kontur stoi spokojnie, gdy kamera powoli jedzie. Jeden rysunek postaci trwa dwie
 
 Forge rysuje też ujęcia nagrane przez inny program, również całe filmy podawane przez potok. [Format nagrania](record.md)
 
+## Scena z Blendera
+
+![Żabnica poluje pod wodą, w pierwszym ujęciu w świetle, w drugim narysowana](images/lure.webp)
+
+*The Lure* to scena z Blendera: szkielet, klucze kształtu, dwie kamery i cztery rodzaje lamp. Forge czyta ją z [jednego pliku GLB](../examples/lure.glb), więc policzysz ją bez Blendera. Drugie polecenie składa film widoczny powyżej i potrzebuje FFmpeg.
+
+```powershell
+.\build\forge.exe render --gltf examples/lure.glb --camera Wide --path film --start 20 --width 1920 --height 1080 --out lure.png
+.\build\forge.exe film examples/lure.json --out lure.mp4
+```
+
+[Dodatek do Blendera 5.2](blender.md) jednym przyciskiem zapisuje Twoją scenę i uruchamia Forge, dla jednego obrazu albo całego filmu. Kamery przypięte do znaczników dzielą film na ujęcia. Po każdym renderze panel wypisuje, czego w obrazie zabrakło, na przykład materiałów proceduralnych albo włosów. Pliki glTF z innych programów też działają: [co Forge czyta, a czego nie](gltf.md), po angielsku. Potrzebny jest program zbudowany z obecnego kodu.
+
 ## Co nowego w 0.2.0
 
 Ścieżka `--path film` rysuje widoczność rasteryzacją, zapamiętuje wolne światło, a na końcu traktuje klatkę jak kamera i kopia filmowa. Szybkie jasne rzeczy zostawiają ciągłą smugę zamiast osobnych kopii. Lampy poza ostrością są krążkami. Skóra przepuszcza światło. Powietrze świeci wokół lampy. Każdą z tych rzeczy zmienisz albo wyłączysz jedną liczbą, na przykład `--film grain=.5,smear=0`. Opcja `--look classic` wyłącza cały zestaw.
@@ -98,7 +111,7 @@ Drugi wiersz pokazuje trzy kadry z tej samej chwili. Trzeci wybiera środkowy i 
 
 ## Pierwszy kadr na Windowsie
 
-Pobierz archiwum Windows x64 z wydania 0.2.0, wypakuj je i otwórz PowerShell w katalogu z `forge.exe`. Shadery i sceny demonstracyjne są wbudowane w program. To wydanie nie ma jeszcze ścieżki `ink`, dla niej zbuduj Forge ze źródeł.
+Pobierz archiwum Windows x64 z wydania 0.2.0, wypakuj je i otwórz PowerShell w katalogu z `forge.exe`. Shadery i sceny demonstracyjne są wbudowane w program. To wydanie nie ma jeszcze ścieżki `ink` ani opcji `--gltf`, dla nich zbuduj Forge ze źródeł.
 
 ```powershell
 .\forge.exe info

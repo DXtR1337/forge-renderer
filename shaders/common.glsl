@@ -80,6 +80,12 @@ const float INF = 1e6;
 float sat(float v) {
     return clamp(v, 0., 1.);
 }
+// What a shaped lamp sends along `wi`, which points from the surface to the lamp. It shines along r x u.
+// W of both rows turns the cosine into a cone: squared for a spot, plain for a panel that has no offset.
+float lampCone(Light l, vec3 wi) {
+    float c = sat(l.u.w - dot(wi, normalize(cross(l.r.xyz, l.u.xyz))) * l.r.w);
+    return l.u.w == 0. ? c : c * c;
+}
 float sq(float v) {
     return v * v;
 }

@@ -16,5 +16,5 @@ struct Exposure {
 std::string sourceId(std::istream&, std::uint64_t bytes);
 // Read geometry only. Light layers are developed separately in Darkroom.
 Exposure readExposure(const std::filesystem::path&);
-void reframe(World&, float degrees, float distance);
+void reframe(World&, float degrees, float distance, float ev = 0);
 } // namespace forge

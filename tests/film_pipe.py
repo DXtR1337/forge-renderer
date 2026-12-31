@@ -134,6 +134,14 @@ class FilmPipe(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 plan(*bad)
 
+    def test_gltf(self):
+        a = plan('--gltf','a scene.glb','--camera','Close up','--path','film')['renderer']
+        self.assertEqual((value(a,'--gltf'),value(a,'--camera')),('a scene.glb','Close up'))
+        self.assertNotIn('--clip',a)
+        for bad in (('--camera','Close up'),('--gltf','a.glb','--scene','kite')):
+            with self.assertRaises(SystemExit):
+                plan(*bad)
+
     def test_stream_stdin(self):
         p = plan('--path','film','--input','-','--width','1080','--height','1920','--pipe-nv12')
         self.assertNotIn('--pose-ahead',p['renderer'])

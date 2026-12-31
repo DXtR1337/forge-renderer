@@ -36,6 +36,24 @@ void Stage::softbox(V point, V aim, V tint, float power, float width, float heig
     V z = unit(aim - point), x = tangent(z), y = cross(z, x);
     light(point, tint, power, .44f * std::sqrt(width * height), x * (width * .5f), y * (height * .5f));
 }
+void Stage::spot(V forward, float inner, float outer) {
+    Row* lamp = &rows[size_t(16 + 4 * (int(rows[8].xyz.z) - 1))];
+    const V z = unit(forward), x = tangent(z);
+    const float r = std::max(lamp->w, .0004f), scale = 1 / std::max(.001f, inner - outer);
+    lamp[2] = {x * r, scale};
+    lamp[3] = {cross(z, x) * r, std::abs(outer) < 1e-6f ? -1e-6f : -outer * scale};
+}
+void Stage::panel(V point, V tint, float energy, V right, V up) {
+    light(point, tint, energy, .88f * std::sqrt(length(right) * length(up)), right, up);
+    rows[size_t(18 + 4 * (int(rows[8].xyz.z) - 1))].w = 1;
+}
+float lampCone(const Stage& s, int lamp, V toLamp) {
+    const Row &r = s.rows[size_t(18 + 4 * lamp)], &u = s.rows[size_t(19 + 4 * lamp)];
+    if (r.w == 0)
+        return 1;
+    const float c = std::clamp(u.w - dot(toLamp, unit(cross(r.xyz, u.xyz))) * r.w, 0.f, 1.f);
+    return u.w == 0 ? c : c * c;
+}
 u32 World::material(V color, float metal, float rough, int type, V emission) {
     Material m;
     m.base = {color, metal};

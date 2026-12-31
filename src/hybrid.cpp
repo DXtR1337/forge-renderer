@@ -412,6 +412,8 @@ bool Hybrid::similarLighting(const Stage& a, const Stage& b) const {
         if (f.xyz.x != g.xyz.x || f.xyz.y != g.xyz.y || f.xyz.z != g.xyz.z || (f.w > 0.f) != (g.w > 0.f) ||
             std::abs(f.w - g.w) > .02f * std::max(std::abs(f.w), std::abs(g.w)))
             return false;
+        if (a.rows[row + 2].w != b.rows[row + 2].w || a.rows[row + 3].w != b.rows[row + 3].w)
+            return false;
         if (std::memcmp(&a.rows[row + 2], &b.rows[row + 2], 2 * sizeof(Row)) != 0 &&
             (square(a.rows[row + 2].xyz - b.rows[row + 2].xyz) +
              square(a.rows[row + 3].xyz - b.rows[row + 3].xyz)) > (.0025f * p.w * p.w))

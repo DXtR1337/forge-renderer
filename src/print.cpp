@@ -317,13 +317,14 @@ Exposure readExposure(const std::filesystem::path& path) {
     return photo;
 }
 
-void reframe(World& world, float degrees, float distance) {
-    if (degrees == 0 && distance == 1)
+void reframe(World& world, float degrees, float distance, float ev) {
+    if (degrees == 0 && distance == 1 && ev == 0)
         return;
     float angle = degrees * pi / 180.f;
     float c = std::cos(angle), s = std::sin(angle);
-    const auto turn = [c, s, distance](Stage& stage) {
+    const auto turn = [c, s, distance, light = std::exp2(ev)](Stage& stage) {
         auto& r = stage.rows;
+        r[7].xyz.z *= light;
         V focus = r[0].xyz + r[3].xyz * r[1].w;
         for (int i = 1; i <= 3; ++i) {
             const V v = r[i].xyz;

@@ -80,6 +80,10 @@ struct Stage {
     void environment(V zenith, V horizon, V mist, float density, float exposure, float bloom, V up, V down);
     void light(V point, V tint, float energy, float radius, V right = {}, V up = {});
     void softbox(V point, V aim, V tint, float power, float width, float height);
+    // Shapes the last lamp: it shines along `forward` alone. A spot ends at `outer` and is full at `inner`,
+    // both cosines. A panel fades with the cosine and sends nothing back.
+    void spot(V forward, float inner, float outer);
+    void panel(V point, V tint, float energy, V right, V up);
 };
 struct InkPose; // drawing.hpp
 struct Pose {
@@ -155,6 +159,7 @@ void writePose(std::ostream&, const Pose&);
 void validateMesh(const Mesh&, std::size_t materialCount);
 void validateAssets(const World&);
 void validateStage(const Stage&);
+float lampCone(const Stage&, int lamp, V toLamp); // the rule of lampCone in common.glsl, 1 without a shape
 int shutterSamples(int phase, int count, int spp);
 double shutterTime(int phase, int count, double frame, double fraction);
 } // namespace forge

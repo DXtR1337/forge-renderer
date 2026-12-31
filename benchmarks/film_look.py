@@ -28,7 +28,7 @@ FRAMES, WARM = 14, 2
 SIZES = {"1080p": (1920, 1080), "2160p": (3840, 2160)}
 PHASES = 9
 
-# What README.md shows: scene, how, extra arguments.
+# What docs/performance.md shows: scene, how, extra arguments.
 ROWS = [
     ("keeper", "Path tracer, `packed`", ["--path", "packed"]),
     ("keeper", "Film path, `--look classic`", ["--path", "film", "--look", "classic"]),
@@ -106,7 +106,7 @@ def control_table(report):
     return "\n".join(out)
 
 
-TABLES = {"README.md": ("film-table", main_table), "docs/film-look.md": ("control-table", control_table)}
+TABLES = {"docs/performance.md": ("film-table", main_table), "docs/film-look.md": ("control-table", control_table)}
 
 
 def tables(report, write):

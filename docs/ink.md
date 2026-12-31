@@ -66,6 +66,16 @@ Strokes follow materials. Two fingers side by side, two locks of hair or the two
 
 The formulas for the width of a stroke, the turn of a tone and the rim are in `shaders/ink.glsl`. That file uses no images or buffers.
 
+## What it costs
+
+| Scene | How | 1080p, card | 1080p, frame | 2160p, card | 2160p, frame |
+|---|---|---:|---:|---:|---:|
+| Kite | a new drawing in every frame | 25 ms | 67 ms | 71 ms | 132 ms |
+| Kite | drawn on twos, the default | 23 ms | 61 ms | 72 ms | 128 ms |
+| Keeper | drawn on twos, the default | 30 ms | 74 ms | 116 ms | 176 ms |
+
+Card and driver: Tesla T4, driver 580.82.07. Mean of 24 consecutive frames after 4 for warm-up. *Frame* runs from the first command to the pixels in memory and includes the animation of the mesh on the processor.
+
 ## Limits
 
 - One key light: the strongest lamp at the moving mesh, taken as a direction. The strongest one behind it gives the rim. A lamp inside the moving mesh shines from all sides and counts less the deeper it sits.

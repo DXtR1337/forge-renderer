@@ -1,0 +1,94 @@
+{
+ "schema": "forge-ink/1",
+ "commit": "b168124a39cb518faabb16b04c13429cebf0036d",
+ "system": "Linux-6.6.159+-x86_64-with-glibc2.39",
+ "processor": "Intel(R) Xeon(R) CPU @ 2.00GHz, 8 threads",
+ "frames": 24,
+ "warm_up": 4,
+ "rows": [
+  {
+   "row": 0,
+   "others_processor_percent": 1,
+   "scene": "kite",
+   "size": "1080p",
+   "flags": [
+    "--ink",
+    "hold=1"
+   ],
+   "renderer": "Tesla T4/PCIe/SSE2",
+   "driver": "4.5.0 NVIDIA 580.82.07",
+   "triangles": 703792,
+   "mean_gpu_ms": 24.7,
+   "mean_ms": 66.7,
+   "worst_ms": 81.0
+  },
+  {
+   "row": 1,
+   "others_processor_percent": 7,
+   "scene": "kite",
+   "size": "1080p",
+   "flags": [],
+   "renderer": "Tesla T4/PCIe/SSE2",
+   "driver": "4.5.0 NVIDIA 580.82.07",
+   "triangles": 703792,
+   "mean_gpu_ms": 22.9,
+   "mean_ms": 61.0,
+   "worst_ms": 83.7
+  },
+  {
+   "row": 2,
+   "others_processor_percent": 2,
+   "scene": "keeper",
+   "size": "1080p",
+   "flags": [],
+   "renderer": "Tesla T4/PCIe/SSE2",
+   "driver": "4.5.0 NVIDIA 580.82.07",
+   "triangles": 1942711,
+   "mean_gpu_ms": 30.4,
+   "mean_ms": 74.5,
+   "worst_ms": 84.8
+  },
+  {
+   "row": 0,
+   "others_processor_percent": 1,
+   "scene": "kite",
+   "size": "2160p",
+   "flags": [
+    "--ink",
+    "hold=1"
+   ],
+   "renderer": "Tesla T4/PCIe/SSE2",
+   "driver": "4.5.0 NVIDIA 580.82.07",
+   "triangles": 703829,
+   "mean_gpu_ms": 71.2,
+   "mean_ms": 131.6,
+   "worst_ms": 137.1
+  },
+  {
+   "row": 1,
+   "others_processor_percent": 1,
+   "scene": "kite",
+   "size": "2160p",
+   "flags": [],
+   "renderer": "Tesla T4/PCIe/SSE2",
+   "driver": "4.5.0 NVIDIA 580.82.07",
+   "triangles": 703829,
+   "mean_gpu_ms": 72.2,
+   "mean_ms": 128.5,
+   "worst_ms": 134.1
+  },
+  {
+   "row": 2,
+   "others_processor_percent": 3,
+   "scene": "keeper",
+   "size": "2160p",
+   "flags": [],
+   "renderer": "Tesla T4/PCIe/SSE2",
+   "driver": "4.5.0 NVIDIA 580.82.07",
+   "triangles": 1942711,
+   "mean_gpu_ms": 115.9,
+   "mean_ms": 176.3,
+   "worst_ms": 181.2
+  }
+ ]
+}

@@ -1,25 +1,82 @@
 # Forge · C++ / OpenGL
 
-**An offline film renderer written in C++17 and GLSL.** It runs on OpenGL 4.5 compute shaders, without an engine or ray tracing hardware. It grew out of the tools used to make *Borrowed Time*.
+**An offline renderer for short films, written in C++17 and GLSL.** It lights a scene like a camera would see it, or draws the same scene with outlines and flat tones, like an animated film. It runs on OpenGL 4.5 compute shaders, without an engine or ray tracing hardware. It grew out of the tools used to make *Borrowed Time*.
 
 [![Build and verify](https://github.com/DXtR1337/forge-renderer/actions/workflows/ci.yml/badge.svg)](https://github.com/DXtR1337/forge-renderer/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-MIT-43766b)](LICENSE)
 
-![An old lighthouse keeper in a yellow oilskin, lit by a brass lantern in the rain](docs/images/keeper.jpg)
+| Lit, `--path film` | Drawn, `--path ink` |
+|:---:|:---:|
+| [![An old lighthouse keeper in a yellow oilskin, lit by a brass lantern in the rain](docs/images/keeper.jpg)](docs/images/keeper.jpg) | [![A child in a yellow raincoat flying a kite, drawn with outlines and flat tones](docs/images/kite.jpg)](docs/images/kite.jpg) |
+| *The Keeper*, [one C++ file](src/keeper.cpp) | *The Kite*, [one C++ file](src/kite.cpp) |
 
-*The Keeper* &nbsp; / &nbsp; one frame, straight from the program, on a GeForce GTX 1080. **[Watch it in motion, in 4K](https://github.com/DXtR1337/forge-renderer/releases/download/v0.2.0/Forge-Keeper-2160p24.mp4)**. The face, the beard, the coat, the lantern and the rain are [one C++ file](src/keeper.cpp). There are no models or textures to download.
+Both frames come straight from the program. There are no models or textures to download. The first line builds Forge and runs its tests, the other two render these pictures:
 
 ```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --config Release --parallel 4
+cmake --workflow --preset release
+./build/forge render --scene kite --path ink --width 1920 --height 1080 --out kite.png
 ./build/forge render --scene keeper --path film --shutter 9 --width 1920 --height 1080 --out keeper.png
 ```
 
-You need a C++17 compiler, CMake 3.20 and an OpenGL 4.5 driver, on Windows or Linux. With Visual Studio the program is in `build/Release`. Further down it is just `./forge`. [Packages, ready builds and tests](#build-from-source)
+You need a C++17 compiler, CMake 3.25 and an OpenGL 4.5 driver, on Windows or Linux. Further down the program is just `./forge`. [Packages, older CMake and ready builds](#build-from-source)
 
-## What changed in v0.2.0
+[Watch The Keeper in motion, in 4K](https://github.com/DXtR1337/forge-renderer/releases/download/v0.2.0/Forge-Keeper-2160p24.mp4) · [Measurements](docs/performance.md) · [Agent guide](docs/agent.md) · [Scene format](docs/scene-stream.md) · [Frame timings](docs/telemetry.md) · [GPU notebook](https://colab.research.google.com/github/DXtR1337/forge-renderer/blob/v0.1.0/benchmarks/Forge.ipynb) · [Release notes](docs/release-0.2.0.md) · [Polski](docs/pl.md)
 
-The film path is new. It rasterizes what the camera sees, caches slow light and then finishes the frame like a camera and a print would. Left: the same path with [`--look classic`](docs/film-look.md). Right: as it comes.
+## Performance
+
+How long does one minute of film take, from the start of the program to a finished MP4?
+
+<!-- minute-table -->
+| Scene | How | Size | One frame | One minute of film, saved |
+|---|---|---:|---:|---:|
+| The Kite | Drawn, `--path ink` | 1920 × 1080 | 57 ms | **1 min 23 s** |
+| The Kite | Drawn, `--path ink` | 3840 × 2160 | 112 ms | **2 min 43 s** |
+| Meridian | Lit, `--path film`, 9 shutter phases | 1920 × 1080 | 141 ms | **3 min 25 s** |
+| The Keeper | Lit, `--path film`, 9 shutter phases | 1920 × 1080 | 317 ms | **7 min 45 s** |
+
+Tesla T4, driver 580.82.07, Intel(R) Xeon(R) CPU @ 2.00GHz, 8 threads. H.264, encoded on the same card.
+<!-- /minute-table -->
+
+One minute is 1,440 frames. The time includes loading, shaders, animation and encoding. *One frame* is the mean of all but the first, from its pose to the pixels in memory. Each row is one run on a machine with next to no other work. A scene of your own will take a different time.
+
+[The lit path in 4K, the path tracer and what is timed](docs/performance.md) · [Raw data, every frame](docs/benchmarks/minute.json)
+
+```sh
+python benchmarks/minute.py measure ./build/forge
+python tools/film.py ./build/forge kite.mp4 --scene kite --path ink --frames 1440 --width 1920 --height 1080 --pipe-nv12 --nvenc
+```
+
+The first line measures everything again and fills the table. The second makes one of the films. Both need Python 3.9 and FFmpeg. Without an NVIDIA encoder, add `--software` to the first and drop `--nvenc` from the second.
+
+### Next to Blender and Three.js
+
+The path tracer, Meridian, 512 × 288, 12 samples, on a GeForce GTX 1080. Median time between two saved frames, published with v0.1.0 on 20 December 2026:
+
+| Forge | Blender Cycles | Three.js path tracer | Blender EEVEE | Three.js, one raster pass |
+|---:|---:|---:|---:|---:|
+| 168 ms | 416 ms | 877 ms | 122 ms | 46 ms |
+
+The geometry is the same, the light is not: each renderer computes it in its own way, and the pictures differ. These are times of an export, at a size far below the table above. On 31 December v0.1.0 and the current code took turns on the same card, without the other renderers. Both needed 113 ms and wrote the same bytes ([raw data](docs/benchmarks/packed-since-0.1.0.json)). The path tracer is as fast as it was then. Why both beat the 168 ms of that session we do not know, and the other renderers were not measured again, so do not put the 113 ms next to them.
+
+[Compare the images, outliers and all sample counts](docs/comparison.md) · [Reproduce the run](benchmarks/README.md)
+
+## Draw it
+
+`--path ink` takes the geometry of a scene and none of its light transport. The same frame of *The Kite*, lit on the left and drawn on the right:
+
+![The child with the kite, lit like clay on the left and drawn with outlines on the right](docs/images/kite-both.jpg)
+
+- The outline is a smooth curve where two materials meet. It keeps still while the camera creeps.
+- Light falls in two flat tones with a painted border. A third one fills the deepest shade.
+- One drawing of the cast lasts two frames, the camera moves on every one.
+
+In a scene of your own it knows one key light, no reflections and no motion blur. Palettes, stroke weights, all controls and all limits: [Ink](docs/ink.md).
+
+Forge also draws shots that another program recorded: figures with bones and a painted face, sets with lamps, mirrors and wet floors. A whole film can arrive through a pipe, shot after shot, and leave through another one into an encoder. The [record format](docs/record.md) comes with [an example that builds its own shot](examples/record.py).
+
+## Light it
+
+`--path film` rasterizes what the camera sees, caches slow light and then finishes the frame like a camera and a print would. Left: the same path with [`--look classic`](docs/film-look.md). Right: as it comes.
 
 ![The whole frame, plain on the left and finished on the right](docs/images/keeper-look.jpg)
 
@@ -40,37 +97,6 @@ The film path is new. It rasterizes what the camera sees, caches slow light and 
 ![The lantern in clean air, then in haze](docs/images/keeper-air.jpg)
 
 Every one of these is a number on the command line. [All 18 controls, their defaults and what you see without them](docs/film-look.md)
-
-## Draw it instead
-
-`--path ink` draws the same geometry with outlines and flat tones, the way an animated film does. The cast is held for two frames, the camera moves on every one, and the outline keeps still.
-
-![A child in a yellow raincoat flying a kite, drawn with outlines and flat tones](docs/images/kite.jpg)
-
-```sh
-./build/forge render --scene kite --path ink --width 1920 --height 1080 --out kite.png
-```
-
-Palettes, stroke weights and all controls: [Ink](docs/ink.md). The scene is [one file](src/kite.cpp). A shot recorded by another program can be drawn or traced from the same files: [Recorded shots](docs/record.md).
-
-## How long a frame takes
-
-<!-- film-table -->
-| Scene | How | 1080p | 2160p |
-|---|---|---:|---:|
-| Keeper | Path tracer, `packed` | 781 ms | 2779 ms |
-| Keeper | Film path, `--look classic` | 329 ms | 1035 ms |
-| Keeper | Film path | 368 ms | 1195 ms |
-| Chronometer | Path tracer, `packed` | 1086 ms | 4005 ms |
-| Chronometer | Film path, `--look classic` | 115 ms | 326 ms |
-| Chronometer | Film path | 144 ms | 441 ms |
-
-Card and driver: NVIDIA GeForce GTX 1080, driver 582.66. 9 shutter phases, one sample each, median of 12 consecutive frames from the first command to the pixels in memory.
-<!-- /film-table -->
-
-`python benchmarks/film_look.py measure ./build/forge` fills this table and the one with the cost of each control. The raw times go to `benchmarks/results/film-look.json`. [Older measurements against Cycles, EEVEE and Three.js](#performance)
-
-[Release notes](docs/release-0.2.0.md) · [Watch the film with sound](https://github.com/DXtR1337/forge-renderer/releases/download/v0.1.0/Forge-Showreel-Music-1080p60.mp4) · [Agent guide](docs/agent.md) · [Scene format](docs/scene-stream.md) · [Frame timings](docs/telemetry.md) · [GPU notebook](https://colab.research.google.com/github/DXtR1337/forge-renderer/blob/v0.1.0/benchmarks/Forge.ipynb) · [Polski](docs/pl.md)
 
 ## Direct a film
 
@@ -126,10 +152,10 @@ The experimental Meridian viewer bakes the fixed studio in Forge, runs the movin
 
 ```sh
 ./forge render --obj examples/beacon.obj --out beacon.png
-./forge render --obj model.obj --up z --spp 60 --shutter 5 --out frame.png --pfm light.pfm
+./forge render --obj examples/beacon.obj --spp 60 --shutter 5 --out frame.png --pfm light.pfm
 ```
 
-The studio scales a Wavefront OBJ to the turntable, lights it and animates a camera orbit. Y is up by default. Positions, UVs, normals, negative indices and convex polygons are supported. Triangulate concave faces first. The importer recognizes `usemtl` names `gold`, `ceramic`, `onyx`, `silver`, `glass`, `light` and `copper`. Other names use brushed blue-grey metal. The loader reads only the OBJ. For textured materials, use the [binary scene interface](docs/scene-stream.md).
+The studio scales a Wavefront OBJ to the turntable, lights it and animates a camera orbit. Y is up by default, `--up z` changes that. Positions, UVs, normals, negative indices and convex polygons are supported. Triangulate concave faces first. The importer recognizes `usemtl` names `gold`, `ceramic`, `onyx`, `silver`, `glass`, `light` and `copper`. Other names use brushed blue-grey metal. The loader reads only the OBJ. For textured materials, use the [binary scene interface](docs/scene-stream.md).
 
 ## Animate
 
@@ -144,7 +170,7 @@ Each shutter phase gets its own camera, geometry, lights and acceleration struct
 
 ## Build from source
 
-Use a C++17 compiler and CMake 3.20 or newer. A system OpenGL driver supplies the API. On Ubuntu, install `build-essential cmake libssl-dev libegl1 libegl-mesa0 libgl1-mesa-dri` for the Mesa path. On Windows, install the Visual Studio C++ desktop tools with the Windows SDK.
+`cmake --workflow --preset release` needs CMake 3.25. It configures, builds and runs the tests that need no graphics card. The same steps one by one work from CMake 3.20 on, and Visual Studio then puts the program in `build/Release`. A system OpenGL driver supplies the API. On Ubuntu, install `build-essential cmake libssl-dev libegl1 libegl-mesa0 libgl1-mesa-dri` for the Mesa path. On Windows, install the Visual Studio C++ desktop tools with the Windows SDK.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -155,21 +181,14 @@ cmake --install build --config Release --prefix package
 
 Run `./package/forge check` to compile the shader variants on the current driver. To include GPU and end-to-end tests in CTest, add `-DFORGE_GPU_TESTS=ON` at configure time. For a small Linux CI test, use `LIBGL_ALWAYS_SOFTWARE=1` with Mesa.
 
-Ready builds: [Windows x64](https://github.com/DXtR1337/forge-renderer/releases/download/v0.2.0/forge-0.2.0-windows-x64.zip) or [Linux x86-64](https://github.com/DXtR1337/forge-renderer/releases/download/v0.2.0/forge-0.2.0-linux-x86_64.tar.gz). They are unsigned. Check them against [SHA-256](https://github.com/DXtR1337/forge-renderer/releases/download/v0.2.0/SHA256SUMS.txt).
-
-## Performance
-
-On a GeForce GTX 1080 at 512 × 288, the median time between **saved** Meridian frames at 12 samples was **168 ms for Forge**, **416 ms for Blender Cycles** and **877 ms for the Three.js path tracer**. EEVEE took 122 ms. A single WebGL raster pass took 46 ms including transfer and saving. The same geometry produces visibly different light transport. [Compare the images, outliers and all sample counts](docs/comparison.md) or [reproduce the run](benchmarks/README.md).
-
-On a **GeForce GTX 1080**, the [first revision](https://github.com/DXtR1337/forge-renderer/tree/22772219c51bd76373aac05e4ac2d542c8c277e8) of the packed kernel rendered the measured frames **4.56× faster on Meridian** and **5.24× faster on Eclipse** than Forge’s reference path. Both raw floating-point sums and display pixels matched. These are short 800 × 450 runs at 12 samples per pixel on one driver. Across whole processes with warm-up, the ratio was 4.02× for each scene.
-
-[Run the benchmark](docs/performance.md) · [Meridian data](docs/benchmarks/meridian-gtx1080.json) · [Eclipse data](docs/benchmarks/eclipse-gtx1080.json)
+Ready builds of v0.2.0, which does not have `--path ink` and `--record` yet: [Windows x64](https://github.com/DXtR1337/forge-renderer/releases/download/v0.2.0/forge-0.2.0-windows-x64.zip) or [Linux x86-64](https://github.com/DXtR1337/forge-renderer/releases/download/v0.2.0/forge-0.2.0-linux-x86_64.tar.gz). They are unsigned. Check them against [SHA-256](https://github.com/DXtR1337/forge-renderer/releases/download/v0.2.0/SHA256SUMS.txt).
 
 ## Inside a frame
 
 - [Acceleration](src/bvh.cpp) builds separate 12-bin SAH hierarchies for the fixed set and each moving pose. Two 32-byte child records sit together. Packed leaf addresses keep an escape path for coincident faces.
 - [Light transport](shaders/trace.glsl) traces a jittered thin-lens camera, direct lighting, glossy and diffuse bounces, alpha cutouts and tinted shadows. Rough reflections use visible GGX normals. Paths are deliberately shallow, with fill lighting and a radiance clamp for stable film work.
 - [Film path](src/hybrid.cpp) draws visibility with the rasterizer, once per shutter phase, and shades it in compute. Diffuse light comes from a small [field of probes](shaders/field.glsl), shadows from depth cubes that skip whole clusters outside a face, or from rays in a scene with glass. Reflections are traced once per exposure and reused while they still match.
+- [Drawn path](src/ink.cpp) finds which material covers each sample, smooths light inside every material, splits it into tones and lays strokes where two materials or two depths meet. [The six passes](docs/ink.md#how-a-frame-is-made)
 - [Reconstruction](shaders/reconstruct.glsl) uses normal, depth and albedo guides. `--filter off` bypasses this filter. With an existing Open Image Denoise 2 installation, set `--filter oidn` or `--filter cuda` and pass `--oidn-lib` with the full path to its library. No OIDN files are distributed.
 - [Development](shaders/develop.glsl) applies bloom, a display curve and grain. `--pfm` gives you linear RGB before the denoiser and the film curve. `--sums` exposes the full accumulation buffer for comparison.
 - [C++ scene API](src/scene.hpp) and [Python example](examples/scene.py) provide two ways to build a custom shot. The executable embeds the default shaders. Developers can supply an explicit `--shaders` override.

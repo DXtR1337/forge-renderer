@@ -24,7 +24,7 @@ An old lighthouse keeper, a ship's lantern and heavy rain, in [one file](../src/
 ./forge render --scene kite --path ink --width 3840 --height 2160 --out kite.png
 ```
 
-A child in a yellow raincoat on a windy hill, in [one file](../src/kite.cpp), drawn by [`--path ink`](ink.md). It needs a build with the ink path. The reel leads: the hands sit on it and the sleeves reach for the hands. Hair, scarf, coat and grass follow the same gusts.
+A child in a yellow raincoat on a windy hill, in [one file](../src/kite.cpp), drawn by [`--path ink`](ink.md). It needs a build from source: v0.2.0 does not have this path. `python benchmarks/ink.py picture ./forge` renders it again, next to the same frame in light. The reel leads: the hands sit on it and the sleeves reach for the hands. Hair, scarf, coat and grass follow the same gusts.
 
 ## Meridian
 

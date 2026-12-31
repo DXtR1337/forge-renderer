@@ -1,18 +1,57 @@
 # Forge · C++ / OpenGL
 
-**Silnik do renderowania krótkich filmów i ujęć produktowych.** W Forge każda faza ruchu ma własne światła, geometrię i kamerę. Obraz liczą shadery OpenGL 4.5 na GPU. Kod pochodzi z narzędzi, które powstały przy filmie *Borrowed Time*.
+**Silnik do krótkich filmów, napisany w C++17 i GLSL.** Tę samą scenę potrafi oświetlić jak kamera albo narysować konturem i płaskimi tonami, jak film animowany. Obraz liczą shadery OpenGL 4.5 na karcie graficznej. Kod pochodzi z narzędzi, które powstały przy filmie *Borrowed Time*.
 
-![Stary latarnik w żółtym sztormiaku, oświetlony mosiężną latarnią w deszczu](images/keeper.jpg)
+| W świetle, `--path film` | Rysunek, `--path ink` |
+|:---:|:---:|
+| [![Stary latarnik w żółtym sztormiaku, oświetlony mosiężną latarnią w deszczu](images/keeper.jpg)](images/keeper.jpg) | [![Dziecko w żółtym płaszczu puszcza latawiec, rysunek z konturem i płaskimi tonami](images/kite.jpg)](images/kite.jpg) |
+| *The Keeper*, [jeden plik w C++](../src/keeper.cpp) | *The Kite*, [jeden plik w C++](../src/kite.cpp) |
 
-Ten kadr wychodzi prosto z programu. Twarz, broda, płaszcz, latarnia i deszcz to [jeden plik w C++](../src/keeper.cpp).
+Oba kadry wychodzą prosto z programu, bez modeli i tekstur do pobrania. Pierwsze polecenie buduje Forge i puszcza testy, dwa następne liczą te obrazy.
 
 ```powershell
-cmake -S . -B build
-cmake --build build --config Release --parallel 4
-.\build\Release\forge.exe render --scene keeper --path film --shutter 9 --width 1920 --height 1080 --out latarnik.png
+cmake --workflow --preset release
+.\build\forge.exe render --scene kite --path ink --width 1920 --height 1080 --out latawiec.png
+.\build\forge.exe render --scene keeper --path film --shutter 9 --width 1920 --height 1080 --out latarnik.png
 ```
 
+Potrzebny jest kompilator C++17, CMake 3.25 i sterownik OpenGL 4.5.
+
 [Demo 1080p60 z muzyką](https://github.com/DXtR1337/forge-renderer/releases/download/v0.1.0/Forge-Showreel-Music-1080p60.mp4) · [Wydania](https://github.com/DXtR1337/forge-renderer/releases/latest) · [Blender i Three.js](comparison.md) · [Pomiary](performance.md) · [Format sceny](scene-stream.md) · [English](../README.md)
+
+## Ile trwa minuta filmu
+
+Od startu programu do gotowego pliku MP4, z wczytaniem, animacją i kodowaniem. Minuta to 1440 klatek.
+
+<!-- minute-table -->
+| Scena | Jak | Rozmiar | Jedna klatka | Minuta filmu z zapisem |
+|---|---|---:|---:|---:|
+| The Kite | Rysunek, `--path ink` | 1920 × 1080 | 57 ms | **1 min 23 s** |
+| The Kite | Rysunek, `--path ink` | 3840 × 2160 | 112 ms | **2 min 43 s** |
+| Meridian | Światło, `--path film`, 9 faz migawki | 1920 × 1080 | 141 ms | **3 min 25 s** |
+| The Keeper | Światło, `--path film`, 9 faz migawki | 1920 × 1080 | 317 ms | **7 min 45 s** |
+
+Tesla T4, sterownik 580.82.07, Intel(R) Xeon(R) CPU @ 2.00GHz, 8 wątków. H.264, koduje ta sama karta.
+<!-- /minute-table -->
+
+Każdy wiersz to jeden przebieg na maszynie, która nie robiła prawie nic innego. Inna scena da inny czas. [Światło w 4K, śledzenie ścieżek i sposób pomiaru](performance.md) · [Surowe dane](benchmarks/minute.json)
+
+```powershell
+python benchmarks\minute.py measure .\build\forge.exe
+python tools\film.py .\build\forge.exe latawiec.mp4 --scene kite --path ink --frames 1440 --width 1920 --height 1080 --pipe-nv12 --nvenc
+```
+
+Pierwsze polecenie mierzy wszystko od nowa, drugie robi jeden z tych filmów. Oba potrzebują Pythona 3.9 i FFmpeg. Bez kodera NVIDIA dodaj `--software` w pierwszym i usuń `--nvenc` z drugiego.
+
+## Rysunek zamiast światła
+
+`--path ink` bierze ze sceny geometrię i nie liczy żadnego transportu światła. Po lewej kadr w świetle, po prawej ten sam kadr narysowany.
+
+![Dziecko z latawcem, po lewej w świetle, po prawej narysowane konturem](images/kite-both.jpg)
+
+Kontur stoi spokojnie, gdy kamera powoli jedzie. Jeden rysunek postaci trwa dwie klatki, a kamera rusza się w każdej. Ta ścieżka ma jedno światło główne, bez odbić i bez rozmycia ruchu. [Palety, grubość kreski i ograniczenia](ink.md)
+
+Forge rysuje też ujęcia nagrane przez inny program, również całe filmy podawane przez potok. [Format nagrania](record.md)
 
 ## Co nowego w 0.2.0
 
@@ -48,7 +87,7 @@ Drugi wiersz pokazuje trzy kadry z tej samej chwili. Trzeci wybiera środkowy i 
 
 ## Pierwszy kadr na Windowsie
 
-Pobierz archiwum Windows x64, wypakuj je i otwórz PowerShell w katalogu z `forge.exe`. Shadery i sceny demonstracyjne są wbudowane w program.
+Pobierz archiwum Windows x64 z wydania 0.2.0, wypakuj je i otwórz PowerShell w katalogu z `forge.exe`. Shadery i sceny demonstracyjne są wbudowane w program. To wydanie nie ma jeszcze ścieżki `ink`, dla niej zbuduj Forge ze źródeł.
 
 ```powershell
 .\forge.exe info
@@ -102,9 +141,11 @@ python tools\inspect_scene.py karta.forge --frames 12 --shutter 3 --json
 
 [Przykład](../examples/scene.py) generuje teksturę z wycięciami i ruchomy element. Inspektor sprawdza cały plik bez użycia GPU. Przy błędnym rekordzie podaje pozycję w bajtach. Dla danych ruchu wskazuje też numer pozy, klatki i fazy migawki.
 
-## Ile trwa zapis klatki
+## Forge obok Blendera i Three.js
 
-Na GTX 1080 przy 512 × 288 i 12 próbkach mediana czasu pomiędzy zapisami klatek wyniosła **168 ms w Forge**, 416 ms w Cycles i 877 ms w Three.js ze śledzeniem ścieżek. EEVEE potrzebował 122 ms, a pojedynczy przebieg rastra Three.js razem z przesłaniem obrazu i zapisem pliku 46 ms. Sposób liczenia światła zmienia wygląd obrazu.
+Pomiar opublikowany z wydaniem 0.1.0, 20 grudnia 2026. Na GTX 1080 przy 512 × 288 i 12 próbkach mediana czasu pomiędzy zapisami klatek wyniosła **168 ms w Forge**, 416 ms w Cycles i 877 ms w Three.js ze śledzeniem ścieżek. EEVEE potrzebował 122 ms, a pojedynczy przebieg rastra Three.js razem z przesłaniem obrazu i zapisem pliku 46 ms. Sposób liczenia światła zmienia wygląd obrazu.
+
+31 grudnia wydanie 0.1.0 i obecny kod liczyły to samo zadanie na zmianę, na tej samej karcie, bez pozostałych programów. Oba potrzebowały 113 ms i zapisały te same bajty ([dane](benchmarks/packed-since-0.1.0.json)). Pozostałych programów nie mierzyliśmy ponownie, więc nie zestawiaj z nimi tej liczby.
 
 [Notatnik dla Colaba](https://colab.research.google.com/github/DXtR1337/forge-renderer/blob/v0.1.0/benchmarks/Forge.ipynb) sprawdza urządzenie, kompiluje silnik i porównuje gotowe klatki oraz surowe sumy HDR. Zapisuje wyniki w pliku ZIP. Uruchomienie drugiej komórki z kodem zużywa czas GPU. [Opis testów i trybów](../benchmarks/tuning.md).
 

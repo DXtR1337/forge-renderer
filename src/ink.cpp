@@ -1053,7 +1053,7 @@ void renderInk(World& world, const Options& o, const Submit& submit) {
                     drawing.recall(8, *ink, memory.earlier);
                     drawing.bind();
                     memory.shown[memory.last].unit(6);
-                    memory.was.image(2);
+                    memory.was.image(6);
                     const float none = 0;
                     glClearTexImage(memory.pressed.id, 0, GL_RED, GL_FLOAT, &none);
                 }
@@ -1080,7 +1080,7 @@ void renderInk(World& world, const Options& o, const Submit& submit) {
                     if (steady) {
                         glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 8, tally.id);
                         memory.was.unit(2);
-                        memory.pressed.image(1);
+                        memory.pressed.image(7);
                     }
                     glUniform1f(1, ink->shortest);
                     for (int step = 0; step < 4; ++step) {
@@ -1135,7 +1135,7 @@ void renderInk(World& world, const Options& o, const Submit& submit) {
                     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 8, tally.id);
                     memory.was.unit(2);
                     memory.pressed.unit(3);
-                    memory.shown[1 - memory.last].image(1);
+                    memory.shown[1 - memory.last].image(5);
                 }
                 for (int kind = 0; kind < (ink ? 5 : 3); ++kind) {
                     glUniform1i(1, kind);

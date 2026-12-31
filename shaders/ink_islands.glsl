@@ -15,7 +15,9 @@ layout(location = 1) uniform int kind;  // 0 the whole field, 1 light, 2 deep sh
 // Kinds 3 and 4 are that second look at 1 and 2.
 layout(binding = 1) uniform usampler2D fields; // of the four samples of a pixel
 layout(binding = 3) uniform sampler2D pressed;
-layout(r32ui, binding = 1) writeonly uniform uimage2D shown; // for the next frame, see ink_surface.glsl
+// For the next frame, see ink_surface.glsl. Only a steady shot binds and writes it. It has a unit of its own,
+// because Mesa compiles a store for whatever format is bound there, even one that never runs.
+layout(r32ui, binding = 5) writeonly uniform uimage2D shown;
 // Presence of a patch that is small enough to ask, one more than its thirds, in three bits for each kind.
 #define THIRDS(k) (5 + 3 * (k))
 #define EDGE (kind > 2 ? kind - 2 : kind)

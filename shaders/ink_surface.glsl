@@ -17,7 +17,7 @@ layout(binding = 4) uniform usampler2D nearBody;
 layout(binding = 5) uniform usampler2D farBody;
 layout(std430, binding = 8) readonly buffer Earlier { Point earlier[]; };
 layout(binding = 6) uniform usampler2D shown; // the frame before: paint, light, deep light, strokes
-layout(r32ui, binding = 2) writeonly uniform uimage2D was;
+layout(r32ui, binding = 6) writeonly uniform uimage2D was; // a unit of its own, see ink_islands.glsl
 // What the frame before showed of this place: 1, then light, deep light and strokes as in `shown`. 0 for nothing.
 uint before(uvec4 f, vec3 w, uint field) {
     Point a = earlier[f.x], b = earlier[f.y], d = earlier[f.z];

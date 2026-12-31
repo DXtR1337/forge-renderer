@@ -3,7 +3,7 @@
 // leaves dots, and dots blink from one drawing to the next.
 layout(rgba16ui, binding = 0) uniform uimage2D fields; // the top bit of each sample marks a step
 layout(location = 0) uniform int step_;    // 0 runs, 1 join, 2 count, 3 drop
-layout(r8, binding = 1) writeonly uniform image2D pressed;
+layout(r8, binding = 7) writeonly uniform image2D pressed; // a unit of its own, see ink_islands.glsl
 layout(location = 1) uniform float least;  // pixels at 1080 lines of a stroke that is one pixel wider all around
 
 bool marked(ivec2 p, ivec2 extent) {

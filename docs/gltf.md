@@ -14,7 +14,7 @@ What the picture will lack is printed as lines that begin with `Note:`. In a mov
 
 ## What is read
 
-| | |
+| Part | What Forge takes |
 |---|---|
 | Geometry | Triangles, strips and fans, indexed or not. Sparse and normalized accessors. Meshes without normals get flat faces. |
 | Motion | Translation, rotation and scale with linear, step and cubic keys. Skins with up to eight bones for a vertex. Morph targets. |

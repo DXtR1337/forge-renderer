@@ -1,5 +1,9 @@
 # Forge · C++ / OpenGL
 
+[![Fourteen seconds of film: a child flies a kite, drawn with outlines and flat tones; an old lighthouse keeper stands in the rain, first lit by his lantern, then drawn; a brass instrument turns](docs/images/showreel.webp)](https://github.com/DXtR1337/forge-renderer/releases/download/v0.2.0/Forge-Keeper-2160p24.mp4)
+
+*The Kite*, drawn. *The Keeper*, lit and then drawn. *Meridian*, lit. This is [one JSON file](examples/showreel.json) and the scenes that come with Forge. Click the picture for the film of The Keeper in 4K.
+
 **An offline renderer for short films, written in C++17 and GLSL.** It lights a scene like a camera would see it, or draws the same scene with outlines and flat tones, like an animated film. It runs on OpenGL 4.5 compute shaders, without an engine or ray tracing hardware. It grew out of the tools used to make *Borrowed Time*.
 
 [![Build and verify](https://github.com/DXtR1337/forge-renderer/actions/workflows/ci.yml/badge.svg)](https://github.com/DXtR1337/forge-renderer/actions/workflows/ci.yml)

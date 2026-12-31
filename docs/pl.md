@@ -1,5 +1,9 @@
 # Forge · C++ / OpenGL
 
+[![Czternaście sekund filmu: dziecko puszcza latawiec, narysowane konturem i płaskimi tonami; stary latarnik stoi w deszczu, najpierw w świetle latarni, potem narysowany; obraca się mosiężny instrument](images/showreel.webp)](https://github.com/DXtR1337/forge-renderer/releases/download/v0.2.0/Forge-Keeper-2160p24.mp4)
+
+*The Kite* narysowane, *The Keeper* w świetle, a potem narysowany, *Meridian* w świetle. Całość to [jeden plik JSON](../examples/showreel.json) i sceny, które są w Forge. Obraz prowadzi do filmu z latarnikiem w 4K.
+
 **Silnik do krótkich filmów, napisany w C++17 i GLSL.** Tę samą scenę potrafi oświetlić jak kamera albo narysować konturem i płaskimi tonami, jak film animowany. Obraz liczą shadery OpenGL 4.5 na karcie graficznej. Kod pochodzi z narzędzi, które powstały przy filmie *Borrowed Time*.
 
 | W świetle, `--path film` | Rysunek, `--path ink` |

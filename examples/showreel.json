@@ -1,0 +1,15 @@
+{
+  "fps": 24, "size": [1920, 1080], "shutter": 9, "path": "film",
+  "shots": [
+    {"id":"kite","scene":"kite","path":"ink","seconds":3,"start":0.75,"zoom":[1.07,1.15],"ease":"linear"},
+    {"id":"scarf","scene":"kite","path":"ink","seconds":2.5,"start":5,
+     "track":[-0.3,0,1.1],"at":[0.42,0.5],"zoom":[2.1,2.3],"ease":"linear"},
+    {"id":"lantern","scene":"keeper","seconds":2,"start":2,
+     "track":0,"at":[0.4,0.5],"zoom":[1.7,1.8],"ease":"linear"},
+    {"id":"keeper","scene":"keeper","seconds":2.5,"start":4,"zoom":[1,1.08],"ease":"linear"},
+    {"id":"drawn","scene":"keeper","path":"ink","ink_style":"keeper-ink.json",
+     "seconds":1.5,"start":6.5,"zoom":[1.08,1.13],"ease":"linear"},
+    {"id":"dial","scene":"meridian","seconds":3,"start":1.73,
+     "orbit":[-34,1],"zoom":[1.1,1.9],"roll":[-12,5],"track":"core"}
+  ]
+}

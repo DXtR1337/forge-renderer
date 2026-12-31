@@ -9,6 +9,12 @@ import subprocess
 from pathlib import Path
 
 
+def program(path):
+    """The renderer as somebody typed it: on Windows ./forge means ./forge.exe."""
+    exe = path.with_name(path.name + ".exe")
+    return (exe if exe.is_file() and not path.is_file() else path).resolve(strict=True)
+
+
 def encoder_command(ffmpeg, partial, width, height, fps, nvenc, pipe_nv12=False, pipe_p010=False):
     if pipe_p010:
         # Ten bits from the print to the file. Players on Apple devices want the hvc1 tag.
@@ -130,7 +136,7 @@ def main():
         source_args = ["--obj", args.obj]
     else:
         source_args = ["--scene", args.scene or "meridian"]
-    renderer = [args.executable.resolve(strict=True), "render", *source_args, "--out", "-",
+    renderer = [program(args.executable), "render", *source_args, "--out", "-",
                 "--frames", args.frames, "--start", args.start, "--fps", args.fps,
                 "--width", args.width, "--height", args.height, "--path", args.path]
     if not ink:

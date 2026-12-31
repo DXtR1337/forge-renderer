@@ -101,7 +101,7 @@ add_custom_target(forge_shaders ALL
 add_dependencies(forge forge_shaders)
 install(TARGETS forge RUNTIME DESTINATION .)
 install(DIRECTORY shaders DESTINATION .)
-install(FILES LICENSE README.md CONTRIBUTING.md CMakeLists.txt .clang-format DESTINATION .)
+install(FILES LICENSE README.md CONTRIBUTING.md CMakeLists.txt CMakePresets.json .clang-format DESTINATION .)
 install(DIRECTORY docs examples tools src tests benchmarks DESTINATION .
   PATTERN "__pycache__" EXCLUDE PATTERN "node_modules" EXCLUDE PATTERN "build" EXCLUDE
   PATTERN "tmp-*" EXCLUDE PATTERN "*.forge" EXCLUDE PATTERN "runs" EXCLUDE)

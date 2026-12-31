@@ -446,7 +446,7 @@ void PaintedSet::hang(const InkCard& c, const InkPose& pose, int layer) {
 }
 void PaintedSet::glow(const InkHalo& l) {
     place(0, l.at, l.radius);
-    place(1, l.color, l.strength);
+    place(1, l.color, l.open < 0 ? l.strength : -l.strength * l.open);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
 // Reflections of the set in a wet floor. Figures have none.

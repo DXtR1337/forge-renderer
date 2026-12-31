@@ -414,7 +414,8 @@ struct Camera {
     V eye, right, up, ahead;
     float tangent = 1;            // of half the angle over the height
     std::array<float, 2> shift{}; // see InkPose
-    float perMetre(V p) const { return 540.f / tangent / std::max(.05f, dot(p - eye, ahead)); }
+    float half = 540;             // of the height, when the shorter side of the frame has 1080 lines
+    float perMetre(V p) const { return half / tangent / std::max(.05f, dot(p - eye, ahead)); }
 };
 
 // What the pieces of a film share: its actors, and the paintings that still hang in the set.
@@ -720,6 +721,7 @@ class Record {
             throw runtime_error("Unexpected shift of the frame");
         r.tangent = std::tan(v[12] * pi / 360);
         r.shift = {v[13], v[14]};
+        r.half = 540 * std::max(1.f, 1 / o.aspect);
         return r;
     }
 
@@ -1039,8 +1041,8 @@ class Record {
             }
         }
     }
-    // Paint and strokes of the 64 fields of one thing.
-    void dress(Moment& m, Thing& t, const Json& light, const Json& scene) {
+    // Paint and strokes of the 64 fields of one thing, seen at so many pixels to a metre.
+    void dress(Moment& m, Thing& t, const Json& light, const Json& scene, float scale) {
         const Json& ob = *t.ob;
         InkPose& ink = *m.ink;
         const V stroke = color(light.at("kreska"), "kreska");
@@ -1093,6 +1095,21 @@ class Record {
                 s.relief = deeper;
                 s.gapLow = float(number(step[1], "skoki"));
                 s.gapHigh = float(number(step[2], "skoki"));
+            }
+        }
+        // Shade on a small face is thinner and lighter: eyes and a mouth have to stay shapes of their own.
+        if (o.drawn && info.has("krawedz") && info.at("krawedz").type == Json::Object && scale < 620) {
+            const float less = .34f * std::min(1.f, (620 - scale) / 350);
+            for (const auto& j : list(info.at("krawedz").at("skora"), "skora")) {
+                const int f = j.integer("skora", 0, fieldsPerFigure - 1);
+                const string& name = a.names[size_t(f)];
+                if (name == "szyja" || name == "jama" || name == "zeby" || name == "jezyk" || name == "linia")
+                    continue;
+                InkStyle& s = ink.styles[size_t(t.base + f)];
+                s.shade = blend(s.shade, s.light, less);
+                s.deep = blend(s.deep, s.light, less);
+                s.line = blend(s.deep, stroke, share);
+                s.edge -= .10f * std::min(1.f, (620 - scale) / 40);
             }
         }
         for (int l = 0; l < int(a.layers.size()); ++l) {
@@ -1572,9 +1589,10 @@ class Record {
     Thing firstOf(const Thing& t) { return describe(*firstSeen.at(t.base)); }
     // How many pixels the face of a thing covers at most in this shot, along its longer side.
     float pixels(const Thing& t) const {
-        float most = 0;
+        float most = 0, half = 540;
         for (int k = 0; k < frameCount; ++k) {
             const Camera e = camera(k);
+            half = e.half;
             for (const auto& ob : cast(k))
                 if (ob.has("twarz_uklad") && ob.at("twarz_uklad").type == Json::Object &&
                     firstMaterial.at(ob.at("id").text("id")) == t.base) {
@@ -1584,7 +1602,7 @@ class Record {
                                               std::max(2 * s.angle * s.radius, s.top - s.low));
                 }
         }
-        return most * float(o.height) / 1080;
+        return most * float(o.height) / (2 * half);
     }
     // Figures out of focus: how soft, and whether they stand between the lens and the others. One entry for
     // each kind, in the order in which the film lays them over the picture.
@@ -1632,7 +1650,7 @@ class Record {
             l.shadows = ink.lamps[0].shadows && same(own, light);
             t.lamp = int(ink.lamps.size());
             ink.lamps.push_back(l);
-            dress(m, t, own, scene);
+            dress(m, t, own, scene, eye.perMetre(centre) * (t.actor ? real(ob, "skala", 1) : 1.f));
             views(ink, t, more(k, ob.at("id").text("id")));
             // The first figure is the one the light is for, and a prop only when nobody is there.
             const bool hero = t.actor && std::none_of(m.things.begin(), m.things.end(),
@@ -2012,8 +2030,10 @@ class Record {
             w.cards.push_back(q);
         }
         w.halos = ink.halos;
-        for (auto& l : w.halos)
+        for (auto& l : w.halos) {
             l.at.z = 2 * level - l.at.z;
+            l.open = -1;
+        }
         if (rain <= .5f || !where.at("bruk").has("krople"))
             return;
         const auto& strip = list(where.at("bruk").at("krople"), "krople", 2);
@@ -2486,7 +2506,8 @@ class Record {
             for (const auto& l : list(*j, "lampy")) {
                 const auto& v = list(l, "lampy", 4);
                 ink.halos.push_back({vec(v[0], "lampy"), color(v[1], "lampy"), float(number(v[2], "lampy")),
-                                     float(number(v[3], "lampy"))});
+                                     float(number(v[3], "lampy")), false,
+                                     v.size() > 4 ? float(number(v[4], "lampy")) : -1});
             }
         for (int n : works(k)) {
             const Json& j = item("prace", n);

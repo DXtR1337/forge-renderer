@@ -58,7 +58,7 @@ void main() {
 #endif
 #elif defined(HALO)
 layout(location = 0) uniform vec4 lamp; // place, radius in metres
-layout(location = 1) uniform vec4 tint; // colour, strength
+layout(location = 1) uniform vec4 tint; // colour, strength; below zero what the cards leave of it is known
 layout(location = 2) uniform float solid; // 1 when only what stands there can glow
 layout(binding = 0) uniform sampler2D depth;
 #ifdef VERTEX_PASS
@@ -72,11 +72,11 @@ void main() {
     // The part of a small disc around the lamp that no card hides.
     float seen_ = 0., slack = max(.05, .025 * z);
     vec2 share = vec2(textureSize(depth, 0)) / size.xy;
-    for (int i = 0; i < 25; ++i) {
+    for (int i = 0; tint.w > 0. && i < 25; ++i) {
         vec2 p = middle + (vec2(i % 5, i / 5) - 2.) * .06 * radius + aim.xy;
         seen_ += float(texelFetch(depth, clamp(ivec2(p * share), ivec2(0), textureSize(depth, 0) - 1), 0).r <= size.z / max(z - slack, .02));
     }
-    open = tint.w * seen_ / 25.;
+    open = tint.w > 0. ? tint.w * seen_ / 25. : -tint.w;
     at = (vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2. - 1.) * 1.6;
     gl_Position = z < .2 || open < .002 ? vec4(2., 2., 0., 1.) : vec4((aim.xy + middle + at * radius) * 2. / size.xy - 1., 0., 1.);
 }

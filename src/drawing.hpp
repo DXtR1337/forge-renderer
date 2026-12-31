@@ -42,6 +42,7 @@ struct InkHalo {
     V at{}, color{};
     float radius = 1, strength = 0;
     bool late = false; // over the light of the room, see InkRoom
+    float open = -1;   // the share of the lamp that shows, when the film knows it
 };
 // A change of the finished set, before the figures stand in front of it.
 // What a lamp sees of the things in front of it. A shadow is one silhouette in four steps of softness, and

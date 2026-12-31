@@ -73,6 +73,13 @@ Pobierz [wersję na Windows](https://github.com/DXtR1337/forge-renderer/releases
 .\forge.exe film examples/film.json --draft
 ```
 
+Ujęcie może być też narysowane: `"path":"ink"` ustawiasz dla całego filmu albo dla jednego ujęcia, a w polu `ink` podajesz te same ustawienia, co w `--ink`, na przykład `{"line":1.4,"hold":3}`. [Gotowy przykład](../examples/lit-and-drawn.json) przechodzi od latarnika w świetle do rysunku tej samej chwili, a potem do dziecka z latawcem. Do tego potrzebujesz programu zbudowanego z obecnego kodu. [Szczegóły po angielsku](ink.md#in-a-movie)
+
+```powershell
+.\build\forge.exe preview examples/lit-and-drawn.json
+.\build\forge.exe film examples/lit-and-drawn.json
+```
+
 W kliencie MCP uruchom program z argumentami `["mcp","--root","."]`. Agent ma do dyspozycji jedno narzędzie `forge_film`. Te same żądania możesz wpisać w konsoli po `.\forge.exe agent`. Każdy wiersz to oddzielne polecenie.
 
 ```jsonl

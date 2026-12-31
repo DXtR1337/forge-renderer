@@ -98,7 +98,11 @@ Json scout(const Timeline& movie, const Shot& shot, int first, int end) {
                     ++hidden;
                 }
             }
-            V rel = s.subject(pose.stage) - r[0].xyz;
+            // A drawn shot follows the lamp of the drawing on screen.
+            Pose drawing;
+            if (shot.drawn && shot.track != -4)
+                world.animate(drawing, shot.drawing(shot.tick(f)) / double(movie.fps));
+            V rel = s.subject(shot.drawn && shot.track != -4 ? drawing.stage : pose.stage) - r[0].xyz;
             float depth = dot(rel, r[3].xyz);
             if (!(depth > 0))
                 throw std::runtime_error("Tracked point behind camera");

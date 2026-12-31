@@ -92,14 +92,17 @@ V Shot::detail(const Mesh& moving) const {
                              ". Use track [X,Y,Z] for changing topology");
 }
 
-void Shot::aim(Sample s, Pose& pose, float aspect) const {
+void Shot::aim(Sample s, Stage& stage, const Stage& drawing, const Mesh& moving, float aspect) const {
     if (track == -4) {
-        s.point = detail(pose.moving);
+        s.point = detail(moving);
         // Long lens on the original camera. Dolly, focus pulls and framing
         // stay available and the tracker can still drive an off-axis cut.
-        pose.stage.rows[0].w *= pin.magnification;
+        stage.rows[0].w *= pin.magnification;
+    } else if (drawn && track != -1) {
+        s.point = s.subject(drawing);
+        s.track = -3;
     }
-    s.apply(pose.stage, aspect);
+    s.apply(stage, aspect);
 }
 
 void Timeline::pick(Shot& s, const Json& arg, int duration, float aspect) const {
@@ -113,6 +116,8 @@ void Timeline::pick(Shot& s, const Json& arg, int duration, float aspect) const 
     raw.src = s.src;
     raw.start = s.start;
     raw.speed = s.speed;
+    raw.drawn = s.drawn; // a held drawing shows the surface of an earlier frame
+    raw.ink = s.ink;
     raw.zoom = raw.light = raw.focus = {1., 1.};
     raw.u = raw.v = {.5, .5};
     std::shared_ptr<std::istream> keep;

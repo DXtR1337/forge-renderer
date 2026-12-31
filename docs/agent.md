@@ -95,13 +95,14 @@ To make several changes at once, send `{"batch":[{"add":{"id":"echo","from":"dia
 
 ## Shot controls
 
-Project defaults are 1920 × 1080 at 60 fps, 24 samples per pixel and 3 shutter phases. A shot on the film path takes one sample per phase unless you set `spp`. Set `size` to an even width and height in an array. `shutter` accepts odd values from 1 to 15, at most `spp`. `exposure` is a fraction of a frame from 0 to 1, default 0.5. Use multiples of the shutter count for equal weights. A project can contain up to 1024 shots and 216000 frames. A single shot can omit the outer `shots` array when using default project settings.
+Project defaults are 1920 × 1080 at 60 fps, 24 samples per pixel and 3 shutter phases. A shot on the film path takes one sample per phase unless you set `spp`. A drawn shot has neither samples nor phases to set and counts as four samples per pixel in the budget. Set `size` to an even width and height in an array. `shutter` accepts odd values from 1 to 15, at most `spp`. `exposure` is a fraction of a frame from 0 to 1, default 0.5. Use multiples of the shutter count for equal weights. A project can contain up to 1024 shots and 216000 frames. A single shot can omit the outer `shots` array when using default project settings.
 
 | Field | Meaning |
 | --- | --- |
 | `id` | Unique shot name. Defaults to its initial one-based position. Use explicit names when reordering. |
-| `scene` | `keeper`, `chronometer`, `meridian`, `eclipse`, a project-relative OBJ, a Stage PNG or a .forge stream. |
-| `path` | `packed` traces every ray and is the default. `film` is made for motion and applies the [film look](film-look.md). `hybrid` keeps traced soft shadows. Set it for the project or for one shot. |
+| `scene` | `keeper`, `kite`, `chronometer`, `meridian`, `eclipse`, a project-relative OBJ, a Stage PNG or a .forge stream. |
+| `path` | `packed` traces every ray and is the default. `film` is made for motion and applies the [film look](film-look.md). `hybrid` keeps traced soft shadows. `ink` [draws the shot](ink.md#in-a-movie). Set it for the project or for one shot. |
+| `ink`, `ink_style` | Only for path `ink`: the controls of `--ink` as an object, such as `{"line":1.4,"hold":3}`, and a palette file inside the project. Set for the project, they are the start for every drawn shot. |
 | `seconds` or `frames` | Length. Defaults to two seconds. Durations round to the nearest frame. |
 | `start`, `speed` | Source time in seconds and playback multiplier. Zero speed freezes source motion. Camera tracks still run. |
 | `orbit`, `roll` | Degrees around the focus point or around the viewing direction. |
@@ -110,8 +111,8 @@ Project defaults are 1920 × 1080 at 60 fps, 24 samples per pixel and 3 shutter 
 | `at` | Place the tracked point at normalized `[x,y]` from the top left. Use two pairs or `{"to":[0.67,0.33],"last":12}` for animated placement. `scout` reports `aim_px` on the pinhole projection. Check occlusion separately. |
 | `trim`, `reverse` | Select a half-open local frame interval `[start,end]` from the original shot or play it backward. Both preserve the original frame clock and cache. |
 | `light`, `lamp` | Power multiplier and optional zero-based lamp selection. Defaults to all analytic lights. Emitting materials keep their radiance. |
-| `ev` | Exposure compensation in stops. |
-| `fstop` | f-number of the lens, .25 to 128. Leave it out to keep the aperture of the scene. |
+| `ev` | Exposure compensation in stops. Not for a drawn shot. |
+| `fstop` | f-number of the lens, .25 to 128. Leave it out to keep the aperture of the scene. Not for a drawn shot. |
 | `macro` | `[x,y,scale,frame]` picks the surface under a point of the original frame and follows it. Scale defaults to 3, frame to 0. Use it instead of `track`. `scout` reports when something hides the point. |
 | `ease` | `smooth` by default. Also `linear`, `in` and `out`. |
 

@@ -100,7 +100,7 @@ Every one of these is a number on the command line. [All 18 controls, their defa
 
 ## Direct a film
 
-Direct a shot in JSON, compare cameras in one image and cut a movie without tracing unchanged frames again. Start with [two shots](examples/film.json) that cut on the last glint of a brass ring. The first command estimates work on the CPU. The second makes a small contact sheet. The third needs FFmpeg with libx264 on PATH. Set `"path":"film"` in a project or a shot to use the film path.
+Direct a shot in JSON, compare cameras in one image and cut a movie without tracing unchanged frames again. Start with [two shots](examples/film.json) that cut on the last glint of a brass ring. The first command estimates work on the CPU. The second makes a small contact sheet. The third needs FFmpeg with libx264 on PATH. Set `"path":"film"` in a project or a shot to use the film path, or `"path":"ink"` to draw it. One film can hold both: [this example](examples/lit-and-drawn.json) cuts from a lit shot to a drawing of the same moment. Drawn shots need a build from the current source. [All fields of a shot](docs/agent.md#shot-controls)
 
 ```sh
 ./forge plan examples/film.json

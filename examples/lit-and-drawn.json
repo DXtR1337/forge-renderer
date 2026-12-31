@@ -1,0 +1,10 @@
+{
+  "fps": 24, "size": [1920, 1080], "shutter": 9, "path": "film",
+  "shots": [
+    {"id":"lit","scene":"keeper","seconds":2,"start":4,"zoom":[1,1.12]},
+    {"id":"drawn","scene":"keeper","seconds":2,"start":6,"zoom":[1.12,1.24],
+     "path":"ink","ink_style":"keeper-ink.json"},
+    {"id":"kite","scene":"kite","seconds":3,"zoom":[1,1.15],"ease":"out",
+     "path":"ink","ink":{"line":1.2,"hold":3}}
+  ]
+}
